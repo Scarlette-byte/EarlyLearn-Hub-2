@@ -29,3 +29,11 @@ Quick steps to verify **Sign-Up (S1)**, **Database (D1–D2)**, and **Data Truth
 3. **Class Isolation (T3):** Open **My Learners** → confirm only learners in Teacher 1's CDC appear (log in as Teacher 2 in another CDC to confirm they don't see Teacher 1's learners).
 4. **Submission Review (T1, T6):** Open **Submissions** → check history/timestamps; confirm deleting a submission is blocked by RLS.
 5. **Notifications & Reports (T5, T10–T12):** Click the top-right **Bell** for unread notifications, and open **Child Development → Class Report** to test the report download.
+
+---
+
+## 5. Parent / Student Dashboard Checks (P1–P11)
+1. **Log in as Parent 1** (`e2e-parent1`) → opens `/student-dashboard`.
+2. **Home & Nav (P4, P10):** Confirm sidebar shows **Announcements** (not "Messages") and Home has **no** `"+ Upload My Activity"` shortcut button.
+3. **Resources Audio (P6):** Open **Resources** → confirm Bisaya words appear as text, **English** audio plays, and **no Bisaya audio (`BSY`) buttons** exist.
+4. **Isolation (P11):** Try visiting `/admin-dashboard` or `/teacher-dashboard` → confirm immediate redirect back to `/student-dashboard`.
