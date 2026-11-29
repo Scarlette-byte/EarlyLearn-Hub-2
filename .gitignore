@@ -4,3 +4,9 @@ dist
 .env.local
 *.log
 supabase/.temp
+
+# E2E / Playwright
+.env.test
+playwright-report/
+test-results/
+.auth/
