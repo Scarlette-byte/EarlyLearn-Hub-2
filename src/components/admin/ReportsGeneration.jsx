@@ -1,5 +1,8 @@
 import { useState, useMemo } from 'react';
-import { OFFICIAL_TEMPLATES, downloadOfficialTemplate } from '../../lib/templateExport.js';
+import {
+  downloadOfficialTemplate,
+  exportFormattedReportPdf,
+} from '../../lib/templateExport.js';
 import { supabase, barangays } from '../../lib/supabaseClient';
 import { REPORT_REGISTRY, exportReportToCsv, logReportExport } from '../../lib/reportRegistry.js';
 import { Button, Table, FormField, Badge, EmptyState } from '../ui/index.js';
@@ -44,9 +47,57 @@ export default function ReportsGeneration({
     );
   }, [activeReport, learners, cdcs, teachers, assessments, activityReports, classes, filters]);
 
-  const handlePrint = async () => {
-    await logReportExport(supabase, { reportId: activeReport?.id, format: 'print', filters });
-    window.print();
+  const [generating, setGenerating] = useState(false);
+  const [exportErr, setExportErr] = useState('');
+
+  const REPORT_TEMPLATE_MAP = {
+    class_enrollment: 'community_mapping',
+    student_development: 'nutritional_status',
+    student_progress: 'nutritional_status',
+    teachers_list: 'cdc_monitoring',
+    activity: 'cdc_monitoring',
+  };
+
+  const handleGenerateReport = async () => {
+    if (!activeReport) return;
+    setExportErr('');
+    setGenerating(true);
+    try {
+      const serviceUrl =
+        (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
+      let generatedViaService = false;
+
+      if (serviceUrl) {
+        try {
+          const tplKey = REPORT_TEMPLATE_MAP[activeReport.id] || 'cdc_monitoring';
+          await downloadOfficialTemplate(tplKey, barangay || 'MSWDO', {
+            school_year: schoolYear,
+            barangay,
+            cdc_id: cdcId,
+            format: 'pdf',
+          });
+          generatedViaService = true;
+        } catch {
+          // Fall back to formatted client-side PDF reflecting exact filtered rows
+        }
+      }
+
+      if (!generatedViaService) {
+        await exportFormattedReportPdf({
+          reportTitle: activeReport.title,
+          description: activeReport.description,
+          columns: activeReport.columns,
+          rows,
+          filenamePrefix: activeReport.id,
+          filters,
+        });
+      }
+      await logReportExport(supabase, { reportId: activeReport.id, format: 'pdf', filters });
+    } catch (err) {
+      setExportErr(err?.message || 'Unable to generate PDF.');
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const handleExportCsv = async () => {
@@ -64,38 +115,33 @@ export default function ReportsGeneration({
               Reports Generation
             </h3>
             <p className="text-xs text-[#7c725e] mt-1 m-0 break-words">
-              Role-scoped MSWD &amp; ECCD reports with print and CSV export.
+              Role-scoped MSWD &amp; ECCD formatted PDF and CSV reports.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <select
-              aria-label="Download official MSWDO template"
-              defaultValue=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  downloadOfficialTemplate(e.target.value, filters?.barangay || 'MSWDO');
-                  e.target.value = '';
-                }
-              }}
-              className="px-3 py-1.5 rounded-full border border-ui-border bg-ui-surface text-xs font-semibold text-ui-ink cursor-pointer"
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleExportCsv}
+              disabled={rows.length === 0 || generating}
             >
-              <option value="" disabled>
-                Official Template (.docx)…
-              </option>
-              {OFFICIAL_TEMPLATES.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-            <Button variant="secondary" size="sm" onClick={handlePrint}>
-              Print
-            </Button>
-            <Button variant="primary" size="sm" onClick={handleExportCsv} disabled={rows.length === 0}>
               Export CSV
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleGenerateReport}
+              disabled={generating}
+            >
+              {generating ? 'Generating PDF...' : 'Generate Report (PDF)'}
             </Button>
           </div>
         </div>
+        {exportErr && (
+          <div role="alert" className="text-xs font-semibold text-status-error bg-status-error-bg border border-status-error-border rounded-xl px-3 py-2">
+            {exportErr}
+          </div>
+        )}
 
         {/* Report Selector */}
         <div className="flex flex-wrap gap-2">
