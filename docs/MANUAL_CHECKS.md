@@ -37,3 +37,11 @@ Quick steps to verify **Sign-Up (S1)**, **Database (D1–D2)**, and **Data Truth
 2. **Home & Nav (P4, P10):** Confirm sidebar shows **Announcements** (not "Messages") and Home has **no** `"+ Upload My Activity"` shortcut button.
 3. **Resources Audio (P6):** Open **Resources** → confirm Bisaya words appear as text, **English** audio plays, and **no Bisaya audio (`BSY`) buttons** exist.
 4. **Isolation (P11):** Try visiting `/admin-dashboard` or `/teacher-dashboard` → confirm immediate redirect back to `/student-dashboard`.
+
+---
+
+## 6. Admin & Superadmin Checks (A1–A13)
+1. **Log in as Superadmin / Admin** → opens `/admin-dashboard` (confirm single `"MSWD Admin Dashboard"` title for Admin).
+2. **Teachers & Users (A1):** As Superadmin, open **Manage Users** → test `"Create MSWD Administrator"`; as Teacher, confirm `/admin-dashboard` is denied.
+3. **Daycare Centers (A8):** Open **Daycare Centers** → confirm `"View Center Details"` and `"CLOSE"` wording.
+4. **Reports (A9, A10):** Open **Reports** → filter by Barangay, click **Generate Report (PDF)**, and verify the downloaded PDF opens with the official seals, LGU header, filtered rows, and signature block.
