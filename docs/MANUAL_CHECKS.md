@@ -20,3 +20,12 @@ Quick steps to verify **Sign-Up (S1)**, **Database (D1–D2)**, and **Data Truth
 ## 3. Data Truth (D3)
 1. Open `/admin-dashboard`, `/teacher-dashboard`, and `/student-dashboard` in an **incognito window** (empty `localStorage`).
 2. Confirm dashboard counts and report totals match the actual rows in Supabase.
+
+---
+
+## 4. Teacher Dashboard Checks (T1–T12)
+1. **Log in as Teacher 1** (`e2e-teacher1` or an accredited teacher) → opens `/teacher-dashboard`.
+2. **Assigned Topics (T9):** Open **Assigned Topics** → confirm there is **no Delete button** on any topic card.
+3. **Class Isolation (T3):** Open **My Learners** → confirm only learners in Teacher 1's CDC appear (log in as Teacher 2 in another CDC to confirm they don't see Teacher 1's learners).
+4. **Submission Review (T1, T6):** Open **Submissions** → check history/timestamps; confirm deleting a submission is blocked by RLS.
+5. **Notifications & Reports (T5, T10–T12):** Click the top-right **Bell** for unread notifications, and open **Child Development → Class Report** to test the report download.
