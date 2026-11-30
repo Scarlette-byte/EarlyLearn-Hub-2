@@ -4,7 +4,6 @@ import { supabase } from '../lib/supabaseClient';
 import {
   getTrustedAppMetadata,
   getEffectiveRole,
-  isSuperAdminUser,
   getRoleDashboardPath,
 } from '../lib/roles.js';
 import { getStudentApprovalStatus } from '../lib/learnersService.js';
@@ -55,16 +54,13 @@ export default function ProtectedRoute({ allowedRoles, children }) {
     };
 
     const effectiveRole = getEffectiveRole(authSubject);
-    const isSuperAdmin = isSuperAdminUser(authSubject);
 
     if (!effectiveRole) {
       setStatus('denied');
       return;
     }
 
-    const isAuthorized =
-      allowedRoles.includes(effectiveRole) ||
-      (isSuperAdmin && (allowedRoles.includes('admin') || allowedRoles.includes('superadmin')));
+    const isAuthorized = allowedRoles.includes(effectiveRole);
 
     if (!isAuthorized) {
       setRedirectPath(getRoleDashboardPath(effectiveRole));
@@ -106,7 +102,6 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       id: user.id,
       email: user.email,
       role: effectiveRole,
-      isSuperAdmin,
       app_metadata: trustedAppMeta,
       adviser_name: prof?.adviser_name || user.user_metadata?.adviser_name || null,
       teacher_name: user.user_metadata?.teacher_name || user.user_metadata?.adviser_name || null,
@@ -114,6 +109,44 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       child_name: user.user_metadata?.child_name || null,
       parent_name: user.user_metadata?.parent_name || null,
     };
+
+    // Enforce Teacher Approval status gate
+    if (effectiveRole === 'teacher' && allowedRoles.includes('teacher')) {
+      const claimStatus = String(user.app_metadata?.teacher_status || '').toLowerCase().trim();
+      const { data: teacherStatusRow } = await supabase
+        .from('teachers')
+        .select('status, is_active, rejection_reason, suspension_reason')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const dbStatus = String(teacherStatusRow?.status || '').toLowerCase().trim();
+      const effectiveTeacherStatus =
+        dbStatus || claimStatus || (teacherStatusRow?.is_active === false ? 'suspended' : 'approved');
+
+      if (effectiveTeacherStatus !== 'approved' || teacherStatusRow?.is_active === false) {
+        setApprovalInfo({
+          teacherStatus: effectiveTeacherStatus === 'approved' ? 'suspended' : effectiveTeacherStatus,
+          reason:
+            effectiveTeacherStatus === 'rejected'
+              ? teacherStatusRow?.rejection_reason
+              : teacherStatusRow?.suspension_reason,
+        });
+        setProfile({
+          id: user.id,
+          email: user.email,
+          full_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Teacher',
+          role: effectiveRole,
+        });
+        setStatus(
+          effectiveTeacherStatus === 'rejected'
+            ? 'teacher_rejected'
+            : effectiveTeacherStatus === 'suspended'
+              ? 'teacher_suspended'
+              : 'teacher_pending'
+        );
+        return;
+      }
+    }
 
     // Enforce Teacher Approval for Parent/Student accounts
     if (effectiveRole === 'student' && allowedRoles.includes('student')) {
@@ -160,6 +193,70 @@ export default function ProtectedRoute({ allowedRoles, children }) {
 
   if (status === 'wrong_role') {
     return <Navigate to={redirectPath} replace />;
+  }
+
+  if (status === 'teacher_pending' || status === 'teacher_rejected' || status === 'teacher_suspended') {
+    const isRejected = status === 'teacher_rejected';
+    const isSuspended = status === 'teacher_suspended';
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-ui-bg p-5 font-nunito">
+        <div className="bg-white max-w-md w-full rounded-3xl p-7 shadow-lg border border-ui-border text-center space-y-4">
+          <div
+            className={`w-16 h-16 rounded-2xl flex items-center justify-center mx-auto ${
+              isRejected || isSuspended ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            <Icon name={isRejected || isSuspended ? 'x-circle' : 'clock'} size={32} />
+          </div>
+          <h2 className="font-fraunces text-2xl text-ui-ink m-0">
+            {isRejected
+              ? 'Application Declined'
+              : isSuspended
+                ? 'Account Suspended'
+                : 'Pending MSWDO Approval'}
+          </h2>
+          <p className="text-xs text-ui-ink-secondary leading-relaxed m-0">
+            {isRejected
+              ? 'Your Day Care Teacher application was declined by the MSWDO Administrator. You may contact the MSWDO office to appeal or clarify your assignment.'
+              : isSuspended
+                ? 'Your Day Care Teacher account has been suspended. Please contact the MSWDO Administrator for assistance.'
+                : 'Your Day Care Teacher application is under review by the MSWDO Administrator. You will gain dashboard access once approved.'}
+          </p>
+          {approvalInfo?.reason && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-left text-xs text-rose-900">
+              <strong>Reason:</strong> {approvalInfo.reason}
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+            {!isRejected && !isSuspended && (
+              <button
+                type="button"
+                disabled={rechecking}
+                onClick={async () => {
+                  setRechecking(true);
+                  await checkAccess();
+                  setRechecking(false);
+                }}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-brand-forest text-white font-bold text-xs cursor-pointer border-none disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+              >
+                <Icon name="refresh" size={14} className={rechecking ? 'animate-spin' : ''} />
+                <span>{rechecking ? 'Checking...' : 'Check Status'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                navigate('/login');
+              }}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer border-none"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (status === 'pending_approval' || status === 'rejected_approval') {
