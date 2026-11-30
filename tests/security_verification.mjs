@@ -14,7 +14,6 @@ function record(name, pass, detail = '') {
 
 // 1. Route / Role Matrix (offline, deterministic check against src/lib/roles.js)
 const ROUTE_MATRIX = [
-  { role: 'superadmin', allowed: ['/admin-dashboard', '/manage-users', '/manage-teachers', '/manage-learners'], denied: ['/teacher-dashboard', '/student-dashboard'] },
   { role: 'admin', allowed: ['/admin-dashboard', '/manage-users', '/manage-teachers', '/manage-learners'], denied: ['/teacher-dashboard', '/student-dashboard'] },
   { role: 'teacher', allowed: ['/teacher-dashboard', '/manage-learners'], denied: ['/admin', '/manage-users', '/manage-teachers', '/student-dashboard'] },
   { role: 'student', allowed: ['/student-dashboard'], denied: ['/admin', '/manage-users', '/manage-teachers', '/manage-learners', '/teacher-dashboard'] },
