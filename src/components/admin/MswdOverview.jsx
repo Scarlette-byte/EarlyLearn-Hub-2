@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabaseClient';
-import { isSuperAdminUser } from '../../lib/roles.js';
 import Icon from '../Icons.jsx';
 import {
   isAuthenticSupabaseMaterial,
@@ -18,7 +17,6 @@ export default function MswdOverview({
   assessmentsCount = 0,
   onNavigateTab,
 }) {
-  const isSuperAdmin = isSuperAdminUser(profile);
 
   const getLocalCompliedActivities = () => {
     return getCleanTeacherModulesList();
@@ -130,9 +128,7 @@ export default function MswdOverview({
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFE4D6] text-accent text-xs font-bold">
             <Icon name="landmark" size={14} />
             <span>
-              {isSuperAdmin
-                ? 'Municipal System Administration & Governance • Manolo Fortich, Bukidnon'
-                : 'Municipal Social Welfare and Development Office • Manolo Fortich, Bukidnon'}
+              Municipal Social Welfare and Development Office • Manolo Fortich, Bukidnon
             </span>
           </div>
           <h2 className="font-fraunces text-2xl sm:text-3xl font-bold text-dash-ink m-0">
@@ -145,21 +141,17 @@ export default function MswdOverview({
             })()}
           </h2>
           <p className="text-xs sm:text-sm text-dash-ink-soft leading-relaxed m-0">
-            {isSuperAdmin
-              ? 'Comprehensive governance authority over Early Childhood Care & Development (ECCD), Daycare Center monitoring, educator accreditation, and municipal user access control.'
-              : 'Managing early childhood care, daycare center operations, and developmental milestones for children aged 3 to 4 years old across all 22 barangays of our municipality.'}
+            Managing early childhood care, daycare center operations, and developmental milestones for children aged 3 to 4 years old across all 22 barangays of our municipality.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2 shrink-0">
-          {isSuperAdmin && (
-            <button
-              onClick={() => onNavigateTab('users')}
-              className="px-4 py-2.5 rounded-xl bg-[#5A2E9E] hover:bg-[#472280] text-white font-bold text-xs shadow-xs transition-colors"
-            >
-              Manage Users
-            </button>
-          )}
+          <button
+            onClick={() => onNavigateTab('users')}
+            className="px-4 py-2.5 rounded-xl bg-[#5A2E9E] hover:bg-[#472280] text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+          >
+            Manage Users
+          </button>
           <button
             onClick={() => onNavigateTab('programs')}
             className="px-4 py-2.5 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
