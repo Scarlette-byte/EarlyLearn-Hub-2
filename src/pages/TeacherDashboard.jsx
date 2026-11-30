@@ -33,6 +33,8 @@ import {
 import { issuePasswordReset } from '../lib/teacherAuthService.js';
 import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopment.jsx';
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
+import NotificationBell from '../components/NotificationBell.jsx';
+import Reports from '../components/admin/ReportsGeneration.jsx';
 import {
   validateActivityFile,
   isVideoItem,
@@ -78,6 +80,7 @@ const TABS = [
   { key: 'announcements', label: 'Announcements', icon: <Icon name="megaphone" size={16} /> },
   { key: 'submissions', label: 'Check Submissions', icon: <Icon name="file" size={16} /> },
   { key: 'progress', label: 'Student Progress', icon: <Icon name="trending-up" size={16} /> },
+  { key: 'reports', label: 'Reports', icon: <Icon name="file" size={16} /> },
   { key: 'profile', label: 'My Profile', icon: <Icon name="teachers" size={16} /> },
 ];
 
@@ -278,6 +281,8 @@ const [newParentIdentifier, setNewParentIdentifier] = useState('');
 const [creatingParent, setCreatingParent] = useState(false);
 const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
 const [parentResetModal, setParentResetModal] = useState(null);
+const [withdrawModal, setWithdrawModal] = useState(null); // { learner, status: 'withdrawn'|'transferred', reason, loading, error }
+const [lastCodeRegenAt, setLastCodeRegenAt] = useState(0);
 
 // Filter assignments targeted strictly to this logged-in teacher (deduplicated by curriculum level, quarter, week & topic)
 const myAssignedTopics = useMemo(() => {
@@ -2920,8 +2925,23 @@ const handleFileSelected = async (file) => {
     }
   }, [currentUserId, profile, myBarangay, myCdcName, loadProgress, loadSubmissions]);
 
-  // Regenerate Teacher's Parent Registration Code & save to Supabase
+  // Regenerate Teacher's Parent Registration Code & save to Supabase (behind confirm + cooldown + audit)
   async function handleRegenerateTeacherCode() {
+    const now = Date.now();
+    if (now - lastCodeRegenAt < 60000) {
+      setLearnerActionMsg({
+        text: 'Please wait at least 1 minute before generating another registration code.',
+        type: 'error',
+      });
+      return;
+    }
+    if (
+      !confirm(
+        'Generate a new registration code?\n\nYour old code will stop working for new parent sign-ups. Already linked parents are NOT affected.'
+      )
+    ) {
+      return;
+    }
     setCodeSaving(true);
     setLearnerActionMsg({ text: '', type: '' });
     try {
@@ -2931,9 +2951,14 @@ const handleFileSelected = async (file) => {
         contactNumber: myContact,
         registrationCode: freshCode,
       });
+      setLastCodeRegenAt(Date.now());
       setTeacherRegCode(freshCode);
+      await supabase.rpc('log_event', {
+        p_event_type: 'teacher_reg_code_regenerated',
+        p_metadata: { teacher_id: currentUserId },
+      });
       setLearnerActionMsg({
-        text: `New Parent Registration Code (${freshCode}) saved to Supabase! Parents can now use this code to register.`,
+        text: `New Parent Registration Code (${freshCode}) saved. Already linked parents remain unaffected.`,
         type: 'ok',
       });
     } catch (err) {
@@ -3194,6 +3219,7 @@ const handleFileSelected = async (file) => {
       title="Teacher Dashboard"
       subtitle="Manolo Fortich, Bukidnon · EarlyLearn Hub"
       avatar="TC"
+      notificationSlot={<NotificationBell userId={currentUserId} />}
       stats={[
         { label: 'Materials Uploaded', value: combinedUploadedMaterials.length || 0 },
         {
@@ -4081,23 +4107,40 @@ const handleFileSelected = async (file) => {
                                   </button>
                                 )}
                                 {!isPending && !isRejected && l.id && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setParentResetModal({
-                                        learner: l,
-                                        reason: '',
-                                        loading: false,
-                                        result: null,
-                                        error: '',
-                                      })
-                                    }
-                                    className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1"
-                                    title="Issue one-time temporary password reset"
-                                  >
-                                    <Icon name="key" size={12} />
-                                    <span>Reset Password</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setParentResetModal({
+                                          learner: l,
+                                          reason: '',
+                                          loading: false,
+                                          result: null,
+                                          error: '',
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1"
+                                      title="Issue one-time temporary password reset"
+                                    >
+                                      <Icon name="key" size={12} />
+                                      <span>Reset Password</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setWithdrawModal({
+                                          learner: l,
+                                          status: 'withdrawn',
+                                          reason: '',
+                                          loading: false,
+                                          error: '',
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer"
+                                    >
+                                      Withdraw
+                                    </button>
+                                  </>
                                 )}
                                 <button
                                   type="button"
@@ -4402,6 +4445,104 @@ const handleFileSelected = async (file) => {
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Modal: Withdraw / Transfer Learner (preserves submission history) */}
+          {withdrawModal && (
+            <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 space-y-4">
+                <h4 className="font-fraunces text-base font-bold text-rose-800 m-0">
+                  Withdraw / Transfer Learner: {withdrawModal.learner.full_name}
+                </h4>
+                <p className="text-xs text-slate-600 m-0">
+                  This updates the learner&apos;s enrollment status and keeps all submission and assessment history intact.
+                </p>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setWithdrawModal((p) => ({ ...p, loading: true, error: '' }));
+                    try {
+                      const nowIso = new Date().toISOString();
+                      const { error: enrErr } = await supabase
+                        .from('enrollments')
+                        .update({
+                          status: withdrawModal.status,
+                          withdrawal_reason: withdrawModal.reason.trim(),
+                          withdrawn_at: nowIso,
+                          withdrawn_by: currentUserId,
+                        })
+                        .eq('student_id', withdrawModal.learner.id);
+                      if (enrErr) throw enrErr;
+
+                      await supabase.rpc('log_event', {
+                        p_event_type: 'learner_withdrawn',
+                        p_metadata: {
+                          student_id: withdrawModal.learner.id,
+                          status: withdrawModal.status,
+                          reason: withdrawModal.reason.trim(),
+                        },
+                      });
+                      setWithdrawModal(null);
+                      await loadMyLearners();
+                      setLearnerActionMsg({
+                        text: `Updated enrollment status for "${withdrawModal.learner.full_name}" to ${withdrawModal.status}.`,
+                        type: 'ok',
+                      });
+                    } catch (err) {
+                      setWithdrawModal((p) => ({
+                        ...p,
+                        loading: false,
+                        error: err.message || 'Failed to update enrollment.',
+                      }));
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1">Status</label>
+                    <select
+                      value={withdrawModal.status}
+                      onChange={(e) => setWithdrawModal((p) => ({ ...p, status: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    >
+                      <option value="withdrawn">Withdrawn</option>
+                      <option value="transferred">Transferred</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1">Reason *</label>
+                    <input
+                      type="text"
+                      required
+                      minLength={5}
+                      value={withdrawModal.reason}
+                      onChange={(e) => setWithdrawModal((p) => ({ ...p, reason: e.target.value }))}
+                      placeholder="e.g. Family relocated to another barangay"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                  </div>
+                  {withdrawModal.error && (
+                    <p className="text-xs text-rose-700 font-semibold m-0">{withdrawModal.error}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawModal(null)}
+                      className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold border-none cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={withdrawModal.loading}
+                      className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold border-none cursor-pointer"
+                    >
+                      {withdrawModal.loading ? 'Saving...' : 'Confirm'}
+                    </button>
+                  </div>
+                </form>
               </div>
             </div>
           )}
@@ -5250,35 +5391,9 @@ const handleFileSelected = async (file) => {
                                         <span>Checked</span>
                                       </span>
                                     )}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteSubmission(s)}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-                                      title="Delete submission (can be retrieved from Deleted / Retrieve tab)"
-                                    >
-                                      <Icon name="trash" size={12} />
-                                      <span>Delete</span>
-                                    </button>
                                   </>
                                 ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRetrieveSubmission(s)}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-                                    >
-                                      <Icon name="restore" size={12} />
-                                      <span>Retrieve</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePermanentDeleteSubmission(s)}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
-                                    >
-                                      <Icon name="trash" size={12} />
-                                      <span>Delete Forever</span>
-                                    </button>
-                                  </>
+                                  <span className="text-xs text-slate-500">Archived</span>
                                 )}
                             </div>
                           </td>
@@ -5333,6 +5448,14 @@ const handleFileSelected = async (file) => {
       )}
 
       {/* MY PROFILE — Simplified & Volunteer-Friendly for Child Development Workers */}
+      {activeTab === 'reports' && (
+        <Reports
+          userRole="teacher"
+          learners={myLearners}
+          activityReports={combinedUploadedMaterials}
+        />
+      )}
+
       {activeTab === 'profile' && (
         <div className="space-y-6">
           <div className="bg-white p-5 sm:p-6 rounded-2xl border border-card-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -5884,33 +6007,7 @@ const handleFileSelected = async (file) => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {previewModalItem.kind === 'submission' && previewModalItem.submissionObj && (
-                    !previewModalItem.submissionObj.is_deleted ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleDeleteSubmission(previewModalItem.submissionObj);
-                          handleClosePreviewModal();
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs cursor-pointer inline-flex items-center gap-1.5"
-                      >
-                        <Icon name="trash" size={13} />
-                        <span>Delete</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleRetrieveSubmission(previewModalItem.submissionObj);
-                          handleClosePreviewModal();
-                        }}
-                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer inline-flex items-center gap-1.5"
-                      >
-                        <Icon name="restore" size={13} />
-                        <span>Retrieve</span>
-                      </button>
-                    )
-                  )}
+                  {/* Submission deletion is disabled to preserve student work history */}
 
                   {previewModalItem.kind === 'material' && previewModalItem.materialObj && (
                     !previewModalItem.materialObj.is_deleted ? (
