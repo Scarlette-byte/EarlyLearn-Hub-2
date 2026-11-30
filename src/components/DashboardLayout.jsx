@@ -10,7 +10,7 @@ import { DashboardTabSkeleton } from './ui/Skeleton.jsx';
 const PIN_STORAGE_KEY = 'earlylearn_sidebar_pinned';
 
 /**
- * Shared Supabase-style hover-expand sage sidebar shell for Admin, Superadmin & Teacher dashboards.
+ * Shared Supabase-style hover-expand sage sidebar shell for Admin & Teacher dashboards.
  * - Default desktop state: 68px icon rail, expands smoothly to 240px on hover/focus (overlays content).
  * - Optional pin toggle at bottom, persisted in localStorage.
  * - Mobile (<768px): hidden by default; hamburger opens slide-in drawer with backdrop & Esc support.
@@ -26,7 +26,6 @@ export default function DashboardLayout({
   userEmail,
   notificationSlot,
   headerActions,
-  isSuperAdmin,
   stats, // [{ label, value }]
   loading = false,
   activeTab,
@@ -87,9 +86,7 @@ export default function DashboardLayout({
   const displayInitials =
     typeof avatar === 'string' && avatar.length <= 2
       ? avatar
-      : isSuperAdmin
-        ? 'SA'
-        : 'AD';
+      : 'AD';
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-ui-bg font-nunito text-ui-ink">
