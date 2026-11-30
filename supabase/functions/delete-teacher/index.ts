@@ -62,12 +62,9 @@ Deno.serve(async (req: Request) => {
   }
 
   const callerRole = String(caller.app_metadata?.role || '').toLowerCase().trim();
-  const isAdminOrSuperAdmin =
-    callerRole === 'admin' ||
-    callerRole === 'superadmin' ||
-    caller.app_metadata?.is_superadmin === true;
+  const isAdmin = callerRole === 'admin';
 
-  if (!isAdminOrSuperAdmin) {
+  if (!isAdmin) {
     return jsonResponse(
       { error: 'Forbidden: Administrator privileges are required to delete teacher accounts.' },
       403
@@ -96,11 +93,7 @@ Deno.serve(async (req: Request) => {
   const targetUser = targetUserRes?.user || null;
   if (targetUser) {
     const targetAppRole = String(targetUser.app_metadata?.role || '').toLowerCase().trim();
-    if (
-      targetAppRole === 'admin' ||
-      targetAppRole === 'superadmin' ||
-      targetUser.app_metadata?.is_superadmin === true
-    ) {
+    if (targetAppRole === 'admin') {
       return jsonResponse(
         { error: 'Forbidden: Administrator accounts cannot be deleted via delete-teacher.' },
         403
