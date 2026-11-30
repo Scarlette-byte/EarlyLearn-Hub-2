@@ -92,6 +92,30 @@ async def export_cdc_monitoring(
     return _format_response(docx_bytes, f"cdc-monitoring_{slug}_{date.today().isoformat()}", fmt)
 
 
+@app.post("/reports/cdc-monitoring")
+async def export_cdc_monitoring_post(
+    request: Request,
+    auth: dict = Depends(verify_supabase_jwt),
+):
+    check_rate_limit(request)
+    body = await request.json()
+    fmt = str(body.get("format") or "docx").lower()
+    docx_bytes = generate_cdc_monitoring_docx(
+        {
+            "cdc_name": body.get("cdc_name", ""),
+            "barangay": body.get("barangay", ""),
+            "teacher_name": body.get("teacher_name", ""),
+            "monitoring_date": body.get("monitoring_date", date.today().isoformat()),
+            "observations": body.get("observations", ""),
+            "areas_for_improvement": body.get("areas_for_improvement", ""),
+            "recommendations": body.get("recommendations", ""),
+        }
+    )
+    await log_report_export(auth["token"], "cdc_monitoring", {"cdc_name": body.get("cdc_name", ""), "barangay": body.get("barangay", "")})
+    slug = (str(body.get("cdc_name") or "cdc").replace(" ", "_"))[:40]
+    return _format_response(docx_bytes, f"cdc-monitoring_{slug}_{date.today().isoformat()}", fmt)
+
+
 @app.get("/reports/nutritional-status")
 async def export_nutritional_status(
     request: Request,
