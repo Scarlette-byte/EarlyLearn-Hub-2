@@ -14,9 +14,9 @@ describe('REPORT_REGISTRY', () => {
     ]);
   });
 
-  it('scopes teachers_list to admin and superadmin', () => {
+  it('scopes teachers_list to admin', () => {
     const rep = REPORT_REGISTRY.find((r) => r.id === 'teachers_list');
-    expect(rep.allowedRoles).toEqual(['superadmin', 'admin']);
+    expect(rep.allowedRoles).toEqual(['admin']);
   });
 
   it('builds ECCD Form 1.1 rows with domain scaled and standard scores', () => {
