@@ -70,23 +70,13 @@ async function main() {
 
   const roleSpecs = [
     {
-      label: 'superadmin',
-      emailKey: 'E2E_SUPERADMIN_EMAIL',
-      passKey: 'E2E_SUPERADMIN_PASSWORD',
-      defaultEmail: 'e2e-superadmin@earlylearn.test',
-      fullName: 'E2E-Superadmin',
-      role: 'superadmin',
-      expectedRoles: ['superadmin'],
-      extraAppMeta: { is_superadmin: true },
-    },
-    {
       label: 'admin',
       emailKey: 'E2E_ADMIN_EMAIL',
       passKey: 'E2E_ADMIN_PASSWORD',
       defaultEmail: 'e2e-admin@earlylearn.test',
       fullName: 'E2E-Admin',
       role: 'admin',
-      expectedRoles: ['admin', 'superadmin'],
+      expectedRoles: ['admin'],
       extraAppMeta: {},
     },
     {
