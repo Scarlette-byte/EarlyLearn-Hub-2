@@ -1,7 +1,6 @@
-import { supabase, supabaseSecondaryAuth, normalizeAuthIdentifier } from './supabaseClient.js';
+import { supabase, normalizeAuthIdentifier } from './supabaseClient.js';
 import { realTeachersList, realCdcsList } from './curriculumData.js';
 import { baselineLearners } from './mswdData.js';
-import { saveParentSyncedCredential } from './teacherAuthService.js';
 
 const REGISTERED_LEARNERS_STORAGE_KEY = 'earlylearn_registered_learners';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -711,7 +710,6 @@ export async function createParentAccountByTeacher({
   childName,
   childAge = '3-3.11',
   identifier,
-  password,
   teacherId,
   teacherName,
   barangay,
@@ -728,59 +726,38 @@ export async function createParentAccountByTeacher({
   const cleanParent = (parentName || '').trim();
   const effectiveCdcName = cdcName || (barangay ? `${barangay} Child Development Center` : '');
 
-  // Use secondary non-persisting auth client so the Teacher stays logged in
-  const { data: authData, error: authErr } = await supabaseSecondaryAuth.auth.signUp({
-    email: authEmail,
-    password,
-    options: {
-      data: {
-        full_name: cleanChild,
-        parent_name: cleanParent,
-        child_name: cleanChild,
-        child_age: childAge,
-        role: 'student',
-        barangay,
-        cdc_name: effectiveCdcName,
-        cdc_id: isValidUuid(cdcId) ? cdcId : null,
-        teacher_id: teacherId || null,
-        adviser_name: teacherName || null,
-        teacher_name: teacherName || null,
-        contact_number: display,
-        registration_code: registrationCode || null,
-        approval_status: 'approved',
-      },
+  // Provision server-side via `create-parent` Edge Function with CSPRNG one-time password
+  const { data: edgeData, error: edgeErr } = await supabase.functions.invoke('create-parent', {
+    body: {
+      authEmail,
+      displayIdentifier: display,
+      parentName: cleanParent,
+      childName: cleanChild,
+      childAge,
+      barangay: barangay || null,
+      cdcName: effectiveCdcName || null,
+      cdcId: isValidUuid(cdcId) ? cdcId : null,
+      teacherId: teacherId || null,
+      teacherName: teacherName || null,
+      registrationCode: registrationCode || null,
     },
   });
 
-  if (authErr && !/already registered/i.test(authErr.message)) {
-    throw new Error(authErr.message);
-  }
-
-  const createdUserId = authData?.user?.id;
-  const packedContact = packLearnerContactMeta(display, {
-    approval_status: 'approved',
-    teacher_id: teacherId || null,
-    adviser_name: teacherName || null,
-    cdc_name: effectiveCdcName,
-    child_age: childAge,
-    registration_code: registrationCode || null,
-  });
-
-  if (createdUserId) {
+  if (edgeErr) {
+    let detail = edgeErr.message || 'Failed to create parent account.';
     try {
-      await supabase.from('profiles').upsert({
-        id: createdUserId,
-        full_name: cleanChild,
-        role: 'student',
-        barangay: barangay || null,
-        cdc_name: effectiveCdcName || null,
-        contact_number: packedContact,
-      });
-    } catch (err) {
-      console.warn('Profile upsert note:', err);
-    }
+      if (edgeErr.context && typeof edgeErr.context.json === 'function') {
+        const errJson = await edgeErr.context.json();
+        if (errJson?.error) detail = errJson.error;
+      }
+    } catch {}
+    throw new Error(detail);
+  }
+  if (edgeData?.error) {
+    throw new Error(edgeData.error);
   }
 
+  const createdUserId = edgeData?.user?.id;
   const learnerRecord = await recordRegisteredLearner({
     id: createdUserId,
     full_name: cleanChild,
@@ -802,18 +779,15 @@ export async function createParentAccountByTeacher({
     childName: cleanChild,
     identifier: display,
     authEmail,
-    password,
+    temporaryPassword: edgeData.temporaryPassword,
+    expiresAt: edgeData.expiresAt,
     barangay,
     cdcName: effectiveCdcName,
     teacherName,
   };
 
-  try {
-    await saveParentSyncedCredential(credentials);
-  } catch {}
-
   return {
-    user: authData?.user,
+    user: edgeData?.user,
     learner: learnerRecord,
     credentials,
   };
@@ -1161,7 +1135,7 @@ export function canTeacherManageLearnerAssessment(
 ) {
   if (!learnerOrRecord || !teacherProfile) return false;
   const role = (teacherProfile.role || '').toLowerCase();
-  if (role === 'admin' || role === 'superadmin') return true;
+  if (role === 'admin') return true;
 
   const targetId = String(learnerOrRecord.child_id || learnerOrRecord.id || '').trim();
   const targetName = cleanStudentName(
