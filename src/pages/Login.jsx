@@ -91,6 +91,9 @@ export default function Login() {
   const [shakeCount, setShakeCount] = useState(0);
   const [rememberMe, setRememberMe] = useState(true);
   const [showForgotHelp, setShowForgotHelp] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
+  const [resetEmailMsg, setResetEmailMsg] = useState('');
 
   function handleKeyCapCheck(e) {
     if (typeof e.getModifierState === 'function') {
@@ -334,9 +337,20 @@ export default function Login() {
       };
     }
 
-    // Gate 1: Forced Password Change
+    // Gate 1: Forced Password Change (+ temporary password expiry check)
     const mustChange = await checkMustChangePassword(activeUser, effectiveRole);
     if (mustChange) {
+      const expiresAt = activeUser.app_metadata?.temp_password_expires_at;
+      if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
+        await supabase.auth.signOut();
+        setLoading(false);
+        triggerAlert({
+          text: 'Your temporary password has expired. Please request a new reset code from your teacher or MSWDO administrator.',
+          type: 'error',
+        });
+        return;
+      }
+
       setPasswordChangeState({
         user: activeUser,
         effectiveRole,
@@ -383,7 +397,7 @@ export default function Login() {
       }
     }
 
-    const roleTag = effectiveRole === 'superadmin' ? ' • Superadmin' : '';
+    const roleTag = effectiveRole === 'admin' ? ' • MSWD Admin' : '';
     setMsg({ text: `Welcome, ${profile.full_name || activeUser.email}!${roleTag}`, type: 'ok' });
 
     setTimeout(() => {
@@ -435,6 +449,17 @@ export default function Login() {
       triggerAlert({ text: 'Failed to update password: ' + updateErr.message, type: 'error' });
       setChangingPassword(false);
       return;
+    }
+
+    try {
+      const { error: completeErr } = await supabase.functions.invoke('complete-password-change', {
+        body: {},
+      });
+      if (completeErr) {
+        console.warn('complete-password-change warning:', completeErr.message);
+      }
+    } catch (err) {
+      console.warn('Could not invoke complete-password-change:', err);
     }
 
     try {
@@ -846,6 +871,12 @@ export default function Login() {
                         >
                           <Icon name="arrow-big-up" size={15} className="shrink-0" />
                           <span>Caps Lock is ON — passwords are case-sensitive.</span>
+                          <div className="pt-2 border-t border-ui-border/70">
+                            Applying as a Day Care Teacher?{' '}
+                            <Link to="/teacher-signup" className="font-bold text-brand-forest hover:underline">
+                              Submit a Teacher Application
+                            </Link>
+                          </div>
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -1083,7 +1114,13 @@ export default function Login() {
                           >
                             <Icon name="arrow-big-up" size={15} className="shrink-0" />
                             <span>Caps Lock is ON — passwords are case-sensitive.</span>
-                          </motion.div>
+                            <div className="pt-2 border-t border-ui-border/70">
+                            Applying as a Day Care Teacher?{' '}
+                            <Link to="/teacher-signup" className="font-bold text-brand-forest hover:underline">
+                              Submit a Teacher Application
+                            </Link>
+                          </div>
+                        </motion.div>
                         )}
                       </AnimatePresence>
                     </motion.div>
@@ -1114,11 +1151,61 @@ export default function Login() {
                           initial={{ opacity: 0, height: 0 }}
                           animate={{ opacity: 1, height: 'auto' }}
                           exit={{ opacity: 0, height: 0 }}
-                          className="p-3 rounded-xl bg-ui-surface-subtle border border-ui-border text-xs text-ui-ink-secondary leading-relaxed"
+                          className="p-3.5 rounded-xl bg-ui-surface-subtle border border-ui-border text-xs text-ui-ink-secondary leading-relaxed space-y-2.5"
                         >
-                          Parents may request a password reset from their assigned{' '}
-                          <span className="font-bold text-ui-ink">Day Care Teacher</span>; teachers and staff may contact the{' '}
-                          <span className="font-bold text-ui-ink">MSWDO Administrator</span>.
+                          <p className="m-0">
+                            <span className="font-bold text-ui-ink">Parents:</span> Request a one-time reset code from your assigned{' '}
+                            <span className="font-bold text-ui-ink">Day Care Teacher</span>.
+                            <br />
+                            <span className="font-bold text-ui-ink">Teachers:</span> Request a one-time reset code from an{' '}
+                            <span className="font-bold text-ui-ink">MSWDO Administrator</span>.
+                          </p>
+                          <div className="pt-2 border-t border-ui-border/70 space-y-1.5">
+                            <div className="font-bold text-ui-ink">
+                              Administrators &amp; users with a real email:
+                            </div>
+                            <div className="flex gap-1.5">
+                              <input
+                                type="email"
+                                value={resetEmail}
+                                onChange={(e) => setResetEmail(e.target.value)}
+                                placeholder="Enter your registered email"
+                                className="flex-1 px-2.5 py-1.5 rounded-lg border border-ui-border bg-white text-xs text-ui-ink outline-none focus:border-brand-forest"
+                              />
+                              <button
+                                type="button"
+                                disabled={sendingReset}
+                                onClick={async () => {
+                                  const clean = resetEmail.trim().toLowerCase();
+                                  if (!clean || !clean.includes('@') || clean.endsWith('@earlylearn.ph')) {
+                                    setResetEmailMsg('Enter a real, non-synthetic email address.');
+                                    return;
+                                  }
+                                  setSendingReset(true);
+                                  setResetEmailMsg('');
+                                  await supabase.auth.resetPasswordForEmail(clean, {
+                                    redirectTo: `${window.location.origin}/login`,
+                                  });
+                                  setSendingReset(false);
+                                  setResetEmailMsg('If an account with that email exists, a reset link has been sent.');
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-brand-forest text-white font-bold text-xs cursor-pointer disabled:opacity-50 border-none"
+                              >
+                                {sendingReset ? 'Sending...' : 'Send Link'}
+                              </button>
+                            </div>
+                            {resetEmailMsg && (
+                              <p className="m-0 text-[11px] font-semibold text-brand-forest">
+                                {resetEmailMsg}
+                              </p>
+                            )}
+                          </div>
+                          <div className="pt-2 border-t border-ui-border/70">
+                            Applying as a Day Care Teacher?{' '}
+                            <Link to="/teacher-signup" className="font-bold text-brand-forest hover:underline">
+                              Submit a Teacher Application
+                            </Link>
+                          </div>
                         </motion.div>
                       )}
                     </AnimatePresence>
