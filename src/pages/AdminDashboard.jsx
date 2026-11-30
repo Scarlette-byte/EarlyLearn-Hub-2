@@ -5,7 +5,8 @@ import DashboardLayout from '../components/DashboardLayout.jsx';
 import MswdOverview from '../components/admin/MswdOverview.jsx';
 import EnrolleePopulation from '../components/admin/EnrolleePopulation.jsx';
 import DaycareCenterMonitoring from '../components/admin/DaycareCenterMonitoring.jsx';
-import ReportsGeneration from '../components/admin/ReportsGeneration.jsx';
+import Reports from '../components/admin/ReportsGeneration.jsx';
+import NotificationBell from '../components/NotificationBell.jsx';
 import ProgramMonitoring from '../components/admin/ProgramMonitoring.jsx';
 import CurriculumGuides from '../components/admin/CurriculumGuides.jsx';
 import AdminManageUsers from '../components/admin/AdminManageUsers.jsx';
@@ -59,7 +60,7 @@ const TABS = [
   { key: 'overview', label: 'MSWD Overview', icon: <IconOverview className="w-4 h-4" /> },
   { key: 'enrollees', label: 'Enrollee Population', icon: <IconLearners className="w-4 h-4" /> },
   { key: 'centers', label: 'Daycare Centers', icon: <IconTeachers className="w-4 h-4" /> },
-  { key: 'reports', label: 'Reports Generation', icon: <IconMaterials className="w-4 h-4" /> },
+  { key: 'reports', label: 'Reports', icon: <IconMaterials className="w-4 h-4" /> },
   { key: 'programs', label: 'Activity Monitoring', icon: <IconOverview className="w-4 h-4" /> },
   { key: 'curriculum', label: 'Curriculum Guides', icon: <IconMaterials className="w-4 h-4" /> },
   { key: 'users', label: 'Manage Users', icon: <IconUsers className="w-4 h-4" /> },
@@ -465,6 +466,7 @@ export default function AdminDashboard({ profile }) {
       subtitle="Municipal Social Welfare and Development Office • Manolo Fortich, Bukidnon"
       avatar="AD"
       roleBadge="MSWD Administrator"
+      notificationSlot={<NotificationBell userId={profile?.id} />}
       stats={[
         { label: 'Registered Children (3.11 – 4.11 y/o)', value: learners.length },
         { label: 'Daycare Centers (CDCs)', value: cdcs.length },
@@ -523,7 +525,7 @@ export default function AdminDashboard({ profile }) {
       {/* 3. REPORTS GENERATION                                */}
       {/* ---------------------------------------------------- */}
       {activeTab === 'reports' && (
-        <ReportsGeneration
+        <Reports
           learners={learners}
           cdcs={cdcs}
           teachers={teachers}
