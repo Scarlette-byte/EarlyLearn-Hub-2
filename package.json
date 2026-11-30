@@ -7,11 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:responsive": "playwright test tests/responsive.spec.js",
-    "test:e2e": "playwright test",
-    "test:e2e:headed": "playwright test --headed",
-    "seed:e2e": "node scripts/seed-e2e.mjs",
-    "cleanup:e2e": "node scripts/cleanup-e2e.mjs",
+    "test": "vitest run",
     "check:palette": "node scripts/check-palette.mjs"
   },
   "dependencies": {
@@ -27,7 +23,6 @@
     "react-router-dom": "^6.26.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
     "postcss": "^8.4.40",
