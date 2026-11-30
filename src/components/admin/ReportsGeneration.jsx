@@ -7,7 +7,7 @@ import { supabase, barangays } from '../../lib/supabaseClient';
 import { REPORT_REGISTRY, exportReportToCsv, logReportExport } from '../../lib/reportRegistry.js';
 import { Button, Table, FormField, Badge, EmptyState } from '../ui/index.js';
 
-export default function ReportsGeneration({
+export default function Reports({
   learners = [],
   cdcs = [],
   teachers = [],
@@ -112,7 +112,7 @@ export default function ReportsGeneration({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-lg font-bold text-[#2b261c] m-0 break-words">
-              Reports Generation
+              Reports
             </h3>
             <p className="text-xs text-[#7c725e] mt-1 m-0 break-words">
               Role-scoped MSWD &amp; ECCD formatted PDF and CSV reports.
