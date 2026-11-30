@@ -1,12 +1,10 @@
-import { createClient } from '@supabase/supabase-js';
-import { supabase, supabaseSecondaryAuth, normalizeAuthIdentifier, SUPABASE_URL, SUPABASE_ANON_KEY } from './supabaseClient.js';
+import { supabase, normalizeAuthIdentifier } from './supabaseClient.js';
 import {
   realTeachersList,
   cleanTeacherDisplayName,
-  normalizeTeacherName,
   fetchSyncedTeachersList,
 } from './curriculumData.js';
-import { isValidUuid, buildDefaultTeacherCode, parseTeacherContactAndCode } from './learnersService.js';
+import { isValidUuid, parseTeacherContactAndCode } from './learnersService.js';
 
 /**
  * Formats a clean display Teacher ID from a teacher object.
@@ -14,6 +12,7 @@ import { isValidUuid, buildDefaultTeacherCode, parseTeacherContactAndCode } from
 export function formatDisplayTeacherId(t) {
   if (!t) return '-';
   if (t.teacher_id) return String(t.teacher_id).toUpperCase();
+  if (t.teacher_code) return String(t.teacher_code).toUpperCase();
   if (t.email && t.email.endsWith('@earlylearn.ph')) {
     const prefix = t.email.split('@')[0];
     if (/[a-zA-Z]/.test(prefix)) return prefix.toUpperCase();
@@ -63,7 +62,6 @@ export async function resolveTeacherForLogin(identifier) {
     }
   } catch {}
 
-  // 2. Find matching teacher in roster
   const match = roster.find((t) => {
     if (!t) return false;
     const tId = String(t.id || '').toLowerCase();
@@ -77,40 +75,24 @@ export async function resolveTeacherForLogin(identifier) {
     const tName = (cleanTeacherDisplayName(t.full_name) || t.full_name || '').toLowerCase();
     const tDisplayId = formatDisplayTeacherId(t).toLowerCase();
 
-    // Match by Teacher ID: e.g. "tch-81", "ANDRESA.ALLOSO", "TCH-01"
     if (tId && (tId === rawLower || tId.replace('tch-', '') === rawLower)) return true;
     if (tBaseId && (tBaseId === rawLower || tBaseId.replace('tch-', '') === rawLower)) return true;
     if (tTeacherId && (tTeacherId === rawLower || tTeacherId.replace(/[^a-z0-9]/g, '') === rawLower.replace(/[^a-z0-9]/g, ''))) return true;
     if (tDisplayId && (tDisplayId === rawLower || tDisplayId.replace(/[^a-z0-9]/g, '') === rawLower.replace(/[^a-z0-9]/g, ''))) return true;
-
-    // Match by email or username prefix
     if (tEmail && (tEmail === rawLower || tEmailPrefix === rawLower)) return true;
     if (tBaseEmail && (tBaseEmail === rawLower || tBaseEmail.split('@')[0] === rawLower)) return true;
     const baseEntry = realTeachersList.find((r) => r.id === t.id || r.id === t.baseline_id);
     if (baseEntry && baseEntry.email && (baseEntry.email.toLowerCase() === rawLower || baseEntry.email.toLowerCase().split('@')[0] === rawLower)) {
       return true;
     }
-
-    // Match by mobile digits: e.g. "0939-430-5411"
     if (rawDigits.length >= 7 && tDigits.length >= 7) {
       if (tDigits.endsWith(rawDigits) || rawDigits.endsWith(tDigits)) return true;
     }
-
-    // Match by registration code: e.g. "ELH-TANKULAN-APA"
     if (tContact.toLowerCase().includes(rawLower) && rawLower.length >= 6) return true;
-
-    // Match by name tokens: e.g. "ANDRESA.ALLOSO" -> words ["andresa", "alloso"] in "andresa panlaan alloso"
-    if (rawTokens.length >= 2 && rawTokens.every((token) => tName.includes(token))) {
-      return true;
-    }
-
-    // Direct name match
+    if (rawTokens.length >= 2 && rawTokens.every((token) => tName.includes(token))) return true;
     if (rawClean.length >= 4 && tName.length >= 4) {
-      if (tName === rawClean || tName.includes(rawClean) || rawClean.includes(tName)) {
-        return true;
-      }
+      if (tName === rawClean || tName.includes(rawClean) || rawClean.includes(tName)) return true;
     }
-
     return false;
   });
 
@@ -118,14 +100,55 @@ export async function resolveTeacherForLogin(identifier) {
 }
 
 /**
- * Resets a teacher's password server-side via the `admin-reset-password` Edge Function
- * (`auth.admin.updateUserById`), without storing plaintext passwords in any table or localStorage.
+ * Issues a server-generated, single-use, expiring temporary password reset via `admin-reset-password`.
+ * Enforces the server-side scope matrix:
+ *   - Admin -> teachers & parents
+ *   - Teacher -> own approved parents only
+ *   - Nobody -> admins or self
  */
-export async function adminSetTeacherPassword(teacher, newPassword) {
-  if (!teacher || !newPassword || newPassword.length < 8) {
-    throw new Error('Teacher and a password with at least 8 characters are required.');
+export async function issuePasswordReset({ userId, email, reason }) {
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 5) {
+    throw new Error('Please provide a reset reason (at least 5 characters).');
+  }
+  if (!userId && !email) {
+    throw new Error('A target user ID or email is required.');
   }
 
+  const { data, error } = await supabase.functions.invoke('admin-reset-password', {
+    body: {
+      userId: userId && isValidUuid(userId) ? userId : undefined,
+      email: email || undefined,
+      reason: cleanReason,
+    },
+  });
+
+  if (error) {
+    let detail = error.message || 'Failed to issue password reset.';
+    try {
+      if (error.context && typeof error.context.json === 'function') {
+        const errJson = await error.context.json();
+        if (errJson?.error) detail = errJson.error;
+      }
+    } catch {}
+    throw new Error(detail);
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+
+  return {
+    userId: data?.userId || userId,
+    temporaryPassword: data?.temporaryPassword,
+    expiresAt: data?.expiresAt,
+  };
+}
+
+/**
+ * Compatibility wrapper for resetting a teacher's password via `issuePasswordReset`.
+ */
+export async function adminSetTeacherPassword(teacher, reason = 'Admin-assisted password reset') {
+  if (!teacher) throw new Error('Teacher record is required.');
   const rawContact = teacher.contact_number || '';
   const cleanContact = parseTeacherContactAndCode(rawContact).contactNumber || rawContact;
   const rawDigits = cleanContact.replace(/\D/g, '');
@@ -137,254 +160,19 @@ export async function adminSetTeacherPassword(teacher, newPassword) {
       ? `${displayTeacherId.toLowerCase().replace(/[^a-z0-9._-]/g, '')}@earlylearn.ph`
       : null);
 
-  const { data, error } = await supabase.functions.invoke('admin-reset-password', {
-    body: {
-      userId: isValidUuid(teacher.id) ? teacher.id : undefined,
-      email: fallbackEmail || undefined,
-      newPassword,
-      mustChangePassword: true,
-    },
+  const res = await issuePasswordReset({
+    userId: isValidUuid(teacher.id) ? teacher.id : undefined,
+    email: fallbackEmail || undefined,
+    reason,
   });
-
-  if (error) {
-    throw new Error(error.message || 'Failed to reset teacher password.');
-  }
-  if (data?.error) {
-    throw new Error(data.error);
-  }
 
   return {
     email: fallbackEmail,
     teacherId: displayTeacherId,
-    userId: data?.userId || teacher.id,
+    userId: res.userId,
+    temporaryPassword: res.temporaryPassword,
+    expiresAt: res.expiresAt,
   };
-}
-
-/**
- * Checks for a synced admin-set temporary password for a given teacher email or identifier.
- * Reads from:
- * 1. localStorage (instant on same device)
- * 2. Supabase teachers table (100% accessible to anon unauthenticated users on /login)
- * 3. Supabase materials table
- */
-export async function getTeacherSyncedCredential(identifier) {
-  if (!identifier) return null;
-  const rawLower = String(identifier).trim().toLowerCase();
-  const rawDigits = rawLower.replace(/\D/g, '');
-  const rawName = normalizeTeacherName(rawLower);
-
-  // 1. Check localStorage first
-  try {
-    const raw = localStorage.getItem(LOCAL_TEACHER_CREDS_KEY);
-    if (raw) {
-      const map = JSON.parse(raw);
-      if (map[rawLower]) return map[rawLower];
-      if (rawDigits && map[rawDigits]) return map[rawDigits];
-    }
-  } catch {}
-
-  // 2. Check Supabase teachers table (Publicly readable by anon users for auth verification)
-  try {
-    const { data: teachersData } = await supabase
-      .from('teachers')
-      .select('id, full_name, email, contact_number, barangay, cdc_id');
-
-    if (Array.isArray(teachersData)) {
-      for (const t of teachersData) {
-        const tContact = String(t.contact_number || '');
-        if (tContact.includes('||PASS:') || tContact.includes('||META:')) {
-          let pass = null;
-          if (tContact.includes('||PASS:')) {
-            pass = tContact.split('||PASS:')[1]?.split('||')[0]?.trim();
-          } else if (tContact.includes('||META:')) {
-            try {
-              const meta = JSON.parse(tContact.split('||META:')[1] || '{}');
-              pass = meta.password || meta.tempPass;
-            } catch {}
-          }
-
-          if (pass) {
-            const tEmail = String(t.email || '').toLowerCase();
-            const tId = String(t.id || '').toLowerCase();
-            const cleanContactOnly = tContact.split('||')[0].trim();
-            const tDigits = cleanContactOnly.replace(/\D/g, '');
-            const tCleanPhone = cleanContactOnly.toLowerCase();
-            const tName = normalizeTeacherName(t.full_name || '');
-
-            const isMatch =
-              tEmail === rawLower ||
-              tId === rawLower ||
-              (rawDigits.length >= 7 && (tDigits.endsWith(rawDigits) || rawDigits.endsWith(tDigits))) ||
-              (tCleanPhone && tCleanPhone === rawLower) ||
-              (rawName.length >= 4 && (tName.includes(rawName) || rawName.includes(tName)));
-
-            if (isMatch) {
-              return {
-                __teacher_credential_sync: true,
-                email: t.email,
-                teacher_id: t.id,
-                full_name: t.full_name,
-                barangay: t.barangay,
-                cdc_id: t.cdc_id,
-                contact_number: tContact,
-                temporary_password: pass,
-              };
-            }
-          }
-        }
-      }
-    }
-  } catch {}
-
-  // 3. Check Supabase materials table
-  try {
-    const { data: syncRows } = await supabase
-      .from('materials')
-      .select('content_text')
-      .ilike('title', '[TEACHER_CREDENTIAL_SYNC]%')
-      .limit(50);
-
-    if (Array.isArray(syncRows)) {
-      for (const row of syncRows) {
-        try {
-          const parsed = JSON.parse(row.content_text || '{}');
-          if (parsed && parsed.__teacher_credential_sync) {
-            const pEmail = String(parsed.email || '').toLowerCase();
-            const pId = String(parsed.teacher_id || '').toLowerCase();
-            const pBaseId = String(parsed.baseline_id || '').toLowerCase();
-            if (pEmail === rawLower || pId === rawLower || pBaseId === rawLower) {
-              return parsed;
-            }
-          }
-        } catch {}
-      }
-    }
-  } catch {}
-
-  return null;
-}
-
-const LOCAL_PARENT_CREDS_KEY = 'earlylearn_parent_credentials';
-
-/**
- * Saves and cloud-synchronizes credentials for a parent account created by a teacher.
- */
-export async function saveParentSyncedCredential(cred) {
-  if (!cred || !cred.authEmail) return;
-  const payload = {
-    __parent_credential_sync: true,
-    email: cred.authEmail.toLowerCase().trim(),
-    identifier: cred.identifier || '',
-    child_name: cred.childName || '',
-    parent_name: cred.parentName || '',
-    barangay: cred.barangay || '',
-    cdc_name: cred.cdcName || '',
-    temporary_password: cred.password,
-    approval_status: 'approved',
-    updated_at: new Date().toISOString(),
-  };
-
-  // Local storage cache
-  try {
-    const raw = localStorage.getItem(LOCAL_PARENT_CREDS_KEY);
-    const map = raw ? JSON.parse(raw) : {};
-    map[payload.email] = payload;
-    if (payload.identifier) map[payload.identifier.toLowerCase()] = payload;
-    if (payload.child_name) map[payload.child_name.toLowerCase()] = payload;
-    localStorage.setItem(LOCAL_PARENT_CREDS_KEY, JSON.stringify(map));
-    window.dispatchEvent(new Event('earlylearn_parent_credentials_updated'));
-  } catch {}
-
-  // Cloud sync in materials table
-  try {
-    const syncTitle = `[PARENT_CREDENTIAL_SYNC] ${payload.email}`;
-    const { data: existing } = await supabase
-      .from('materials')
-      .select('id')
-      .ilike('title', `${syncTitle}%`)
-      .limit(1);
-
-    if (existing && existing.length > 0) {
-      await supabase
-        .from('materials')
-        .update({
-          content_text: JSON.stringify(payload),
-          status: 'approved',
-        })
-        .eq('id', existing[0].id);
-    } else {
-      const { data: cat } = await supabase.from('categories').select('id').limit(1);
-      await supabase.from('materials').insert({
-        category_id: cat?.[0]?.id || null,
-        type: 'story',
-        title: syncTitle,
-        age_range: '3-5',
-        status: 'approved',
-        content_text: JSON.stringify(payload),
-      });
-    }
-  } catch (e) {
-    console.warn('Could not sync parent credential to materials:', e);
-  }
-}
-
-/**
- * Retrieves a synced parent credential by phone, email, or child name.
- */
-export async function getParentSyncedCredential(identifier) {
-  if (!identifier) return null;
-  const rawLower = String(identifier).trim().toLowerCase();
-  const rawDigits = rawLower.replace(/\D/g, '');
-
-  // Check localStorage first
-  try {
-    const raw = localStorage.getItem(LOCAL_PARENT_CREDS_KEY);
-    if (raw) {
-      const map = JSON.parse(raw);
-      if (map[rawLower]) return map[rawLower];
-      if (rawDigits.length >= 7) {
-        for (const k of Object.keys(map)) {
-          if (k.replace(/\D/g, '').endsWith(rawDigits) || rawDigits.endsWith(k.replace(/\D/g, ''))) {
-            return map[k];
-          }
-        }
-      }
-    }
-  } catch {}
-
-  // Check Supabase materials table
-  try {
-    const { data: syncRows } = await supabase
-      .from('materials')
-      .select('content_text')
-      .ilike('title', '[PARENT_CREDENTIAL_SYNC]%')
-      .limit(50);
-
-    if (Array.isArray(syncRows)) {
-      for (const row of syncRows) {
-        try {
-          const parsed = JSON.parse(row.content_text || '{}');
-          if (parsed && parsed.__parent_credential_sync) {
-            const pEmail = String(parsed.email || '').toLowerCase();
-            const pIdent = String(parsed.identifier || '').toLowerCase();
-            const pChild = String(parsed.child_name || '').toLowerCase();
-            const pDigits = pIdent.replace(/\D/g, '');
-
-            if (pEmail === rawLower || pIdent === rawLower || pChild === rawLower) {
-              return parsed;
-            }
-            if (rawDigits.length >= 7 && pDigits.length >= 7) {
-              if (pDigits.endsWith(rawDigits) || rawDigits.endsWith(pDigits)) {
-                return parsed;
-              }
-            }
-          }
-        } catch {}
-      }
-    }
-  } catch {}
-
-  return null;
 }
 
 /**
@@ -398,7 +186,6 @@ export async function resolveParentForLogin(identifier) {
   const rawLower = raw.toLowerCase();
   const rawDigits = raw.replace(/\D/g, '');
 
-  // 1. Check Supabase learners table
   try {
     const { data: learners } = await supabase
       .from('learners')
