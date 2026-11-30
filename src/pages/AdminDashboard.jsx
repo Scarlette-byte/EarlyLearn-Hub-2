@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
-import { isSuperAdminUser } from '../lib/roles.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import MswdOverview from '../components/admin/MswdOverview.jsx';
 import EnrolleePopulation from '../components/admin/EnrolleePopulation.jsx';
@@ -8,8 +8,7 @@ import DaycareCenterMonitoring from '../components/admin/DaycareCenterMonitoring
 import ReportsGeneration from '../components/admin/ReportsGeneration.jsx';
 import ProgramMonitoring from '../components/admin/ProgramMonitoring.jsx';
 import CurriculumGuides from '../components/admin/CurriculumGuides.jsx';
-import ManageTeachers from './ManageTeachers.jsx';
-import ManageUsers from './ManageUsers.jsx';
+import AdminManageUsers from '../components/admin/AdminManageUsers.jsx';
 import {
   baselineCdcs,
   baselineActivityReports,
@@ -63,12 +62,17 @@ const TABS = [
   { key: 'reports', label: 'Reports Generation', icon: <IconMaterials className="w-4 h-4" /> },
   { key: 'programs', label: 'Activity Monitoring', icon: <IconOverview className="w-4 h-4" /> },
   { key: 'curriculum', label: 'Curriculum Guides', icon: <IconMaterials className="w-4 h-4" /> },
-  { key: 'teachers', label: 'Manage Teachers', icon: <IconTeachers className="w-4 h-4" /> },
+  { key: 'users', label: 'Manage Users', icon: <IconUsers className="w-4 h-4" /> },
   { key: 'categories', label: 'Categories', icon: <IconCategories className="w-4 h-4" /> },
 ];
 
 export default function AdminDashboard({ profile }) {
-  const [activeTab, setActiveTab] = useState('overview');
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') || 'overview';
+  const [activeTab, setActiveTab] = useState(
+    initialTab === 'teachers' ? 'users' : initialTab
+  );
+  const [pendingTeachersBadge, setPendingTeachersBadge] = useState(0);
   const [dbSummary, setDbSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
 
@@ -447,27 +451,20 @@ export default function AdminDashboard({ profile }) {
   const statusPillKind = (s) =>
     ({ approved: 'teacher', pending: 'admin', rejected: 'student' }[s] || 'teacher');
 
-  const isSuperAdmin = isSuperAdminUser(profile);
-  const visibleTabs = isSuperAdmin
-    ? [
-        ...TABS,
-        { key: 'users', label: 'Manage Users', icon: <IconUsers className="w-4 h-4" /> },
-      ]
-    : TABS;
+  const visibleTabs = TABS.map((t) =>
+    t.key === 'users' && pendingTeachersBadge > 0
+      ? { ...t, badge: pendingTeachersBadge }
+      : t
+  );
 
   return (
     <DashboardLayout
-      logoSubtitle={isSuperAdmin ? 'Superadmin' : 'MSWD Admin'}
+      logoSubtitle="MSWD Admin"
       tabs={visibleTabs}
-      title={isSuperAdmin ? 'Municipal Superadmin Governance' : 'MSWD Admin Dashboard'}
-      subtitle={
-        isSuperAdmin
-          ? 'Supreme Municipal System Administration, User Control & ECCD Oversight • Manolo Fortich'
-          : 'Municipal Social Welfare and Development Office • Manolo Fortich, Bukidnon'
-      }
-      avatar={isSuperAdmin ? 'SA' : 'AD'}
-      roleBadge={isSuperAdmin ? 'Municipal Superadmin' : 'MSWD Administrator'}
-      isSuperAdmin={isSuperAdmin}
+      title="MSWD Admin Dashboard"
+      subtitle="Municipal Social Welfare and Development Office • Manolo Fortich, Bukidnon"
+      avatar="AD"
+      roleBadge="MSWD Administrator"
       stats={[
         { label: 'Registered Children (3.11 – 4.11 y/o)', value: learners.length },
         { label: 'Daycare Centers (CDCs)', value: cdcs.length },
@@ -556,14 +553,14 @@ export default function AdminDashboard({ profile }) {
       )}
 
       {/* ---------------------------------------------------- */}
-      {/* MANAGE TEACHERS (BARANGAY, CDC, CREDENTIALS)         */}
+      {/* UNIFIED MANAGE USERS (TEACHERS, PARENTS, ADMINS)     */}
       {/* ---------------------------------------------------- */}
-      {activeTab === 'teachers' && <ManageTeachers />}
-
-      {/* ---------------------------------------------------- */}
-      {/* MANAGE USERS & CREATE ADMIN (SUPERADMIN)             */}
-      {/* ---------------------------------------------------- */}
-      {activeTab === 'users' && isSuperAdmin && <ManageUsers currentUser={profile} />}
+      {activeTab === 'users' && (
+        <AdminManageUsers
+          currentUser={profile}
+          onPendingCountChange={setPendingTeachersBadge}
+        />
+      )}
 
       {/* ---------------------------------------------------- */}
       {/* CATEGORIES MANAGEMENT                                */}

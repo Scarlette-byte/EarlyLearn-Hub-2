@@ -9,7 +9,7 @@ export const REPORT_REGISTRY = [
     id: 'class_enrollment',
     title: 'Class Enrollment Report',
     description: 'Enrolled learners grouped by Barangay, CDC, and Class/Age Level.',
-    allowedRoles: ['superadmin', 'admin', 'teacher'],
+    allowedRoles: ['admin', 'teacher'],
     columns: [
       { key: 'full_name', label: 'Learner Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -39,7 +39,7 @@ export const REPORT_REGISTRY = [
     id: 'activity',
     title: 'Activity & Curriculum Compliance Report',
     description: 'Submitted learning activities, materials, and MSWD verification status.',
-    allowedRoles: ['superadmin', 'admin', 'teacher'],
+    allowedRoles: ['admin', 'teacher'],
     columns: [
       { key: 'title', label: 'Activity / Material' },
       { key: 'barangay', label: 'Barangay' },
@@ -69,7 +69,7 @@ export const REPORT_REGISTRY = [
     id: 'teachers_list',
     title: 'List of Teachers / CDWs',
     description: 'Accredited Child Development Workers assigned across Barangays and CDCs.',
-    allowedRoles: ['superadmin', 'admin'],
+    allowedRoles: ['admin'],
     columns: [
       { key: 'full_name', label: 'Teacher / CDW Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -95,7 +95,7 @@ export const REPORT_REGISTRY = [
     id: 'student_progress',
     title: 'Student Individual Progress Report',
     description: 'Per-learner activity completion and latest assessment summary.',
-    allowedRoles: ['superadmin', 'admin', 'teacher'],
+    allowedRoles: ['admin', 'teacher'],
     columns: [
       { key: 'full_name', label: 'Learner Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -133,7 +133,7 @@ export const REPORT_REGISTRY = [
     id: 'student_development',
     title: 'Student Development Report',
     description: 'ECCD developmental domain scores and interpretation per learner.',
-    allowedRoles: ['superadmin', 'admin', 'teacher'],
+    allowedRoles: ['admin', 'teacher'],
     columns: [
       { key: 'learner_name', label: 'Learner Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -171,7 +171,7 @@ export const REPORT_REGISTRY = [
     title: 'Monthly Center Outcomes (ECCD Council Form 1.1)',
     description:
       'ECCD Council Form 1.1 style summary: domain scaled scores, overall standard score, and 3–6 month improvement.',
-    allowedRoles: ['superadmin', 'admin', 'teacher'],
+    allowedRoles: ['admin', 'teacher'],
     columns: [
       { key: 'cdc_name', label: 'Child Development Center' },
       { key: 'barangay', label: 'Barangay' },

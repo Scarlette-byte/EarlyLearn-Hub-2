@@ -14,7 +14,6 @@ export const td = 'px-4 py-3 text-sm border-b border-slate-100 text-slate-800 al
 
 export function pillClass(kind) {
   const map = {
-    superadmin: 'bg-purple-50 text-purple-800 border border-purple-200',
     admin: 'bg-amber-50 text-amber-800 border border-amber-200',
     teacher: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
     cdt: 'bg-emerald-50 text-emerald-800 border border-emerald-200',

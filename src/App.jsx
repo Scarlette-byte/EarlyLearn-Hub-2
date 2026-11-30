@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login.jsx';
 import SignUp from './pages/SignUp.jsx';
+import TeacherSignUp from './pages/TeacherSignUp.jsx';
+import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import { DashboardTabSkeleton } from './components/ui/Skeleton.jsx';
 
@@ -16,11 +18,13 @@ export default function App() {
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<SignUp />} />
+        <Route path="/teacher-signup" element={<TeacherSignUp />} />
+        <Route path="/admin-invite" element={<AdminInviteAccept />} />
 
         <Route
           path="/admin-dashboard"
           element={
-            <ProtectedRoute allowedRoles={['admin', 'superadmin']}>
+            <ProtectedRoute allowedRoles={['admin']}>
               {(profile) => <AdminDashboard profile={profile} />}
             </ProtectedRoute>
           }
@@ -43,6 +47,9 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+
+        <Route path="/manage-users" element={<Navigate to="/admin-dashboard?tab=users" replace />} />
+        <Route path="/manage-teachers" element={<Navigate to="/admin-dashboard?tab=users" replace />} />
 
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

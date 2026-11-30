@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { supabase, barangays, normalizeAuthIdentifier } from '../lib/supabaseClient';
 import { adminSetTeacherPassword } from '../lib/teacherAuthService.js';
 import { createParentAccountByTeacher } from '../lib/learnersService.js';
-import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js';
+import { validatePassword, generateStrongPassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import {
   cardBox,
@@ -12,7 +12,6 @@ import {
   pillClass,
 } from '../lib/ui.js';
 import {
-  isSuperAdminUser,
   getDbRole,
 } from '../lib/roles.js';
 import {
@@ -27,17 +26,12 @@ import {
   IconClose,
 } from '../components/Icons.jsx';
 
-function buildRandomPassword(length = 10) {
-  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%';
-  let pass = '';
-  for (let i = 0; i < length; i++) {
-    pass += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return pass;
+function buildRandomPassword(length = 12) {
+  return generateStrongPassword(length);
 }
 
 export default function ManageUsers({ currentUser }) {
-  const isCallerSuperAdmin = isSuperAdminUser(currentUser);
+  const isCallerAdmin = String(currentUser?.role || '').toLowerCase() === 'admin';
 
   const [users, setUsers] = useState([]);
   const [teachersMap, setTeachersMap] = useState({});
@@ -157,8 +151,8 @@ export default function ManageUsers({ currentUser }) {
 
   // --- Shared helper to invoke `create-admin` Edge Function ---
   async function invokeCreateAdminEdgeFunction({ fullName, identifierInput, barangay, password }) {
-    if (!isCallerSuperAdmin) {
-      throw new Error('Only a Municipal Superadmin can create Administrator accounts.');
+    if (!isCallerAdmin) {
+      throw new Error('Only an MSWD Administrator can manage administrator accounts.');
     }
 
     const { authEmail, isPhone, display } = normalizeAuthIdentifier(identifierInput);
@@ -609,7 +603,7 @@ export default function ManageUsers({ currentUser }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isCallerSuperAdmin && (
+            {isCallerAdmin && (
               <button
                 type="button"
                 onClick={() => {
@@ -768,9 +762,7 @@ export default function ManageUsers({ currentUser }) {
                       <span className={pillClass(u.role)}>
                         {u.role === 'student'
                           ? 'student / parent'
-                          : u.role === 'superadmin'
-                            ? 'Superadmin'
-                            : u.role}
+                          : u.role}
                       </span>
                     </td>
 
@@ -1300,7 +1292,7 @@ export default function ManageUsers({ currentUser }) {
                   >
                     <option value="teacher">Day Care Teacher (Teacher Portal)</option>
                     <option value="student">Student / Parent (Learning Portal)</option>
-                    {isCallerSuperAdmin && (
+                    {isCallerAdmin && (
                       <option value="admin">Administrator (via server create-admin)</option>
                     )}
                   </select>

@@ -30,6 +30,7 @@ import {
   parseTeacherContactAndCode,
   packTeacherContactAndCode,
 } from '../lib/learnersService.js';
+import { issuePasswordReset } from '../lib/teacherAuthService.js';
 import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopment.jsx';
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
 import {
@@ -274,9 +275,9 @@ const [newParentName, setNewParentName] = useState('');
 const [newChildName, setNewChildName] = useState('');
 const [newChildAge, setNewChildAge] = useState('3-3.11');
 const [newParentIdentifier, setNewParentIdentifier] = useState('');
-const [newParentPassword, setNewParentPassword] = useState('');
 const [creatingParent, setCreatingParent] = useState(false);
 const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
+const [parentResetModal, setParentResetModal] = useState(null);
 
 // Filter assignments targeted strictly to this logged-in teacher (deduplicated by curriculum level, quarter, week & topic)
 const myAssignedTopics = useMemo(() => {
@@ -2981,10 +2982,6 @@ const handleFileSelected = async (file) => {
       alert('Please enter a mobile phone number or email address for the parent.');
       return;
     }
-    if (!newParentPassword || newParentPassword.length < 6) {
-      alert('Password must be at least 6 characters long.');
-      return;
-    }
 
     setCreatingParent(true);
     setLearnerActionMsg({ text: '', type: '' });
@@ -3001,7 +2998,6 @@ const handleFileSelected = async (file) => {
         childName: newChildName.trim(),
         childAge: newChildAge,
         identifier: newParentIdentifier.trim(),
-        password: newParentPassword,
         teacherId: currentUserId,
         teacherName: effectiveTeacherName,
         barangay: effectiveBrgy,
@@ -3014,7 +3010,6 @@ const handleFileSelected = async (file) => {
       setNewParentName('');
       setNewChildName('');
       setNewParentIdentifier('');
-      setNewParentPassword('');
       setCreatedParentCredentials(res.credentials);
       await loadMyLearners();
       setLearnerActionMsg({
@@ -3924,10 +3919,6 @@ const handleFileSelected = async (file) => {
               <button
                 type="button"
                 onClick={() => {
-                  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-                  let pass = '';
-                  for (let i = 0; i < 8; i++) pass += chars.charAt(Math.floor(Math.random() * chars.length));
-                  setNewParentPassword(pass);
                   setCreateParentModalOpen(true);
                 }}
                 className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-xs cursor-pointer flex items-center gap-1.5"
@@ -4089,6 +4080,25 @@ const handleFileSelected = async (file) => {
                                     <span>Approve</span>
                                   </button>
                                 )}
+                                {!isPending && !isRejected && l.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setParentResetModal({
+                                        learner: l,
+                                        reason: '',
+                                        loading: false,
+                                        result: null,
+                                        error: '',
+                                      })
+                                    }
+                                    className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1"
+                                    title="Issue one-time temporary password reset"
+                                  >
+                                    <Icon name="key" size={12} />
+                                    <span>Reset Password</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setActiveTab('child_development')}
@@ -4201,18 +4211,8 @@ const handleFileSelected = async (file) => {
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1">
-                      Temporary / Initial Password *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      minLength={6}
-                      value={newParentPassword}
-                      onChange={(e) => setNewParentPassword(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs outline-none focus:border-slate-800"
-                    />
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                    A secure one-time temporary password (valid for 24 hours) will be generated by the server and shown once after creation. The parent must change it on first login.
                   </div>
 
                   <div className="pt-2 flex justify-end gap-2">
@@ -4266,8 +4266,8 @@ const handleFileSelected = async (file) => {
                     <strong className="select-all">{createdParentCredentials.identifier}</strong>
                   </div>
                   <div>
-                    <span className="text-slate-500">Password:</span>{' '}
-                    <strong className="text-rose-700 select-all">{createdParentCredentials.password}</strong>
+                    <span className="text-slate-500">One-Time Password (shown once):</span>{' '}
+                    <strong className="text-rose-700 select-all">{createdParentCredentials.temporaryPassword}</strong>
                   </div>
                 </div>
 
@@ -4275,7 +4275,7 @@ const handleFileSelected = async (file) => {
                   <button
                     type="button"
                     onClick={() => {
-                      const text = `EarlyLearn Hub Parent Account:\nLearner: ${createdParentCredentials.childName}\nLogin: ${createdParentCredentials.identifier}\nPassword: ${createdParentCredentials.password}\nCenter: ${createdParentCredentials.cdcName}`;
+                      const text = `EarlyLearn Hub Parent Account:\nLearner: ${createdParentCredentials.childName}\nLogin: ${createdParentCredentials.identifier}\nOne-Time Password: ${createdParentCredentials.temporaryPassword}\nCenter: ${createdParentCredentials.cdcName}\n(Expires in 24h; change on first login)`;
                       navigator.clipboard?.writeText(text);
                       alert('Parent credentials copied to clipboard!');
                     }}
@@ -4292,6 +4292,116 @@ const handleFileSelected = async (file) => {
                     Done
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal: Teacher Scoped Parent Password Reset */}
+          {parentResetModal && (
+            <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h4 className="font-fraunces text-base font-bold text-slate-900 m-0">
+                      Reset Parent Password
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5 m-0">
+                      Learner: <strong>{parentResetModal.learner.full_name}</strong> ({parentResetModal.learner.parent_name || 'Parent'})
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setParentResetModal(null)}
+                    className="text-slate-400 hover:text-slate-700 bg-transparent border-none cursor-pointer"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+
+                {!parentResetModal.result ? (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setParentResetModal((prev) => ({ ...prev, loading: true, error: '' }));
+                      try {
+                        const res = await issuePasswordReset({
+                          userId: parentResetModal.learner.id,
+                          reason: parentResetModal.reason,
+                        });
+                        setParentResetModal((prev) => ({ ...prev, loading: false, result: res }));
+                      } catch (err) {
+                        setParentResetModal((prev) => ({
+                          ...prev,
+                          loading: false,
+                          error: err.message || 'Failed to reset parent password.',
+                        }));
+                      }
+                    }}
+                    className="space-y-3"
+                  >
+                    <p className="text-xs text-slate-600 m-0">
+                      Confirm the parent&apos;s identity in person or by phone before issuing a one-time reset code. All active sessions for this parent will be signed out.
+                    </p>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1">
+                        Reset Reason (logged in audit trail) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={5}
+                        placeholder="e.g. Verified in person at CDC — forgot password"
+                        value={parentResetModal.reason}
+                        onChange={(e) =>
+                          setParentResetModal((prev) => ({ ...prev, reason: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:border-slate-800"
+                      />
+                    </div>
+                    {parentResetModal.error && (
+                      <p className="text-xs text-rose-700 font-semibold m-0">{parentResetModal.error}</p>
+                    )}
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setParentResetModal(null)}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={parentResetModal.loading}
+                        className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {parentResetModal.loading ? 'Issuing Reset...' : 'Issue One-Time Code'}
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="space-y-3 text-center">
+                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-left text-xs font-mono space-y-1.5">
+                      <div>
+                        <span className="text-slate-500">One-Time Password (shown once):</span>{' '}
+                        <strong className="text-rose-700 select-all">{parentResetModal.result.temporaryPassword}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Expires:</span>{' '}
+                        <strong>{new Date(parentResetModal.result.expiresAt).toLocaleTimeString()}</strong>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500 m-0">
+                      This code is shown only once and expires in 60 minutes. The parent will be required to set a new personal password on login.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setParentResetModal(null)}
+                      className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

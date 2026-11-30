@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import { generateStrongPassword } from '../lib/passwordPolicy.js';
 import {
   supabase,
   supabaseSecondaryAuth,
@@ -210,12 +211,7 @@ export default function ManageTeachers() {
   const cdcsForBarangay = (brgy) => cdcs.filter((c) => c.barangay === brgy);
 
   function generatePassword() {
-    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%';
-    let p = '';
-    for (let i = 0; i < 9; i++) {
-      p += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return p;
+    return generateStrongPassword(12);
   }
 
   // --- Add Teacher (Admin creates Teacher account with Teacher ID & Password) ---

@@ -1,17 +1,15 @@
 // Centralized server-trusted role resolution for EarlyLearn Hub.
-// Role and superadmin authority are derived strictly from Supabase JWT `app_metadata`
-// (populated server-side in 1C). Client-editable `user_metadata`, `localStorage`,
-// and `public.profiles.role` are never trusted for authorization.
+// Role authority is derived strictly from Supabase JWT `app_metadata`.
+// Client-editable `user_metadata`, `localStorage`, and `public.profiles.role`
+// are never trusted for authorization.
 
-export const ROLE_SUPERADMIN = 'superadmin';
 export const ROLE_ADMIN = 'admin';
 export const ROLE_TEACHER = 'teacher';
 export const ROLE_STUDENT = 'student';
 
 /**
  * Decodes the `app_metadata` object from a Supabase JWT access token payload, if provided.
- * Used only as a read-side fallback alongside `user.app_metadata` (e.g. when a Custom Access
- * Token Hook injects claims directly into the JWT). Server APIs verify the JWT signature.
+ * Used only as a read-side fallback alongside `user.app_metadata`.
  */
 export function decodeJwtAppMetadata(accessToken) {
   if (!accessToken || typeof accessToken !== 'string') return null;
@@ -59,26 +57,13 @@ export function getTrustedAppMetadata(subject) {
 }
 
 /**
- * Determines whether the subject carries a server-trusted Superadmin claim in `app_metadata`.
- */
-export function isSuperAdminUser(subject) {
-  const appMeta = getTrustedAppMetadata(subject);
-  if (!appMeta) return false;
-
-  const rawRole = String(appMeta.role || '').toLowerCase().trim();
-  return rawRole === ROLE_SUPERADMIN || appMeta.is_superadmin === true;
-}
-
-/**
  * Returns the server-trusted application role from JWT `app_metadata`:
- *   'superadmin' | 'admin' | 'teacher' | 'student' | null
+ *   'admin' | 'teacher' | 'student' | null
  * Returns `null` when no valid server `app_metadata` role claim is present.
  */
 export function getEffectiveRole(subject) {
   const appMeta = getTrustedAppMetadata(subject);
   if (!appMeta) return null;
-
-  if (isSuperAdminUser(subject)) return ROLE_SUPERADMIN;
 
   const rawRole = String(appMeta.role || '').toLowerCase().trim();
   if (rawRole === ROLE_ADMIN) return ROLE_ADMIN;
@@ -92,7 +77,7 @@ export function getEffectiveRole(subject) {
  * Maps a server-trusted role to its canonical dashboard route, or `/login` when absent.
  */
 export function getRoleDashboardPath(role) {
-  if (role === ROLE_SUPERADMIN || role === ROLE_ADMIN) return '/admin-dashboard';
+  if (role === ROLE_ADMIN) return '/admin-dashboard';
   if (role === ROLE_TEACHER) return '/teacher-dashboard';
   if (role === ROLE_STUDENT || role === 'parent') return '/student-dashboard';
   return '/login';
@@ -100,10 +85,10 @@ export function getRoleDashboardPath(role) {
 
 /**
  * Maps an application role to the value stored in `public.profiles.role`
- * (`CHECK (role IN ('student', 'teacher', 'admin'))`).
+ * (`CHECK (role IN ('admin', 'teacher', 'student'))`).
  */
 export function getDbRole(role) {
-  if (role === ROLE_SUPERADMIN || role === ROLE_ADMIN) return ROLE_ADMIN;
+  if (role === ROLE_ADMIN) return ROLE_ADMIN;
   if (role === ROLE_TEACHER) return ROLE_TEACHER;
   return ROLE_STUDENT;
 }
@@ -113,10 +98,8 @@ export function getDbRole(role) {
  */
 export function formatRoleLabel(role) {
   switch (role) {
-    case ROLE_SUPERADMIN:
-      return 'Municipal Superadmin';
     case ROLE_ADMIN:
-      return 'MSWD ECCD Administrator';
+      return 'MSWD Administrator';
     case ROLE_TEACHER:
       return 'Daycare Worker (Teacher)';
     case ROLE_STUDENT:
