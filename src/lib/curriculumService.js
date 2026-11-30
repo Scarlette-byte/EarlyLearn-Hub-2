@@ -7,7 +7,8 @@ import { supabase } from './supabaseClient.js';
 export async function fetchCurriculaFromDb({ level = null, schoolYear = null } = {}) {
   let query = supabase
     .from('curricula')
-    .select('id, title, level, school_year, description, created_at, topics(id, title, quarter, sort_order)')
+    .select('id, title, level, school_year, description, file_path, deleted_at, created_at, topics(id, title, quarter, sort_order)')
+    .is('deleted_at', null)
     .order('created_at', { ascending: false });
 
   if (level) query = query.eq('level', level);
@@ -18,7 +19,19 @@ export async function fetchCurriculaFromDb({ level = null, schoolYear = null } =
   return data || [];
 }
 
-export async function createCurriculumInDb({ title, level, schoolYear, description = '' }) {
+export async function uploadCurriculumGuideFile(file) {
+  if (!file) return null;
+  const safeName = String(file.name || 'guide.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const path = `curriculum-guides/${Date.now()}_${safeName}`;
+  const { error } = await supabase.storage.from('teacher-materials').upload(path, file, {
+    contentType: file.type || 'application/octet-stream',
+    upsert: false,
+  });
+  if (error) throw new Error(`Upload failed: ${error.message}`);
+  return path;
+}
+
+export async function createCurriculumInDb({ title, level, schoolYear, description = '', filePath = null }) {
   const { data: userData } = await supabase.auth.getUser();
   const { data, error } = await supabase
     .from('curricula')
@@ -27,6 +40,7 @@ export async function createCurriculumInDb({ title, level, schoolYear, descripti
       level,
       school_year: schoolYear,
       description: description || null,
+      file_path: filePath || null,
       created_by: userData?.user?.id || null,
     })
     .select()
@@ -34,6 +48,35 @@ export async function createCurriculumInDb({ title, level, schoolYear, descripti
 
   if (error) throw new Error(`Failed to create curriculum: ${error.message}`);
   return data;
+}
+
+export async function updateCurriculumInDb(id, { title, level, schoolYear, description = '', filePath }) {
+  const payload = {
+    title: String(title || '').trim(),
+    level,
+    school_year: schoolYear,
+    description: description || null,
+  };
+  if (filePath !== undefined) payload.file_path = filePath;
+
+  const { data, error } = await supabase
+    .from('curricula')
+    .update(payload)
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) throw new Error(`Failed to update curriculum: ${error.message}`);
+  return data;
+}
+
+export async function softDeleteCurriculumInDb(id) {
+  const { error } = await supabase
+    .from('curricula')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id);
+
+  if (error) throw new Error(`Failed to delete curriculum: ${error.message}`);
 }
 
 export async function createTopicInDb({ curriculumId, title, quarter = 1, sortOrder = 0 }) {
