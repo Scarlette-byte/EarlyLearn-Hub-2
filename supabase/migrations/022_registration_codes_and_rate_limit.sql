@@ -73,14 +73,71 @@ BEGIN
 END;
 $$;
 
--- Backfill missing registration codes (preserving existing ||CODE:... from contact_number if unique)
--- and backfill a default active class for approved teachers with a cdc_id but no active class yet.
+-- Backfill missing cdc_id (from classes or profiles.cdc_name), missing registration codes,
+-- and a default active class for approved teachers.
 DO $$
 DECLARE
   r record;
   v_legacy_code text;
   v_final_code text;
+  v_resolved_cdc_id uuid;
 BEGIN
+  -- 0. Backfill teachers.cdc_id when null using existing classes or profiles.cdc_name
+  FOR r IN
+    SELECT
+      t.id,
+      coalesce(to_jsonb(p) ->> 'cdc_name', '') AS profile_cdc_name
+    FROM public.teachers t
+    JOIN public.profiles p ON p.id = t.id
+    WHERE t.cdc_id IS NULL
+  LOOP
+    SELECT cl.cdc_id INTO v_resolved_cdc_id
+    FROM public.classes cl
+    WHERE cl.teacher_id = r.id AND cl.cdc_id IS NOT NULL
+    ORDER BY cl.created_at DESC
+    LIMIT 1;
+
+    IF v_resolved_cdc_id IS NULL AND trim(r.profile_cdc_name) <> '' THEN
+      SELECT c.id INTO v_resolved_cdc_id
+      FROM public.cdcs c
+      WHERE lower(trim(c.name)) = lower(trim(r.profile_cdc_name))
+      LIMIT 1;
+    END IF;
+
+    -- Fallback for Andresa Panlaan Alloso (frontend: St. Joseph Child Development Center, Tankulan)
+    IF v_resolved_cdc_id IS NULL THEN
+      SELECT p.full_name INTO v_legacy_code FROM public.profiles p WHERE p.id = r.id;
+      IF coalesce(v_legacy_code, '') ILIKE '%Andresa%Alloso%' THEN
+        SELECT c.id INTO v_resolved_cdc_id
+        FROM public.cdcs c
+        WHERE c.name ILIKE '%St.%Joseph%'
+           OR c.name ILIKE '%Poblacion Tankulan%'
+        ORDER BY (c.name ILIKE '%St.%Joseph%') DESC
+        LIMIT 1;
+
+        IF v_resolved_cdc_id IS NULL THEN
+          SELECT id INTO v_resolved_cdc_id
+          FROM public.barangays
+          WHERE name ILIKE '%Tankulan%'
+          LIMIT 1;
+          IF v_resolved_cdc_id IS NOT NULL THEN
+            INSERT INTO public.cdcs (barangay_id, name, center_type, status)
+            VALUES (v_resolved_cdc_id, 'St. Joseph Child Development Center', 'CDC', 'active')
+            RETURNING id INTO v_resolved_cdc_id;
+          END IF;
+        END IF;
+      END IF;
+      v_legacy_code := NULL;
+    END IF;
+
+    IF v_resolved_cdc_id IS NOT NULL THEN
+      UPDATE public.teachers
+      SET cdc_id = v_resolved_cdc_id,
+          updated_at = now()
+      WHERE id = r.id;
+    END IF;
+  END LOOP;
+
   FOR r IN
     SELECT
       t.id,
