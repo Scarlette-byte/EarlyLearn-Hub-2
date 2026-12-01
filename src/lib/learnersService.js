@@ -200,10 +200,21 @@ export async function verifyTeacherRegistrationCode(codeInput) {
 
   // 1. Narrow RPC lookup (anon-safe, rate-limited, no teacher list exposed)
   try {
-    const { data: rpcRows, error: rpcErr } = await supabase.rpc('verify_teacher_registration_code', {
+    let { data: rpcRows, error: rpcErr } = await supabase.rpc('verify_teacher_registration_code', {
       p_code: cleanInput,
       p_client_key: getVerificationClientKey(),
     });
+    if (rpcErr) {
+      console.warn('verify_teacher_registration_code (2-arg) error:', rpcErr.message);
+      const fallbackRes = await supabase.rpc('verify_teacher_registration_code', {
+        p_code: cleanInput,
+      });
+      rpcRows = fallbackRes.data;
+      rpcErr = fallbackRes.error;
+    }
+    if (rpcErr) {
+      console.warn('verify_teacher_registration_code RPC error:', rpcErr.message);
+    }
     if (!rpcErr && Array.isArray(rpcRows) && rpcRows[0]) {
       const t = rpcRows[0];
       if (t.valid === false) {
