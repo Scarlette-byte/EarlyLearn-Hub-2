@@ -29,7 +29,7 @@ import {
   isPlaceholderStudentName,
 } from '../lib/learnersService.js';
 import { fetchAdminDashboardSummary } from '../lib/dashboardService.js';
-import { EmptyState } from '../components/ui/index.js';
+import { EmptyState, feedback } from '../components/ui/index.js';
 import {
   cardBox,
   cardBoxTitle,
@@ -228,9 +228,17 @@ export default function AdminDashboard({ profile }) {
   }
 
   async function deleteCategory(id) {
-    if (!confirm('Delete this category?')) return;
+    const ok = await feedback.confirm({
+      title: 'Delete Category?',
+      message: 'This learning category will be removed.',
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
     const { error } = await supabase.from('categories').delete().eq('id', id);
-    if (!error) loadCategories();
+    if (!error) {
+      feedback.success({ title: 'Category Deleted', message: 'The category has been removed.' });
+      loadCategories();
+    }
   }
 
   async function showCategoryContents(category) {
@@ -269,9 +277,15 @@ export default function AdminDashboard({ profile }) {
   }, []);
 
   async function deleteMaterial(id) {
-    if (!confirm('Delete this material?')) return;
+    const ok = await feedback.confirm({
+      title: 'Delete Material?',
+      message: 'This learning material will be permanently removed.',
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
     const { error } = await supabase.from('materials').delete().eq('id', id);
     if (!error) {
+      feedback.success({ title: 'Material Deleted', message: 'The learning material has been removed.' });
       loadMaterials();
       loadApprovals();
     }

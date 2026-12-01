@@ -3,7 +3,7 @@ import { supabase, barangays } from '../../lib/supabaseClient';
 import { cleanTeacherDisplayName } from '../../lib/curriculumData.js';
 import Icon from '../Icons.jsx';
 import Loader from '../ui/Loader.jsx';
-import { EmptyState } from '../ui/index.js';
+import { EmptyState, feedback } from '../ui/index.js';
 
 export default function DaycareCenterMonitoring({
   cdcs = [],
@@ -13,7 +13,6 @@ export default function DaycareCenterMonitoring({
   const [dbCdcs, setDbCdcs] = useState([]);
   const [monitoringRows, setMonitoringRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [banner, setBanner] = useState({ text: '', type: '' });
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -151,7 +150,7 @@ export default function DaycareCenterMonitoring({
         });
       }
 
-      setBanner({ text: `Daycare center "${payload.name}" saved.`, type: 'ok' });
+      feedback.success({ title: 'Center Saved', message: `Daycare center "${payload.name}" saved.` });
       setCdcModal(null);
       loadData();
     } catch (err) {
@@ -181,7 +180,7 @@ export default function DaycareCenterMonitoring({
         p_event_type: 'cdc_deleted',
         p_metadata: { cdc_id: target.id, name: target.name },
       });
-      setBanner({ text: `Daycare center "${target.name}" archived.`, type: 'ok' });
+      feedback.success({ title: 'Center Archived', message: `Daycare center "${target.name}" archived.` });
       setDeleteCdcModal(null);
       setSelectedCdc(null);
       loadData();
@@ -217,23 +216,28 @@ export default function DaycareCenterMonitoring({
         if (error) throw error;
       }
 
-      setBanner({ text: 'Monitoring record saved.', type: 'ok' });
+      feedback.success({ title: 'Monitoring Record Saved', message: 'Your monitoring report has been saved.' });
       setReportForm(null);
       await loadData();
     } catch (err) {
-      setBanner({ text: err.message || 'Failed to save monitoring record.', type: 'error' });
+      feedback.error({ title: 'Save Failed', message: err.message || 'Failed to save monitoring record.', showAdminDetails: true });
       setReportForm((p) => (p ? { ...p, saving: false } : null));
     }
   }
 
   async function handleDeleteMonitoringReport(id) {
-    if (!confirm('Delete this monitoring record?')) return;
+    const ok = await feedback.confirm({
+      title: 'Delete Monitoring Record?',
+      message: 'This monitoring record will be archived and removed from the active list.',
+      confirmLabel: 'Delete Record',
+    });
+    if (!ok) return;
     const { error } = await supabase
       .from('cdc_monitoring_reports')
       .update({ deleted_at: new Date().toISOString() })
       .eq('id', id);
     if (!error) {
-      setBanner({ text: 'Monitoring record deleted.', type: 'ok' });
+      feedback.success({ title: 'Record Deleted', message: 'Monitoring record deleted.' });
       loadData();
     }
   }
@@ -242,7 +246,10 @@ export default function DaycareCenterMonitoring({
     const serviceUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
     if (!serviceUrl) {
-      alert('Python report service URL (VITE_REPORT_SERVICE_URL) is not configured. Start services/reports to download .docx files.');
+      feedback.info({
+        title: 'Report Service Needed',
+        message: 'Start the Python report service (services/reports) and set VITE_REPORT_SERVICE_URL to download .docx files.',
+      });
       return;
     }
     setDownloadingId(report.id);
@@ -275,7 +282,7 @@ export default function DaycareCenterMonitoring({
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert('Download failed: ' + (err.message || 'Could not reach report service.'));
+      feedback.error({ title: 'Download Failed', message: err.message || 'Could not reach report service.', showAdminDetails: true });
     } finally {
       setDownloadingId(null);
     }
@@ -320,26 +327,6 @@ export default function DaycareCenterMonitoring({
             <span>Add Daycare Center</span>
           </button>
         </div>
-
-        {banner.text && (
-          <div
-            role="status"
-            className={`p-3 rounded-xl text-xs font-bold flex items-center justify-between ${
-              banner.type === 'error'
-                ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-            }`}
-          >
-            <span>{banner.text}</span>
-            <button
-              type="button"
-              onClick={() => setBanner({ text: '', type: '' })}
-              className="bg-transparent border-none cursor-pointer font-bold"
-            >
-              ×
-            </button>
-          </div>
-        )}
 
         {/* Search & Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

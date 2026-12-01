@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { barangays } from '../../lib/supabaseClient';
 import Icon from '../Icons.jsx';
+import { feedback } from '../ui/index.js';
 
 export default function ChildRecordsManagement({
   learners = [],
@@ -373,14 +374,13 @@ export default function ChildRecordsManagement({
                             Edit
                           </button>
                           <button
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  `Delete record for ${learner.full_name}? This cannot be undone.`
-                                )
-                              ) {
-                                onDeleteLearner(learner.id);
-                              }
+                            onClick={async () => {
+                              const ok = await feedback.confirm({
+                                title: 'Delete Learner Record?',
+                                message: `Delete record for ${learner.full_name}? This cannot be undone.`,
+                                confirmLabel: 'Delete Record',
+                              });
+                              if (ok) onDeleteLearner(learner.id);
                             }}
                             aria-label={`Delete ${learner.full_name}`}
                             title="Delete record"

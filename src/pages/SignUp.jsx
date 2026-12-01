@@ -15,6 +15,7 @@ import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js'
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import Icon from '../components/Icons.jsx';
 import { PlayfulIcon } from '../components/KidIllustrations.jsx';
+import { feedback } from '../components/ui/index.js';
 
 export default function SignUp() {
   // Teacher Registration Code state
@@ -166,7 +167,7 @@ export default function SignUp() {
     });
 
     if (error) {
-      setMsg({ text: error.message, type: 'error' });
+      feedback.error({ title: 'Registration Failed', message: error.message });
       setLoading(false);
       return;
     }
@@ -229,6 +230,11 @@ export default function SignUp() {
     }
 
     setLoading(false);
+    feedback.success({
+      title: 'Registration Submitted',
+      message: `Your account is waiting for approval from ${assignedTeacherName}.`,
+      playful: true,
+    });
     setSubmittedPendingInfo({
       parentName: cleanParent,
       childName: cleanChild,

@@ -9,3 +9,4 @@ export { default as HeroBanner } from './HeroBanner.jsx';
 export { default as Skeleton, StatCardSkeleton, TableRowSkeleton, DashboardTabSkeleton } from './Skeleton.jsx';
 export { default as Loader } from './Loader.jsx';
 export { default as Tabs } from './Tabs.jsx';
+export { FeedbackProvider, useFeedback, feedback, formatFriendlyError } from './FeedbackProvider.jsx';

@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { supabase, barangays } from '../../lib/supabaseClient';
+import { feedback } from '../ui/index.js';
 import {
   initialTeacherModules,
   realTeachersList,
@@ -54,7 +55,6 @@ export default function ProgramMonitoring({
   const [commentingModule, setCommentingModule] = useState(null);
   const [commentText, setCommentText] = useState('');
   const [commentDecision, setCommentDecision] = useState('approve'); // 'approve' | 'revision' | 'keep'
-  const [successToast, setSuccessToast] = useState('');
   const [lastDeletedModule, setLastDeletedModule] = useState(null);
   const [isLoadingSupabase, setIsLoadingSupabase] = useState(false);
 
@@ -355,7 +355,10 @@ export default function ProgramMonitoring({
         document.body.removeChild(link);
       }
     } else {
-      alert(`The uploaded file for "${mod.title}" is not cached on this browser yet. Please click "Load Teacher File / Video to View" inside the preview box.`);
+      feedback.info({
+        title: 'File Not Cached',
+        message: `The uploaded file for "${mod.title}" is not cached on this browser yet. Click "Load Teacher File / Video to View" inside the preview box.`,
+      });
     }
   };
 
@@ -414,10 +417,10 @@ export default function ProgramMonitoring({
       setInspectingModule(null);
     }
 
-    setSuccessToast(
-      `"${mod.title}" moved to Deleted / Retrieve tab. You can retrieve it anytime.`
-    );
-    setTimeout(() => setSuccessToast(''), 5000);
+    feedback.success({
+      title: 'Moved to Trash',
+      message: `"${mod.title}" moved to Deleted / Retrieve tab. You can retrieve it anytime.`,
+    });
   };
 
   // Retrieve / Restore Soft-Deleted Activity back to Active Monitoring
@@ -470,14 +473,21 @@ export default function ProgramMonitoring({
       setInspectingModule((prev) => (prev ? { ...prev, is_deleted: false, deleted_at: null } : null));
     }
 
-    setSuccessToast(`Retrieved "${mod.title}" back to active Activity Monitoring!`);
-    setTimeout(() => setSuccessToast(''), 4000);
+    feedback.success({
+      title: 'Activity Restored',
+      message: `Retrieved "${mod.title}" back to active Activity Monitoring.`,
+    });
   };
 
   // Permanently Delete Activity from Trash
   const handlePermanentDeleteModule = async (mod) => {
     if (!mod) return;
-    if (!confirm(`Permanently delete "${mod.title}"? This action cannot be undone.`)) return;
+    const ok = await feedback.confirm({
+      title: 'Permanently Delete Activity?',
+      message: `Permanently delete "${mod.title}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Forever',
+    });
+    if (!ok) return;
 
     const updated = modules.filter((m) => m.id !== mod.id);
     setModules(updated);
@@ -496,8 +506,7 @@ export default function ProgramMonitoring({
       setInspectingModule(null);
     }
 
-    setSuccessToast(`Permanently deleted "${mod.title}".`);
-    setTimeout(() => setSuccessToast(''), 3500);
+    feedback.success({ title: 'Permanently Deleted', message: `Permanently deleted "${mod.title}".` });
   };
 
   // Open Comment dialog
@@ -561,14 +570,15 @@ export default function ProgramMonitoring({
 
     setCommentingModule(null);
     setCommentText('');
-    setSuccessToast(
-      commentDecision === 'approve'
-        ? 'Complied activity APPROVED by MSWD! The teacher can now post it to their specific Student Dashboard.'
-        : commentDecision === 'revision'
-          ? 'Complied activity REJECTED by MSWD. The teacher has been notified.'
-          : 'Review comment saved! The teacher will see your feedback in their dashboard.'
-    );
-    setTimeout(() => setSuccessToast(''), 4000);
+    feedback.success({
+      title: commentDecision === 'approve' ? 'Activity Approved' : commentDecision === 'revision' ? 'Needs Revision' : 'Feedback Saved',
+      message:
+        commentDecision === 'approve'
+          ? 'Complied activity approved. The teacher can now post it to their Student Dashboard.'
+          : commentDecision === 'revision'
+            ? 'Complied activity marked as needing revision. The teacher has been notified.'
+            : 'Review comment saved. The teacher will see your feedback.',
+    });
   };
 
   // Handle Verify / Approve Module
@@ -602,8 +612,10 @@ export default function ProgramMonitoring({
       setInspectingModule((prev) => (prev ? { ...prev, status: 'Approved', verified_by_mswd: true } : null));
     }
 
-    setSuccessToast('Complied activity APPROVED by MSWD! The teacher can now post this activity to their specific Student Dashboard.');
-    setTimeout(() => setSuccessToast(''), 4000);
+    feedback.success({
+      title: 'Activity Approved',
+      message: 'Complied activity approved. The teacher can now post this activity to their Student Dashboard.',
+    });
   };
 
   // Handle Reject Module directly or with feedback
@@ -636,8 +648,10 @@ export default function ProgramMonitoring({
       setInspectingModule((prev) => (prev ? { ...prev, status: 'Rejected', verified_by_mswd: false, posted_to_students: false } : null));
     }
 
-    setSuccessToast('Complied activity marked as REJECTED by MSWD.');
-    setTimeout(() => setSuccessToast(''), 3500);
+    feedback.info({
+      title: 'Activity Rejected',
+      message: 'Complied activity marked as rejected.',
+    });
   };
 
   // Handle File Selection in Admin Record Post Modal (with size limit validation)
@@ -683,7 +697,7 @@ export default function ProgramMonitoring({
     e.preventDefault();
     const teacher = realTeachersList.find((t) => t.id === newTeacherId);
     if (!teacher) {
-      alert('Please select a teacher.');
+      feedback.warning({ title: 'Select a Teacher', message: 'Please select a teacher first.' });
       return;
     }
 
@@ -806,36 +820,6 @@ export default function ProgramMonitoring({
 
   return (
     <div className="space-y-6">
-      {/* Toast Feedback Notification */}
-      {successToast && (
-        <div className="p-3.5 rounded-2xl bg-[#DCEBDD] border border-emerald-300 text-[#2E6B38] font-bold text-xs flex items-center justify-between gap-2 shadow-xs animate-fadeIn">
-          <div className="flex items-center gap-2">
-            <Icon name="bell" size={15} className="shrink-0" />
-            <span>{successToast}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {lastDeletedModule && (
-              <button
-                type="button"
-                onClick={() => handleRetrieveModule(lastDeletedModule)}
-                className="px-2.5 py-1 rounded-lg bg-[#2E6B38] hover:bg-[#23532B] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
-              >
-                <Icon name="restore" size={12} />
-                <span>Retrieve / Undo</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSuccessToast('')}
-              aria-label="Dismiss notification"
-              className="text-[#2E6B38] hover:text-[#23532B] font-bold text-sm px-2 cursor-pointer inline-flex items-center justify-center"
-            >
-              <Icon name="close" size={14} />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Metrics Row: Organized summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         <div className="bg-white p-4 rounded-2xl border border-card-border shadow-xs">
