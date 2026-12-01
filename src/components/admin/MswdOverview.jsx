@@ -23,6 +23,44 @@ export default function MswdOverview({
   };
 
   const [compliedActivities, setCompliedActivities] = useState(getLocalCompliedActivities);
+  const [teacherStats, setTeacherStats] = useState({
+    loading: true,
+    pending: 0,
+    approved: 0,
+    suspended: 0,
+    latestPending: [],
+  });
+
+  useEffect(() => {
+    let active = true;
+    supabase
+      .from('teachers')
+      .select('id, status, created_at, profiles(full_name)')
+      .order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active || error || !Array.isArray(data)) {
+          if (active) setTeacherStats((s) => ({ ...s, loading: false }));
+          return;
+        }
+        const pendingRows = data.filter((t) => t.status === 'pending');
+        setTeacherStats({
+          loading: false,
+          pending: pendingRows.length,
+          approved: data.filter((t) => t.status === 'approved').length,
+          suspended: data.filter((t) => t.status === 'suspended').length,
+          latestPending: pendingRows.slice(0, 3).map((t) => ({
+            id: t.id,
+            name: t.profiles?.full_name || 'Pending Applicant',
+          })),
+        });
+      })
+      .catch(() => {
+        if (active) setTeacherStats((s) => ({ ...s, loading: false }));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadCompliedActivities = useCallback(async () => {
     const localList = getLocalCompliedActivities();
@@ -304,8 +342,8 @@ export default function MswdOverview({
 
           {/* Teacher Roster Quick Link */}
           <div
-            onClick={() => onNavigateTab('teachers')}
-            className="bg-white p-5 rounded-2xl border border-card-border shadow-xs hover:border-accent hover:shadow-card transition-all cursor-pointer space-y-2 group"
+            onClick={() => onNavigateTab('users')}
+            className="bg-white p-5 rounded-2xl border border-card-border shadow-xs hover:border-accent hover:shadow-card transition-all cursor-pointer space-y-2.5 group"
           >
             <div className="flex items-center justify-between">
               <span className="w-10 h-10 rounded-xl bg-[#FAF5EC] text-dash-ink flex items-center justify-center group-hover:scale-105 transition-transform">
@@ -318,12 +356,36 @@ export default function MswdOverview({
             <h4 className="font-fraunces text-base font-bold text-dash-ink group-hover:text-accent transition-colors">
               Manage Teachers
             </h4>
-            <p className="text-xs text-dash-ink-soft leading-relaxed">
-              Manage Child Development Teachers (CDTs and Aides), view their assigned Barangay and CDC center, and manage credentials.
-            </p>
-            <div className="pt-2 flex items-center justify-between text-xs font-bold text-accent">
-              <span>{teachersCount} Registered Teachers</span>
-              <span>Open →</span>
+            <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                {teacherStats.pending} Pending
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                {teacherStats.approved} Approved
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200">
+                {teacherStats.suspended} Suspended
+              </span>
+            </div>
+            {teacherStats.latestPending.length > 0 ? (
+              <div className="text-[11px] text-dash-ink-soft space-y-0.5">
+                <div className="font-semibold text-dash-ink">Latest pending applications:</div>
+                {teacherStats.latestPending.map((p) => (
+                  <div key={p.id} className="truncate">
+                    • {p.name}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-dash-ink-soft leading-relaxed m-0">
+                {teacherStats.loading
+                  ? 'Loading live teacher counts...'
+                  : 'All teacher applications have been reviewed. Open Manage Users to manage teacher accounts.'}
+              </p>
+            )}
+            <div className="pt-1 flex items-center justify-between text-xs font-bold text-accent">
+              <span>{teacherStats.approved + teacherStats.pending + teacherStats.suspended || teachersCount} Total Teachers</span>
+              <span>Manage Users →</span>
             </div>
           </div>
         </div>
