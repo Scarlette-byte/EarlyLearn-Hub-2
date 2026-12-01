@@ -7,6 +7,7 @@
 //     profile, teacher/parent rows, dependent records, and Storage files without orphaning.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
+import { removeBrevoContact } from '../_shared/emailProvider.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -341,6 +342,16 @@ Deno.serve(async (req: Request) => {
 
     await supabaseAdmin.from('consents').delete().eq('parent_id', targetUserId);
     await supabaseAdmin.from('parents').delete().eq('id', targetUserId);
+  }
+
+  // Remove Brevo contact before deleting profile/settings
+  const { data: notifRow } = await supabaseAdmin
+    .from('user_notification_settings')
+    .select('notification_email')
+    .eq('user_id', targetUserId)
+    .maybeSingle();
+  if (notifRow?.notification_email) {
+    await removeBrevoContact(notifRow.notification_email, { deleteContact: true });
   }
 
   // Clean shared profile/notifications/consents & Auth user
