@@ -10,6 +10,7 @@ import NotificationBell from '../components/NotificationBell.jsx';
 import ProgramMonitoring from '../components/admin/ProgramMonitoring.jsx';
 import CurriculumGuides from '../components/admin/CurriculumGuides.jsx';
 import AdminManageUsers from '../components/admin/AdminManageUsers.jsx';
+import AdminEmailLog from '../components/admin/AdminEmailLog.jsx';
 import {
   baselineCdcs,
   baselineActivityReports,
@@ -64,6 +65,7 @@ const TABS = [
   { key: 'programs', label: 'Activity Monitoring', icon: <IconOverview className="w-4 h-4" /> },
   { key: 'curriculum', label: 'Curriculum Guides', icon: <IconMaterials className="w-4 h-4" /> },
   { key: 'users', label: 'Manage Users', icon: <IconUsers className="w-4 h-4" /> },
+  { key: 'email_log', label: 'Email Log', icon: <Icon name="mail" size={16} /> },
   { key: 'categories', label: 'Categories', icon: <IconCategories className="w-4 h-4" /> },
 ];
 
@@ -636,6 +638,8 @@ export default function AdminDashboard({ profile }) {
           onPendingCountChange={setPendingTeachersBadge}
         />
       )}
+
+      {activeTab === 'email_log' && <AdminEmailLog />}
 
       {/* ---------------------------------------------------- */}
       {/* CATEGORIES MANAGEMENT                                */}
