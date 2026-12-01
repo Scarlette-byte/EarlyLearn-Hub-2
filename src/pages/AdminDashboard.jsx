@@ -234,11 +234,10 @@ export default function AdminDashboard({ profile }) {
       confirmLabel: 'Delete',
     });
     if (!ok) return;
-    const { error } = await supabase.from('categories').delete().eq('id', id);
-    if (!error) {
-      feedback.success({ title: 'Category Deleted', message: 'The category has been removed.' });
-      loadCategories();
-    }
+    await feedback.withLoader(async () => {
+      const { error } = await supabase.from('categories').delete().eq('id', id);
+      if (!error) await loadCategories();
+    });
   }
 
   async function showCategoryContents(category) {
@@ -283,12 +282,13 @@ export default function AdminDashboard({ profile }) {
       confirmLabel: 'Delete',
     });
     if (!ok) return;
-    const { error } = await supabase.from('materials').delete().eq('id', id);
-    if (!error) {
-      feedback.success({ title: 'Material Deleted', message: 'The learning material has been removed.' });
-      loadMaterials();
-      loadApprovals();
-    }
+    await feedback.withLoader(async () => {
+      const { error } = await supabase.from('materials').delete().eq('id', id);
+      if (!error) {
+        await loadMaterials();
+        await loadApprovals();
+      }
+    });
   }
 
   // --- Load Approvals ---
