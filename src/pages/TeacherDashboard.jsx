@@ -35,6 +35,7 @@ import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopme
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
 import NotificationBell from '../components/NotificationBell.jsx';
 import Reports from '../components/admin/ReportsGeneration.jsx';
+import { feedback } from '../components/ui/index.js';
 import {
   validateActivityFile,
   isVideoItem,
@@ -126,10 +127,19 @@ export default function TeacherDashboard({ profile }) {
   const [teacherToast, setTeacherToast] = useState(null);
 
   const showTeacherToast = useCallback((message, undoAction = null) => {
-    setTeacherToast({ message, undoAction });
-    setTimeout(() => {
-      setTeacherToast((prev) => (prev?.message === message ? null : prev));
-    }, 6500);
+    if (undoAction) {
+      feedback.confirm({
+        title: 'Moved to Trash',
+        message,
+        confirmLabel: 'Undo',
+        cancelLabel: 'OK',
+        danger: false,
+      }).then((wantUndo) => {
+        if (wantUndo) undoAction();
+      });
+    } else {
+      feedback.success({ title: 'Updated', message });
+    }
   }, []);
 
   // Helper to convert data: URLs to Blob URLs so PDFs and images can be viewed inline or in a new tab without forced download
@@ -840,7 +850,10 @@ const handleFileSelected = async (file) => {
   const handleOpenUploadForAssignedTopic = (asg) => {
     const isPast = Boolean(asg.deadline && new Date(asg.deadline + 'T23:59:59') < new Date());
     if (isPast) {
-      alert(`Cannot upload: The deadline for "${asg.topicTitle || asg.subTheme}" expired on ${asg.deadline}. New uploads are locked.`);
+      feedback.warning({
+        title: 'Deadline Passed',
+        message: `The deadline for "${asg.topicTitle || asg.subTheme}" expired on ${asg.deadline}. New uploads are locked.`,
+      });
       return;
     }
 
@@ -1613,7 +1626,12 @@ const handleFileSelected = async (file) => {
 
   // Permanently delete a material from Deleted / Retrieve tab
   async function handlePermanentDeleteMaterial(mat) {
-    if (!confirm(`Permanently delete "${mat.title}"? This action cannot be undone.`)) return;
+    const ok = await feedback.confirm({
+      title: 'Permanently Delete Material?',
+      message: `Permanently delete "${mat.title}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Forever',
+    });
+    if (!ok) return;
     if (!mat.isLocal && mat.id && !String(mat.id).startsWith('mod-')) {
       await supabase.from('materials').delete().eq('id', mat.id);
       loadMyMaterials();
@@ -1741,7 +1759,12 @@ const handleFileSelected = async (file) => {
   // Permanently delete an Assigned Topic & Task from Deleted / Retrieve tab
   async function handlePermanentDeleteAssignedTopic(asg) {
     const topicName = asg.topicTitle || asg.subTheme || 'Assigned Topic';
-    if (!confirm(`Permanently delete "${topicName}" from your Assigned Topics & Tasks? This cannot be undone.`)) {
+    const ok = await feedback.confirm({
+      title: 'Permanently Delete Topic?',
+      message: `Permanently delete "${topicName}" from your Assigned Topics & Tasks? This cannot be undone.`,
+      confirmLabel: 'Delete Forever',
+    });
+    if (!ok) {
       return;
     }
 
@@ -1994,7 +2017,12 @@ const handleFileSelected = async (file) => {
   }
 
   async function deleteAnnouncement(annOrId) {
-    if (!confirm('Delete this announcement?')) return;
+    const ok = await feedback.confirm({
+      title: 'Delete Announcement?',
+      message: 'This announcement will be removed for all parents in your class.',
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
     const targetId = typeof annOrId === 'object' ? annOrId.id : annOrId;
     const sbMatId = typeof annOrId === 'object' ? annOrId._sbMaterialId : null;
     const sbAnnId = typeof annOrId === 'object' ? annOrId._sbAnnouncementId : targetId;
@@ -2935,11 +2963,12 @@ const handleFileSelected = async (file) => {
       });
       return;
     }
-    if (
-      !confirm(
-        'Generate a new registration code?\n\nYour old code will stop working for new parent sign-ups. Already linked parents are NOT affected.'
-      )
-    ) {
+    const ok = await feedback.confirm({
+      title: 'Generate New Registration Code?',
+      message: 'Your old code will stop working for new parent sign-ups. Already linked parents are not affected.',
+      confirmLabel: 'Generate New Code',
+    });
+    if (!ok) {
       return;
     }
     setCodeSaving(true);
@@ -3000,11 +3029,11 @@ const handleFileSelected = async (file) => {
   async function handleCreateParentAccount(e) {
     e.preventDefault();
     if (!newParentName.trim() || !newChildName.trim()) {
-      alert('Please enter both the Parent/Guardian name and the Child/Learner name.');
+      feedback.warning({ title: 'Missing Details', message: 'Please enter both the Parent/Guardian name and the Child/Learner name.' });
       return;
     }
     if (!newParentIdentifier.trim()) {
-      alert('Please enter a mobile phone number or email address for the parent.');
+      feedback.warning({ title: 'Missing Contact', message: 'Please enter a mobile phone number or email address for the parent.' });
       return;
     }
 
@@ -3042,7 +3071,7 @@ const handleFileSelected = async (file) => {
         type: 'ok',
       });
     } catch (err) {
-      alert('Failed to create parent account: ' + err.message);
+      feedback.error({ title: 'Could Not Create Account', message: err.message });
     } finally {
       setCreatingParent(false);
     }
@@ -4320,7 +4349,7 @@ const handleFileSelected = async (file) => {
                     onClick={() => {
                       const text = `EarlyLearn Hub Parent Account:\nLearner: ${createdParentCredentials.childName}\nLogin: ${createdParentCredentials.identifier}\nOne-Time Password: ${createdParentCredentials.temporaryPassword}\nCenter: ${createdParentCredentials.cdcName}\n(Expires in 24h; change on first login)`;
                       navigator.clipboard?.writeText(text);
-                      alert('Parent credentials copied to clipboard!');
+                      feedback.toast('Parent credentials copied.');
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs cursor-pointer inline-flex items-center justify-center gap-1.5"
                   >
