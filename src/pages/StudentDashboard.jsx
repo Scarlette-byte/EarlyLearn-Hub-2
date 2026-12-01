@@ -3897,7 +3897,8 @@ export default function StudentDashboard({ profile }) {
                           </button>
                         </div>
                       </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 <div>
