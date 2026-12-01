@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import Icon from '../Icons.jsx';
 import Toast from './Toast.jsx';
+import { LoaderOverlay } from './Loader.jsx';
+import { ACTION_LOADER_MIN_MS, LOADER_SAFETY_TIMEOUT_MS } from '../../lib/loadingTimings.js';
 
 const FeedbackContext = createContext(null);
 
@@ -37,9 +39,9 @@ export function formatFriendlyError(raw) {
   return text;
 }
 
-// Module-level imperative bridge so non-component services or handlers can call `feedback.*`
 let globalEnqueue = null;
 let globalToast = null;
+let globalWithLoader = null;
 
 function enqueue(item) {
   if (globalEnqueue) {
@@ -52,8 +54,6 @@ function enqueue(item) {
 }
 
 export const feedback = {
-  success: (opts) =>
-    enqueue(typeof opts === 'string' ? { type: 'success', message: opts } : { type: 'success', ...opts }),
   error: (opts) =>
     enqueue(typeof opts === 'string' ? { type: 'error', message: opts } : { type: 'error', ...opts }),
   warning: (opts) =>
@@ -62,7 +62,10 @@ export const feedback = {
     enqueue(typeof opts === 'string' ? { type: 'info', message: opts } : { type: 'info', ...opts }),
   confirm: (opts) =>
     enqueue(typeof opts === 'string' ? { type: 'confirm', message: opts } : { type: 'confirm', ...opts }),
-  welcome: (opts) => enqueue({ type: 'welcome', ...(typeof opts === 'object' ? opts : { title: opts }) }),
+  withLoader: (fn, opts = {}) => {
+    if (globalWithLoader) return globalWithLoader(fn, opts);
+    return Promise.resolve().then(fn);
+  },
   toast: (message, type = 'success') => {
     if (globalToast) globalToast({ message, type });
   },
@@ -74,28 +77,11 @@ export function useFeedback() {
 }
 
 const TYPE_META = {
-  success: {
-    title: 'Done',
-    icon: 'check-circle',
-    badgeClass: 'bg-status-ok-bg text-status-ok border border-status-ok-border',
-    btnClass: 'bg-brand-forest hover:bg-brand-forest-deep text-white',
-    autoCloseMs: 4000,
-    critical: false,
-  },
-  welcome: {
-    title: 'Welcome',
-    icon: 'check-circle',
-    badgeClass: 'bg-status-ok-bg text-status-ok border border-status-ok-border',
-    btnClass: 'bg-brand-forest hover:bg-brand-forest-deep text-white',
-    autoCloseMs: 2200,
-    critical: false,
-  },
   error: {
     title: 'Something Went Wrong',
     icon: 'alert-circle',
     badgeClass: 'bg-status-error-bg text-status-error border border-status-error-border',
     btnClass: 'bg-status-error hover:opacity-90 text-white',
-    autoCloseMs: 0,
     critical: true,
   },
   warning: {
@@ -103,7 +89,6 @@ const TYPE_META = {
     icon: 'warning',
     badgeClass: 'bg-status-warn-bg text-status-warn border border-status-warn-border',
     btnClass: 'bg-status-warn hover:opacity-90 text-white',
-    autoCloseMs: 0,
     critical: true,
   },
   confirm: {
@@ -111,7 +96,6 @@ const TYPE_META = {
     icon: 'warning',
     badgeClass: 'bg-status-warn-bg text-status-warn border border-status-warn-border',
     btnClass: 'bg-status-error hover:opacity-90 text-white',
-    autoCloseMs: 0,
     critical: true,
   },
   info: {
@@ -119,20 +103,19 @@ const TYPE_META = {
     icon: 'info',
     badgeClass: 'bg-ui-surface-subtle text-brand-forest border border-ui-border',
     btnClass: 'bg-brand-forest hover:bg-brand-forest-deep text-white',
-    autoCloseMs: 0,
     critical: false,
   },
 };
 
 export function FeedbackProvider({ children }) {
   const [queue, setQueue] = useState([]);
-  const [countdownSec, setCountdownSec] = useState(0);
+  const [overlayCount, setOverlayCount] = useState(0);
   const [toastState, setToastState] = useState(null);
   const [showTechDetails, setShowTechDetails] = useState(false);
 
   const prevFocusRef = useRef(null);
   const primaryBtnRef = useRef(null);
-  const current = queue[0] || null;
+  const current = overlayCount === 0 ? queue[0] || null : null;
 
   const enqueueItem = useCallback((rawItem) => {
     return new Promise((resolve) => {
@@ -148,15 +131,55 @@ export function FeedbackProvider({ children }) {
           ...rawItem,
           id,
           message: friendlyMsg,
-          technicalDetail: rawItem.technicalDetail || (isError && friendlyMsg !== rawItem.message ? rawItem.message : null),
+          technicalDetail:
+            rawItem.technicalDetail || (isError && friendlyMsg !== rawItem.message ? rawItem.message : null),
           resolve,
         },
       ]);
     });
   }, []);
 
+  const runWithLoader = useCallback(async (fn, { minMs = ACTION_LOADER_MIN_MS } = {}) => {
+    setOverlayCount((c) => c + 1);
+    const started = Date.now();
+    let safetyTimer = null;
+    let cleared = false;
+
+    const clearOnce = () => {
+      if (!cleared) {
+        cleared = true;
+        if (safetyTimer) clearTimeout(safetyTimer);
+        setOverlayCount((c) => Math.max(0, c - 1));
+      }
+    };
+
+    try {
+      const timeoutPromise = new Promise((_, reject) => {
+        safetyTimer = setTimeout(() => {
+          reject(new Error('This request took too long. Please try again.'));
+        }, LOADER_SAFETY_TIMEOUT_MS);
+      });
+
+      const result = await Promise.race([Promise.resolve().then(fn), timeoutPromise]);
+      const elapsed = Date.now() - started;
+      if (elapsed < minMs) {
+        await new Promise((r) => setTimeout(r, minMs - elapsed));
+      }
+      return result;
+    } catch (err) {
+      const elapsed = Date.now() - started;
+      if (elapsed < minMs) {
+        await new Promise((r) => setTimeout(r, minMs - elapsed));
+      }
+      throw err;
+    } finally {
+      clearOnce();
+    }
+  }, []);
+
   useEffect(() => {
     globalEnqueue = enqueueItem;
+    globalWithLoader = runWithLoader;
     globalToast = (t) => {
       setToastState(t);
       setTimeout(() => {
@@ -165,9 +188,10 @@ export function FeedbackProvider({ children }) {
     };
     return () => {
       globalEnqueue = null;
+      globalWithLoader = null;
       globalToast = null;
     };
-  }, [enqueueItem]);
+  }, [enqueueItem, runWithLoader]);
 
   const closeCurrent = useCallback((result = true) => {
     setShowTechDetails(false);
@@ -183,7 +207,6 @@ export function FeedbackProvider({ children }) {
     }
   }, []);
 
-  // Body scroll lock, focus capture, Esc key, and auto-close countdown
   useEffect(() => {
     if (!current) return;
     if (!prevFocusRef.current) {
@@ -191,12 +214,9 @@ export function FeedbackProvider({ children }) {
     }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-
     setTimeout(() => primaryBtnRef.current?.focus(), 0);
 
     const meta = TYPE_META[current.type] || TYPE_META.info;
-    const autoMs = current.autoCloseMs ?? meta.autoCloseMs;
-
     function onKeyDown(e) {
       if (e.key === 'Escape') {
         if (current.type === 'confirm') closeCurrent(false);
@@ -205,25 +225,9 @@ export function FeedbackProvider({ children }) {
     }
     window.addEventListener('keydown', onKeyDown);
 
-    let intervalId = null;
-    let timeoutId = null;
-    if (autoMs > 0) {
-      setCountdownSec(Math.ceil(autoMs / 1000));
-      const started = Date.now();
-      intervalId = setInterval(() => {
-        const remaining = Math.max(0, Math.ceil((autoMs - (Date.now() - started)) / 1000));
-        setCountdownSec(remaining);
-      }, 250);
-      timeoutId = setTimeout(() => closeCurrent(true), autoMs);
-    } else {
-      setCountdownSec(0);
-    }
-
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
-      if (intervalId) clearInterval(intervalId);
-      if (timeoutId) clearTimeout(timeoutId);
     };
   }, [current, closeCurrent]);
 
@@ -234,16 +238,18 @@ export function FeedbackProvider({ children }) {
   const meta = current ? TYPE_META[current.type] || TYPE_META.info : null;
   const displayTitle = current?.title || meta?.title || 'Notice';
   const primaryLabel =
-    current?.confirmLabel ||
-    (current?.type === 'confirm' ? 'Confirm' : current?.type === 'welcome' ? 'Continue' : 'OK');
+    current?.confirmLabel || (current?.type === 'confirm' ? 'Confirm' : 'OK');
   const cancelLabel = current?.cancelLabel || 'Cancel';
 
   return (
     <FeedbackContext.Provider value={feedback}>
       {children}
 
+      {/* Full-screen blocking Lottie LoaderOverlay (takes priority; never stacks with pop-ups) */}
+      <LoaderOverlay open={overlayCount > 0} />
+
       {/* Tiny non-blocking toast for micro-confirmations like "Copied" */}
-      {toastState && (
+      {overlayCount === 0 && toastState && (
         <Toast
           message={toastState.message}
           type={toastState.type || 'success'}
@@ -251,8 +257,8 @@ export function FeedbackProvider({ children }) {
         />
       )}
 
-      {/* Unified Centered Feedback Pop-up */}
-      {current && meta && (
+      {/* Centered Pop-ups for Errors, Warnings, Info, and Confirmations */}
+      {overlayCount === 0 && current && meta && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 backdrop-blur-xs p-4 overflow-y-auto motion-safe:transition-opacity"
           role="alertdialog"
@@ -288,11 +294,6 @@ export function FeedbackProvider({ children }) {
               >
                 {displayTitle}
               </h3>
-              {current.roleLabel && (
-                <div className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-ui-surface-subtle text-brand-forest border border-ui-border">
-                  {current.roleLabel}
-                </div>
-              )}
               <p
                 id="feedback-modal-desc"
                 className="text-sm text-ui-ink-secondary m-0 leading-relaxed break-words"
@@ -315,12 +316,6 @@ export function FeedbackProvider({ children }) {
                     {current.technicalDetail}
                   </pre>
                 )}
-              </div>
-            )}
-
-            {countdownSec > 0 && (
-              <div className="text-[11px] font-semibold text-ui-ink-muted" aria-live="polite">
-                Continuing in {countdownSec}s...
               </div>
             )}
 

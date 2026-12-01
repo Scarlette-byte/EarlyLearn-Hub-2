@@ -74,3 +74,32 @@ export default function Loader({ size = 'md', label, className = '' }) {
     </div>
   );
 }
+
+/**
+ * Full-screen blocking LoaderOverlay: soft cream wash + light blur, centered Lottie dots,
+ * no card/box/text/buttons. Locks body scroll and makes background inert while active.
+ */
+export function LoaderOverlay({ open }) {
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label="Working"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-ui-bg/85 backdrop-blur-xs select-none"
+    >
+      <Loader size="lg" />
+    </div>
+  );
+}

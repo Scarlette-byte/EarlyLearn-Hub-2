@@ -6,6 +6,7 @@ import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
 import { feedback } from '../components/ui/index.js';
+import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 
 export default function TeacherSignUp() {
   const [cdcs, setCdcs] = useState([]);
@@ -89,37 +90,38 @@ export default function TeacherSignUp() {
 
     setSubmitting(true);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('teacher-register', {
-        body: {
-          full_name: fullName.trim(),
-          auth_email: authEmail,
-          display_identifier: display,
-          cdc_id: cdcId,
-          position_title: positionTitle.trim() || 'Child Development Worker',
-          contact_number: contactNumber.trim() || (isPhone ? display : ''),
-          password,
-          privacy_consent: true,
-          ...proofPayload,
-        },
-      });
+      await feedback.withLoader(
+        async () => {
+          const { data, error: fnErr } = await supabase.functions.invoke('teacher-register', {
+            body: {
+              full_name: fullName.trim(),
+              auth_email: authEmail,
+              display_identifier: display,
+              cdc_id: cdcId,
+              position_title: positionTitle.trim() || 'Child Development Worker',
+              contact_number: contactNumber.trim() || (isPhone ? display : ''),
+              password,
+              privacy_consent: true,
+              ...proofPayload,
+            },
+          });
 
-      if (fnErr) {
-        let detail = fnErr.message || 'Registration failed.';
-        try {
-          if (fnErr.context && typeof fnErr.context.json === 'function') {
-            const errJson = await fnErr.context.json();
-            if (errJson?.error) detail = errJson.error;
+          if (fnErr) {
+            let detail = fnErr.message || 'Registration failed.';
+            try {
+              if (fnErr.context && typeof fnErr.context.json === 'function') {
+                const errJson = await fnErr.context.json();
+                if (errJson?.error) detail = errJson.error;
+              }
+            } catch {}
+            throw new Error(detail);
           }
-        } catch {}
-        throw new Error(detail);
-      }
-      if (data?.error) throw new Error(data.error);
+          if (data?.error) throw new Error(data.error);
+        },
+        { minMs: AUTH_LOADER_MIN_MS }
+      );
 
       setSubmitted(true);
-      feedback.success({
-        title: 'Application Submitted',
-        message: 'Your teacher application is waiting for MSWDO Administrator approval.',
-      });
     } catch (err) {
       feedback.error({ title: 'Registration Failed', message: err.message || 'Failed to submit teacher registration.' });
     } finally {

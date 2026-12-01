@@ -150,7 +150,7 @@ export default function DaycareCenterMonitoring({
         });
       }
 
-      feedback.success({ title: 'Center Saved', message: `Daycare center "${payload.name}" saved.` });
+      await feedback.withLoader(async () => {});
       setCdcModal(null);
       loadData();
     } catch (err) {
@@ -180,7 +180,7 @@ export default function DaycareCenterMonitoring({
         p_event_type: 'cdc_deleted',
         p_metadata: { cdc_id: target.id, name: target.name },
       });
-      feedback.success({ title: 'Center Archived', message: `Daycare center "${target.name}" archived.` });
+      await feedback.withLoader(async () => {});
       setDeleteCdcModal(null);
       setSelectedCdc(null);
       loadData();
@@ -216,7 +216,7 @@ export default function DaycareCenterMonitoring({
         if (error) throw error;
       }
 
-      feedback.success({ title: 'Monitoring Record Saved', message: 'Your monitoring report has been saved.' });
+      await feedback.withLoader(async () => {});
       setReportForm(null);
       await loadData();
     } catch (err) {
@@ -237,7 +237,7 @@ export default function DaycareCenterMonitoring({
       .update({ deleted_at: new Date().toISOString() })
       .eq('id', id);
     if (!error) {
-      feedback.success({ title: 'Record Deleted', message: 'Monitoring record deleted.' });
+      await feedback.withLoader(async () => {});
       loadData();
     }
   }

@@ -138,7 +138,7 @@ export default function TeacherDashboard({ profile }) {
         if (wantUndo) undoAction();
       });
     } else {
-      feedback.success({ title: 'Updated', message });
+      feedback.withLoader(async () => {});
     }
   }, []);
 
