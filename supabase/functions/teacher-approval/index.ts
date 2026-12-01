@@ -187,6 +187,18 @@ Deno.serve(async (req: Request) => {
       p_link: '/teacher-dashboard',
     });
 
+    await supabaseAdmin.rpc('enqueue_notification_email', {
+      p_user_id: teacherId,
+      p_event_type: eventType,
+      p_category: 'submissions_and_approvals',
+      p_class_id: null,
+      p_class_name: cdcRow.name,
+      p_teacher_name: 'MSWDO Manolo Fortich',
+      p_item_title: action === 'approve' ? 'Teacher Account Approved' : 'Teacher Account Reactivated',
+      p_action_link: '/teacher-dashboard',
+      p_idempotency_key: `${eventType}:${teacherId}:${nowIso}`,
+    });
+
     return jsonResponse({ ok: true, status: 'approved', registration_code: regCode });
   }
 
@@ -231,6 +243,18 @@ Deno.serve(async (req: Request) => {
     p_title: action === 'reject' ? 'Teacher Application Declined' : 'Teacher Account Suspended',
     p_body: `Reason: ${reason}. Contact the MSWDO Administrator for assistance.`,
     p_link: '/login',
+  });
+
+  await supabaseAdmin.rpc('enqueue_notification_email', {
+    p_user_id: teacherId,
+    p_event_type: eventType,
+    p_category: 'submissions_and_approvals',
+    p_class_id: null,
+    p_class_name: null,
+    p_teacher_name: 'MSWDO Manolo Fortich',
+    p_item_title: action === 'reject' ? 'Teacher Application Update' : 'Teacher Account Status Update',
+    p_action_link: '/login',
+    p_idempotency_key: `${eventType}:${teacherId}:${nowIso}`,
   });
 
   return jsonResponse({ ok: true, status: nextStatus });

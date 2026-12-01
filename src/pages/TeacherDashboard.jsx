@@ -32,6 +32,7 @@ import {
 } from '../lib/learnersService.js';
 import { issuePasswordReset } from '../lib/teacherAuthService.js';
 import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
+import NotificationEmailSettings from '../components/NotificationEmailSettings.jsx';
 import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopment.jsx';
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
 import NotificationBell from '../components/NotificationBell.jsx';
@@ -5581,6 +5582,8 @@ const handleFileSelected = async (file) => {
               Keep your full name, phone number, and assigned Day Care Center accurate. Saving your profile automatically updates the MSWDO Admin Dashboard.
             </div>
           </div>
+
+          <NotificationEmailSettings userId={currentUserId} />
 
           {profileMsg.text && (
             <div

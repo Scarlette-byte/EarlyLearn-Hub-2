@@ -4,6 +4,7 @@ import Login from './pages/Login.jsx';
 import SignUp from './pages/SignUp.jsx';
 import TeacherSignUp from './pages/TeacherSignUp.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
+import EmailAction from './pages/EmailAction.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import { FeedbackProvider, Loader } from './components/ui/index.js';
 import { DashboardTabSkeleton } from './components/ui/Skeleton.jsx';
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/signup" element={<SignUp />} />
         <Route path="/teacher-signup" element={<TeacherSignUp />} />
         <Route path="/admin-invite" element={<AdminInviteAccept />} />
+        <Route path="/email-action" element={<EmailAction />} />
 
         <Route
           path="/admin-dashboard"
