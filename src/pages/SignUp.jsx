@@ -16,6 +16,7 @@ import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import Icon from '../components/Icons.jsx';
 import { PlayfulIcon } from '../components/KidIllustrations.jsx';
 import { feedback } from '../components/ui/index.js';
+import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 
 export default function SignUp() {
   // Teacher Registration Code state
@@ -142,29 +143,33 @@ export default function SignUp() {
     const assignedCdcId = isValidUuid(matchedTeacher.cdcId) ? matchedTeacher.cdcId : null;
 
     // 2. Register parent/learner in Supabase Auth with approval_status = 'pending' (public sign-up is strictly student/parent only)
-    const { data, error } = await supabase.auth.signUp({
-      email: authEmail,
-      password,
-      options: {
-        data: {
-          full_name: cleanChild,
-          barangay: assignedBarangay,
-          contact_number: display,
-          email_or_phone: display,
-          parent_name: cleanParent,
-          child_name: cleanChild,
-          child_age: childAge,
-          teacher_id: assignedTeacherId,
-          adviser_name: assignedTeacherName,
-          teacher_name: assignedTeacherName,
-          cdc_name: assignedCdcName,
-          cdc_id: assignedCdcId,
-          class_id: isValidUuid(matchedTeacher.classId) ? matchedTeacher.classId : null,
-          registration_code: matchedTeacher.code,
-          approval_status: 'pending',
-        },
-      },
-    });
+    const { data, error } = await feedback.withLoader(
+      () =>
+        supabase.auth.signUp({
+          email: authEmail,
+          password,
+          options: {
+            data: {
+              full_name: cleanChild,
+              barangay: assignedBarangay,
+              contact_number: display,
+              email_or_phone: display,
+              parent_name: cleanParent,
+              child_name: cleanChild,
+              child_age: childAge,
+              teacher_id: assignedTeacherId,
+              adviser_name: assignedTeacherName,
+              teacher_name: assignedTeacherName,
+              cdc_name: assignedCdcName,
+              cdc_id: assignedCdcId,
+              class_id: isValidUuid(matchedTeacher.classId) ? matchedTeacher.classId : null,
+              registration_code: matchedTeacher.code,
+              approval_status: 'pending',
+            },
+          },
+        }),
+      { minMs: AUTH_LOADER_MIN_MS }
+    );
 
     if (error) {
       feedback.error({ title: 'Registration Failed', message: error.message });
@@ -230,11 +235,6 @@ export default function SignUp() {
     }
 
     setLoading(false);
-    feedback.success({
-      title: 'Registration Submitted',
-      message: `Your account is waiting for approval from ${assignedTeacherName}.`,
-      playful: true,
-    });
     setSubmittedPendingInfo({
       parentName: cleanParent,
       childName: cleanChild,
