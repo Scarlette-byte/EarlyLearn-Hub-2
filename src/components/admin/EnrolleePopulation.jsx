@@ -6,6 +6,7 @@ import {
 } from '../../lib/enrolleePopulationData.js';
 import { barangays } from '../../lib/supabaseClient';
 import Icon from '../Icons.jsx';
+import { feedback } from '../ui/index.js';
 
 export default function EnrolleePopulation({
   learners = [],
@@ -18,10 +19,12 @@ export default function EnrolleePopulation({
   const [selectedBarangay, setSelectedBarangay] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Real student modal state
+  // Learner modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingLearner, setEditingLearner] = useState(null);
   const [viewingLearner, setViewingLearner] = useState(null);
+  const [savingLearner, setSavingLearner] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -103,40 +106,65 @@ export default function EnrolleePopulation({
   }
 
   function handleOpenEdit(learner) {
+    setFormError('');
     setEditingLearner(learner);
     setFormData({
+      first_name: learner.first_name || '',
+      middle_name: learner.middle_name || '',
+      last_name: learner.last_name || '',
       full_name: learner.full_name || '',
       birthdate: learner.birthdate || '2023-04-12',
-      gender: learner.gender || 'Female',
+      gender: learner.gender || (learner.sex === 'M' ? 'Male' : 'Female'),
       age: learner.age || 3,
       level: learner.level || (learner.age === 4 ? 'PRE-K 2' : 'PRE-K 1'),
+      barangay_id: learner.barangay_id || '',
       barangay: learner.barangay || 'Maluko',
       cdc_id: learner.cdc_id || '',
       cdc_name: learner.cdc_name || '',
+      approval_status: learner.approval_status || 'approved',
       parent_name: learner.parent_name || '',
       relationship: learner.relationship || 'Mother',
       parent_contact: learner.parent_contact || '',
       address: learner.address || '',
-      enrollment_status: learner.enrollment_status || 'Enrolled',
+      enrollment_status: learner.enrollment_status || 'active',
     });
   }
 
-  function handleSaveStudent(e) {
+  async function handleSaveStudent(e) {
     e.preventDefault();
-    if (!formData.full_name.trim()) return;
+    setFormError('');
+
+    const fullName =
+      [formData.first_name, formData.middle_name, formData.last_name].filter(Boolean).join(' ').trim() ||
+      formData.full_name.trim();
+    if (!fullName) {
+      setFormError('Learner name is required.');
+      return;
+    }
 
     if (editingLearner) {
-      if (onUpdateLearner) {
-        onUpdateLearner({ ...editingLearner, ...formData });
+      if (!onUpdateLearner) return;
+      setSavingLearner(true);
+      try {
+        await onUpdateLearner({ ...editingLearner, ...formData, full_name: fullName });
+        setEditingLearner(null);
+        feedback.success({
+          title: 'Learner Updated',
+          message: `Updated ${fullName} and linked guardian details.`,
+        });
+      } catch (err) {
+        setFormError(err.message || 'Could not update learner details.');
+      } finally {
+        setSavingLearner(false);
       }
-      setEditingLearner(null);
     } else {
       const newStudent = {
         id: `lrn-${Date.now()}`,
         ...formData,
+        full_name: fullName,
       };
       if (onAddLearner) {
-        onAddLearner(newStudent);
+        await onAddLearner(newStudent);
       }
       setShowAddModal(false);
     }
@@ -271,7 +299,7 @@ export default function EnrolleePopulation({
             }`}
           >
             <Icon name="child" size={14} />
-            <span>Enrolled Student Roster ({learners.length} Real)</span>
+            <span>Enrolled Learners ({learners.length})</span>
           </button>
         </div>
 
@@ -501,14 +529,16 @@ export default function EnrolleePopulation({
 
                       <td className="py-3 px-4">
                         <div className="font-semibold text-dash-ink">
-                          {student.parent_name || 'Lovey Guinevere Tion'}
-                          <span className="text-[11px] text-dash-ink-soft font-normal ml-1">
-                            ({student.relationship || 'Mother'})
-                          </span>
+                          {student.parent_name || <span className="text-dash-ink-soft italic">No guardian linked</span>}
+                          {student.parent_name && (
+                            <span className="text-[11px] text-dash-ink-soft font-normal ml-1">
+                              ({student.relationship || 'Parent'})
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-dash-ink-soft flex items-center gap-1 mt-0.5">
                           <Icon name="phone" size={11} />
-                          <span>{student.parent_contact || '0929-320-5411'}</span>
+                          <span>{student.parent_contact || 'No contact'}</span>
                         </div>
                       </td>
 
@@ -560,10 +590,10 @@ export default function EnrolleePopulation({
             <div className="flex items-center justify-between border-b border-gray-200 pb-3">
               <div>
                 <h3 className="font-fraunces text-lg font-bold text-dash-ink m-0">
-                  {editingLearner ? 'Edit Student Record' : 'Enroll Real Student'}
+                  {editingLearner ? 'Edit Learner & Guardian Record' : 'Enroll Learner'}
                 </h3>
                 <p className="text-xs text-dash-ink-soft m-0">
-                  Register authentic student details for Early Childhood Care &amp; Development.
+                  Update learner enrollment details and linked parent/guardian contact info (login/password cannot be changed here).
                 </p>
               </div>
               <button
@@ -646,14 +676,37 @@ export default function EnrolleePopulation({
                 </div>
                 <div>
                   <label className="block font-bold text-dash-ink mb-1">Child Development Center</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Maluko Child Development Center"
-                    value={formData.cdc_name}
-                    onChange={(e) => setFormData({ ...formData, cdc_name: e.target.value })}
-                    className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent"
-                  />
+                  {cdcs.length > 0 ? (
+                    <select
+                      value={formData.cdc_id || ''}
+                      onChange={(e) => {
+                        const selected = cdcs.find((c) => c.id === e.target.value);
+                        setFormData({
+                          ...formData,
+                          cdc_id: e.target.value,
+                          cdc_name: selected?.name || formData.cdc_name,
+                          barangay_id: selected?.barangay_id || formData.barangay_id,
+                        });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent bg-white"
+                    >
+                      <option value="">-- Select CDC --</option>
+                      {cdcs.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Maluko Child Development Center"
+                      value={formData.cdc_name}
+                      onChange={(e) => setFormData({ ...formData, cdc_name: e.target.value })}
+                      className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -701,11 +754,12 @@ export default function EnrolleePopulation({
                   <select
                     value={formData.enrollment_status}
                     onChange={(e) => setFormData({ ...formData, enrollment_status: e.target.value })}
-                    className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent"
+                    className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent bg-white"
                   >
-                    <option value="Enrolled">Enrolled</option>
-                    <option value="Pending Verification">Pending Verification</option>
-                    <option value="Waitlisted">Waitlisted</option>
+                    <option value="active">Active / Enrolled</option>
+                    <option value="transferred">Transferred</option>
+                    <option value="completed">Completed</option>
+                    <option value="dropped">Dropped</option>
                   </select>
                 </div>
               </div>
@@ -721,6 +775,10 @@ export default function EnrolleePopulation({
                 />
               </div>
 
+              {formError && (
+                <p className="text-rose-700 font-semibold text-xs m-0">{formError}</p>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t border-gray-200">
                 <button
                   type="button"
@@ -734,9 +792,10 @@ export default function EnrolleePopulation({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs"
+                  disabled={savingLearner}
+                  className="px-4 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs disabled:opacity-50"
                 >
-                  {editingLearner ? 'Save Changes' : 'Enroll Student'}
+                  {savingLearner ? 'Saving...' : editingLearner ? 'Save Changes' : 'Enroll Learner'}
                 </button>
               </div>
             </form>
@@ -802,7 +861,18 @@ export default function EnrolleePopulation({
               </div>
             </div>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingLearner;
+                  setViewingLearner(null);
+                  handleOpenEdit(target);
+                }}
+                className="px-4 py-2 rounded-xl bg-brand-forest text-white font-bold text-xs border-none cursor-pointer"
+              >
+                Edit Learner &amp; Guardian
+              </button>
               <button
                 onClick={() => setViewingLearner(null)}
                 className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-xs"
