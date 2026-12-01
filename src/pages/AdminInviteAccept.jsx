@@ -6,6 +6,7 @@ import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
 import { feedback } from '../components/ui/index.js';
+import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 
 export default function AdminInviteAccept() {
   const [searchParams] = useSearchParams();
@@ -35,33 +36,34 @@ export default function AdminInviteAccept() {
 
     setSubmitting(true);
     try {
-      const { data, error: fnErr } = await supabase.functions.invoke('admin-invite', {
-        body: {
-          action: 'accept',
-          code: code.trim(),
-          email: cleanEmail,
-          full_name: fullName.trim(),
-          contact_number: contactNumber.trim() || null,
-          password,
-        },
-      });
+      await feedback.withLoader(
+        async () => {
+          const { data, error: fnErr } = await supabase.functions.invoke('admin-invite', {
+            body: {
+              action: 'accept',
+              code: code.trim(),
+              email: cleanEmail,
+              full_name: fullName.trim(),
+              contact_number: contactNumber.trim() || null,
+              password,
+            },
+          });
 
-      if (fnErr) {
-        let detail = fnErr.message || 'Failed to accept invite.';
-        try {
-          if (fnErr.context && typeof fnErr.context.json === 'function') {
-            const errJson = await fnErr.context.json();
-            if (errJson?.error) detail = errJson.error;
+          if (fnErr) {
+            let detail = fnErr.message || 'Failed to accept invite.';
+            try {
+              if (fnErr.context && typeof fnErr.context.json === 'function') {
+                const errJson = await fnErr.context.json();
+                if (errJson?.error) detail = errJson.error;
+              }
+            } catch {}
+            throw new Error(detail);
           }
-        } catch {}
-        throw new Error(detail);
-      }
-      if (data?.error) throw new Error(data.error);
+          if (data?.error) throw new Error(data.error);
+        },
+        { minMs: AUTH_LOADER_MIN_MS }
+      );
       setDone(true);
-      feedback.success({
-        title: 'Admin Account Activated',
-        message: 'You can now sign in with your email and password.',
-      });
     } catch (err) {
       feedback.error({ title: 'Invite Failed', message: err.message || 'Failed to redeem administrator invite.' });
     } finally {
