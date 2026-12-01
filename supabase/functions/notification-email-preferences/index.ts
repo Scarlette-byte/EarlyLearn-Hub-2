@@ -7,9 +7,11 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import {
+  removeBrevoContact,
   sendTransactionalEmail,
   sha256Hex,
   signUnsubscribeToken,
+  syncBrevoContact,
   verifyUnsubscribeToken,
 } from '../_shared/emailProvider.ts';
 
@@ -96,6 +98,10 @@ Deno.serve(async (req: Request) => {
         verification_token_hash: null,
         verification_expires_at: null,
         unsubscribed_all_at: null,
+        delivery_status: 'active',
+        delivery_status_reason: null,
+        delivery_status_updated_at: nowIso,
+        brevo_synced_at: nowIso,
         prefs: {
           class_updates: true,
           announcements: true,
@@ -106,6 +112,42 @@ Deno.serve(async (req: Request) => {
       .eq('user_id', row.user_id);
 
     if (updErr) return jsonResponse({ error: updErr.message }, 500);
+
+    // Sync minimal attributes (first name, role, class/CDC) into Brevo contact list
+    const { data: prof } = await supabaseAdmin
+      .from('profiles')
+      .select('full_name, role')
+      .eq('id', row.user_id)
+      .maybeSingle();
+
+    let classOrCdcName = '';
+    if (prof?.role === 'teacher') {
+      const { data: tRow } = await supabaseAdmin
+        .from('teachers')
+        .select('cdcs(name)')
+        .eq('id', row.user_id)
+        .maybeSingle();
+      classOrCdcName = (tRow?.cdcs as { name?: string } | null)?.name || '';
+    } else if (prof?.role === 'parent') {
+      const { data: spRow } = await supabaseAdmin
+        .from('student_parents')
+        .select('student:students(cdcs(name))')
+        .eq('parent_id', row.user_id)
+        .limit(1)
+        .maybeSingle();
+      classOrCdcName =
+        ((spRow?.student as { cdcs?: { name?: string } } | null)?.cdcs?.name) || '';
+    }
+
+    const firstName = String(prof?.full_name || '').trim().split(/\s+/)[0] || 'User';
+    if (row.notification_email) {
+      await syncBrevoContact({
+        email: row.notification_email,
+        firstName,
+        role: prof?.role || 'parent',
+        classOrCdcName,
+      });
+    }
 
     await supabaseAdmin.schema('audit').from('logs').insert({
       actor_uid: row.user_id,
@@ -130,18 +172,28 @@ Deno.serve(async (req: Request) => {
     }
 
     const nowIso = new Date().toISOString();
+    const { data: existingSettings } = await supabaseAdmin
+      .from('user_notification_settings')
+      .select('notification_email, prefs')
+      .eq('user_id', parsed.userId)
+      .maybeSingle();
+
     if (parsed.category === 'all') {
       await supabaseAdmin
         .from('user_notification_settings')
-        .update({ unsubscribed_all_at: nowIso, updated_at: nowIso })
+        .update({
+          unsubscribed_all_at: nowIso,
+          delivery_status: 'unsubscribed',
+          delivery_status_reason: 'Unsubscribed via email link',
+          delivery_status_updated_at: nowIso,
+          updated_at: nowIso,
+        })
         .eq('user_id', parsed.userId);
+      if (existingSettings?.notification_email) {
+        await removeBrevoContact(existingSettings.notification_email, { blacklist: true });
+      }
     } else {
-      const { data: existing } = await supabaseAdmin
-        .from('user_notification_settings')
-        .select('prefs')
-        .eq('user_id', parsed.userId)
-        .maybeSingle();
-      const nextPrefs = { ...(existing?.prefs || {}), [parsed.category]: false };
+      const nextPrefs = { ...(existingSettings?.prefs || {}), [parsed.category]: false };
       await supabaseAdmin
         .from('user_notification_settings')
         .update({ prefs: nextPrefs, updated_at: nowIso })
@@ -179,6 +231,16 @@ Deno.serve(async (req: Request) => {
 
   if (action === 'set_email') {
     const rawEmail = String(payload.notification_email || '').trim().toLowerCase();
+    const { data: prevRow } = await supabaseAdmin
+      .from('user_notification_settings')
+      .select('notification_email')
+      .eq('user_id', caller.id)
+      .maybeSingle();
+
+    if (prevRow?.notification_email && prevRow.notification_email.toLowerCase() !== rawEmail) {
+      await removeBrevoContact(prevRow.notification_email);
+    }
+
     if (!rawEmail) {
       // Clearing notification email
       await supabaseAdmin
@@ -231,6 +293,8 @@ Deno.serve(async (req: Request) => {
       to: rawEmail,
       subject: 'Verify your notification email — EarlyLearn Hub',
       unsubscribeUrl,
+      templateKey: 'verify_email',
+      params: { link: verifyUrl, unsubscribe_url: unsubscribeUrl },
       html: `<p>Please verify this email address to receive class activity, material, and announcement notifications from <strong>EarlyLearn Hub - MSWDO Manolo Fortich</strong>.</p><p><a href="${verifyUrl}" style="display:inline-block;background:#1E3F2B;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;">Verify Notification Email</a></p><p style="font-size:12px;color:#555;">This link expires in 24 hours. If you did not request this, you can safely ignore this email.</p>`,
       text: `Verify your EarlyLearn Hub notification email (expires in 24 hours):\n${verifyUrl}\n\nIf you did not request this, ignore this email.`,
     });
@@ -270,16 +334,40 @@ Deno.serve(async (req: Request) => {
       submissions_and_approvals: Boolean(prefs.submissions_and_approvals ?? existing.prefs?.submissions_and_approvals ?? true),
     };
 
+    const anyEnabled = nextPrefs.class_updates || nextPrefs.announcements || nextPrefs.submissions_and_approvals;
     const { error: updErr } = await supabaseAdmin
       .from('user_notification_settings')
       .update({
         prefs: nextPrefs,
-        unsubscribed_all_at: null,
+        unsubscribed_all_at: anyEnabled ? null : new Date().toISOString(),
+        delivery_status: anyEnabled ? 'active' : 'unsubscribed',
         updated_at: new Date().toISOString(),
       })
       .eq('user_id', caller.id);
 
     if (updErr) return jsonResponse({ error: updErr.message }, 500);
+
+    const { data: userEmailRow } = await supabaseAdmin
+      .from('user_notification_settings')
+      .select('notification_email')
+      .eq('user_id', caller.id)
+      .maybeSingle();
+    if (userEmailRow?.notification_email) {
+      if (!anyEnabled) {
+        await removeBrevoContact(userEmailRow.notification_email, { blacklist: true });
+      } else {
+        const { data: prof } = await supabaseAdmin
+          .from('profiles')
+          .select('full_name, role')
+          .eq('id', caller.id)
+          .maybeSingle();
+        await syncBrevoContact({
+          email: userEmailRow.notification_email,
+          firstName: String(prof?.full_name || '').trim().split(/\s+/)[0] || 'User',
+          role: prof?.role || 'parent',
+        });
+      }
+    }
     return jsonResponse({ ok: true, prefs: nextPrefs });
   }
 
