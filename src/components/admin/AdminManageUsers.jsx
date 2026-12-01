@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 import { issuePasswordReset } from '../../lib/teacherAuthService.js';
 import { cardBox, table, th, td, pillClass } from '../../lib/ui.js';
-import { EmptyState, Tabs } from '../ui/index.js';
+import { EmptyState, Tabs, Modal, feedback } from '../ui/index.js';
 import Loader from '../ui/Loader.jsx';
 import Icon from '../Icons.jsx';
 
@@ -27,7 +27,6 @@ function statusBadgeClass(status) {
 export default function AdminManageUsers({ currentUser, onPendingCountChange }) {
   const [segment, setSegment] = useState('teachers'); // teachers | parents | admins
   const [loading, setLoading] = useState(true);
-  const [banner, setBanner] = useState({ text: '', type: '' });
 
   // Data
   const [profiles, setProfiles] = useState([]);
@@ -85,7 +84,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
       const pendingCount = tchRows.filter((t) => t.status === 'pending').length;
       if (typeof onPendingCountChange === 'function') onPendingCountChange(pendingCount);
     } catch (err) {
-      setBanner({ text: err.message || 'Failed to load users.', type: 'error' });
+      feedback.error({ title: 'Could Not Load Users', message: err.message, showAdminDetails: true });
     } finally {
       setLoading(false);
     }
@@ -259,9 +258,9 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
       if (error || data?.error) {
         throw new Error(data?.error || error?.message || 'Action failed.');
       }
-      setBanner({
-        text: `Teacher "${approvalModal.teacher.full_name}" updated (${approvalModal.action}).`,
-        type: 'ok',
+      feedback.success({
+        title: 'Teacher Updated',
+        message: `Teacher "${approvalModal.teacher.full_name}" updated (${approvalModal.action}).`,
       });
       setApprovalModal(null);
       setDrawerUser(null);
@@ -281,9 +280,9 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
         reason: resetModal.reason,
       });
       setResetModal((prev) => ({ ...prev, loading: false, result: res }));
-      setBanner({
-        text: `One-time reset code issued for "${resetModal.user.full_name}".`,
-        type: 'ok',
+      feedback.success({
+        title: 'Reset Code Ready',
+        message: `One-time reset code issued for "${resetModal.user.full_name}".`,
       });
     } catch (err) {
       setResetModal((prev) => ({ ...prev, loading: false, error: err.message }));
@@ -305,9 +304,9 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
       if (error || data?.error) {
         throw new Error(data?.error || error?.message || 'Admin update failed.');
       }
-      setBanner({
-        text: `Administrator "${adminActionModal.admin.full_name}" ${adminActionModal.action}d.`,
-        type: 'ok',
+      feedback.success({
+        title: 'Administrator Updated',
+        message: `Administrator "${adminActionModal.admin.full_name}" ${adminActionModal.action}d.`,
       });
       setAdminActionModal(null);
       loadAll();
@@ -389,26 +388,6 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
             ]}
           />
         </div>
-
-        {banner.text && (
-          <div
-            role="status"
-            className={`mb-4 p-3 rounded-xl text-xs font-bold flex items-center justify-between ${
-              banner.type === 'error'
-                ? 'bg-rose-50 text-rose-800 border border-rose-200'
-                : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
-            }`}
-          >
-            <span>{banner.text}</span>
-            <button
-              type="button"
-              onClick={() => setBanner({ text: '', type: '' })}
-              className="bg-transparent border-none cursor-pointer text-current font-bold"
-            >
-              ×
-            </button>
-          </div>
-        )}
 
         {/* Search & Filter */}
         <div className="flex flex-col sm:flex-row gap-2.5 mb-4">
@@ -1077,81 +1056,73 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
         )}
       </div>
 
-      {/* Detail Drawer */}
-      {drawerUser && (
-        <div className="fixed inset-0 bg-black/30 z-50 flex justify-end">
-          <div className="bg-white w-full max-w-md h-full p-6 overflow-y-auto shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-ui-border pb-3">
-              <h4 className="font-fraunces text-lg font-bold text-ui-ink m-0">
-                User Details
-              </h4>
-              <button
-                type="button"
-                onClick={() => setDrawerUser(null)}
-                className="bg-transparent border-none cursor-pointer text-lg text-slate-500"
-              >
-                ×
-              </button>
-            </div>
-            <div className="space-y-2 text-xs">
-              <div><strong>Name:</strong> {drawerUser.full_name}</div>
-              <div><strong>Role:</strong> {drawerUser.role}</div>
-              <div><strong>Email / Login:</strong> {drawerUser.email || '-'}</div>
-              <div><strong>Phone:</strong> {drawerUser.phone_number || '-'}</div>
-              {drawerUser.cdcName && <div><strong>Day Care Center:</strong> {drawerUser.cdcName}</div>}
-              {drawerUser.registrationCode && <div><strong>Parent Reg. Code:</strong> <code>{drawerUser.registrationCode}</code></div>}
-              {drawerUser.childName && <div><strong>Linked Child:</strong> {drawerUser.childName}</div>}
-              {drawerUser.rejectionReason && (
-                <div className="p-2.5 rounded-lg bg-rose-50 text-rose-800">
-                  <strong>Rejection Reason:</strong> {drawerUser.rejectionReason}
-                </div>
-              )}
-              {drawerUser.suspensionReason && (
-                <div className="p-2.5 rounded-lg bg-rose-50 text-rose-800">
-                  <strong>Suspension Reason:</strong> {drawerUser.suspensionReason}
-                </div>
-              )}
-              {proofUrl && (
-                <div className="pt-2">
-                  <a
-                    href={proofUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-forest text-white font-bold no-underline"
+      {/* Detail Modal (centered, scrollable, sticky header) */}
+      <Modal
+        open={Boolean(drawerUser)}
+        onClose={() => setDrawerUser(null)}
+        title="User Details"
+        subtitle={drawerUser?.email || drawerUser?.phone_number || ''}
+        maxWidth="max-w-lg"
+      >
+        {drawerUser && (
+          <div className="space-y-2.5 text-xs">
+            <div><strong>Name:</strong> {drawerUser.full_name}</div>
+            <div><strong>Role:</strong> {drawerUser.role}</div>
+            <div><strong>Email / Login:</strong> {drawerUser.email || '-'}</div>
+            <div><strong>Phone:</strong> {drawerUser.phone_number || '-'}</div>
+            {drawerUser.cdcName && <div><strong>Day Care Center:</strong> {drawerUser.cdcName}</div>}
+            {drawerUser.registrationCode && <div><strong>Parent Reg. Code:</strong> <code>{drawerUser.registrationCode}</code></div>}
+            {drawerUser.childName && <div><strong>Linked Child:</strong> {drawerUser.childName}</div>}
+            {drawerUser.rejectionReason && (
+              <div className="p-2.5 rounded-lg bg-status-error-bg text-status-error">
+                <strong>Rejection Reason:</strong> {drawerUser.rejectionReason}
+              </div>
+            )}
+            {drawerUser.suspensionReason && (
+              <div className="p-2.5 rounded-lg bg-status-error-bg text-status-error">
+                <strong>Suspension Reason:</strong> {drawerUser.suspensionReason}
+              </div>
+            )}
+            {proofUrl && (
+              <div className="pt-2">
+                <a
+                  href={proofUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-forest text-white font-bold no-underline"
+                >
+                  View Proof of Appointment
+                </a>
+              </div>
+            )}
+            {(drawerUser.role === 'teacher' || drawerUser.role === 'student') &&
+              drawerUser.id !== currentUser?.id && (
+                <div className="pt-4 border-t border-ui-border">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = drawerUser;
+                      setDrawerUser(null);
+                      setDeleteTeacherModal({
+                        user: target,
+                        mode: 'archive',
+                        confirmName: '',
+                        deleteClassData: false,
+                        reassignToTeacherId: '',
+                        reason: '',
+                        loading: false,
+                        error: '',
+                      });
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-status-error-bg hover:opacity-90 text-status-error font-bold text-xs border border-status-error-border cursor-pointer"
                   >
-                    View Proof of Appointment
-                  </a>
+                    Archive or Delete Account
+                  </button>
                 </div>
               )}
-              {(drawerUser.role === 'teacher' || drawerUser.role === 'student') &&
-                drawerUser.id !== currentUser?.id && (
-                  <div className="pt-4 border-t border-ui-border">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = drawerUser;
-                        setDrawerUser(null);
-                        setDeleteTeacherModal({
-                          user: target,
-                          mode: 'archive',
-                          confirmName: '',
-                          deleteClassData: false,
-                          reassignToTeacherId: '',
-                          reason: '',
-                          loading: false,
-                          error: '',
-                        });
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 cursor-pointer"
-                    >
-                      Archive or Delete Account
-                    </button>
-                  </div>
-                )}
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Teacher Approval / Reject / Suspend Modal */}
       {approvalModal && (
@@ -1245,9 +1216,9 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       cdc_id: assignCdcModal.cdcId,
                     },
                   });
-                  setBanner({
-                    text: `Assigned "${chosen?.name || 'center'}" to ${assignCdcModal.teacher.full_name}.`,
-                    type: 'ok',
+                  feedback.success({
+                    title: 'Center Assigned',
+                    message: `Assigned "${chosen?.name || 'center'}" to ${assignCdcModal.teacher.full_name}.`,
                   });
                   setAssignCdcModal(null);
                   loadAll();
@@ -1415,7 +1386,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       type="button"
                       onClick={() => {
                         navigator.clipboard?.writeText(resetModal.result.temporaryPassword || '');
-                        alert('One-time code copied to clipboard.');
+                        feedback.toast('One-time code copied.');
                       }}
                       className="flex-1 py-2.5 rounded-xl bg-ui-surface-subtle text-ui-ink text-xs font-bold border border-ui-border cursor-pointer"
                     >
@@ -1613,9 +1584,9 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       } catch {}
                       throw new Error(msg);
                     }
-                    setBanner({
-                      text: `${isTeacher ? 'Teacher' : 'Parent'} "${target.full_name}" ${isPermanent ? 'permanently deleted' : 'archived'}.`,
-                      type: 'ok',
+                    feedback.success({
+                      title: isPermanent ? 'Account Deleted' : 'Account Archived',
+                      message: `${isTeacher ? 'Teacher' : 'Parent'} "${target.full_name}" ${isPermanent ? 'permanently deleted' : 'archived'}.`,
                     });
                     setDeleteTeacherModal(null);
                     loadAll();
