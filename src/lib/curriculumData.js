@@ -834,20 +834,40 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
       }
     }
 
-    // 3. Upsert Supabase `teachers` table if `auth_id` is a valid UUID
+    // 3. Update Supabase `teachers` table with valid normalized columns + ensure active class
     if (syncRecord.auth_id) {
       try {
-        const teacherRow = {
-          id: syncRecord.auth_id,
-          full_name: cleanName,
-          email: syncRecord.email || null,
-          barangay: effectiveBarangay,
-          contact_number: syncRecord.packed_contact || syncRecord.contact_number || null,
+        const teacherUpdate = {
+          updated_at: new Date().toISOString(),
         };
         if (resolvedCdcUuid) {
-          teacherRow.cdc_id = resolvedCdcUuid;
+          teacherUpdate.cdc_id = resolvedCdcUuid;
         }
-        await supabaseClient.from('teachers').upsert(teacherRow);
+        if (profileInput.registration_code) {
+          teacherUpdate.registration_code = String(profileInput.registration_code).trim().toUpperCase();
+        }
+        await supabaseClient
+          .from('teachers')
+          .update(teacherUpdate)
+          .eq('id', syncRecord.auth_id);
+
+        if (resolvedCdcUuid) {
+          const { count: classCount } = await supabaseClient
+            .from('classes')
+            .select('id', { count: 'exact', head: true })
+            .eq('teacher_id', syncRecord.auth_id)
+            .eq('is_active', true);
+          if (!classCount) {
+            await supabaseClient.from('classes').insert({
+              cdc_id: resolvedCdcUuid,
+              teacher_id: syncRecord.auth_id,
+              name: `Pre-K1 (${String(syncRecord.auth_id).slice(0, 6)})`,
+              level: 'Pre-K1',
+              school_year: '2026-2027',
+              is_active: true,
+            });
+          }
+        }
       } catch {
         // ignore
       }
