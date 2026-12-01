@@ -1,0 +1,9 @@
+EarlyLearn Hub - MSWDO Manolo Fortich
+Status Update Available
+
+You have a new update regarding {{params.item_title}}. Please sign in to EarlyLearn Hub to view the details.
+
+Sign in: {{params.link}}
+
+For your child's privacy, ratings, feedback, and enrollment details are never included in emails.
+Unsubscribe: {{params.unsubscribe_url}}

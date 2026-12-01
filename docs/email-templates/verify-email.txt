@@ -1,0 +1,5 @@
+EarlyLearn Hub - MSWDO Manolo Fortich
+Verify Your Notification Email
+
+Open this link to confirm your email address (expires in 24 hours):
+{{params.link}}

@@ -1,0 +1,8 @@
+EarlyLearn Hub - MSWDO Manolo Fortich
+New Announcement
+
+{{params.teacher_name}} posted an announcement ({{params.class_name}}): {{params.item_title}}.
+
+Read Announcement (sign in required): {{params.link}}
+
+Unsubscribe: {{params.unsubscribe_url}}

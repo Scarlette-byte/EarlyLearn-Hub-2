@@ -1,0 +1,9 @@
+EarlyLearn Hub - MSWDO Manolo Fortich
+New Class Activity or Material
+
+{{params.teacher_name}} posted an update in {{params.class_name}}: {{params.item_title}}.
+
+Open in EarlyLearn Hub (sign in required): {{params.link}}
+
+For your child's privacy, full details and files are only shown after you sign in.
+Unsubscribe: {{params.unsubscribe_url}}
