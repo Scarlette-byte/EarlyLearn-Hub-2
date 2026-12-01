@@ -1263,13 +1263,9 @@ export default function StudentDashboard({ profile }) {
       // ignore
     }
 
+    await feedback.withLoader(async () => {});
     setSubmittingAnswer(false);
     setSubmitted(true);
-    feedback.success({
-      title: 'Work Submitted!',
-      message: 'Great job! Your answer and file have been sent to your teacher.',
-      playful: true,
-    });
   }
 
   // --- Student Upload Submission ---
@@ -1390,6 +1386,7 @@ export default function StudentDashboard({ profile }) {
       console.warn('Note on Supabase submission insert:', err);
     }
 
+    await feedback.withLoader(async () => {});
     setUploading(false);
     setIsUploadModalOpen(false);
     setUploadTitle('');
@@ -1400,11 +1397,6 @@ export default function StudentDashboard({ profile }) {
     setUploadFileSize('');
     setUploadMsg({ text: '', type: '' });
     setActivityTab('student_uploads');
-    feedback.success({
-      title: 'Activity Uploaded!',
-      message: 'Your activity was sent to your teacher for review.',
-      playful: true,
-    });
   }
 
   const NAV_ITEMS = [
