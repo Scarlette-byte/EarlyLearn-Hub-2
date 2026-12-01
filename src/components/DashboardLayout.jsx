@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabaseClient';
 import PineappleLogo from './PineappleLogo.jsx';
 import Icon from './Icons.jsx';
 import { feedback } from './ui/index.js';
+import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { DashboardTabSkeleton } from './ui/Skeleton.jsx';
 
 const PIN_STORAGE_KEY = 'earlylearn_sidebar_pinned';
@@ -80,12 +81,7 @@ export default function DashboardLayout({
   }, [activeTab]);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    await feedback.success({
-      title: 'Signed Out',
-      message: 'You have been signed out safely.',
-      autoCloseMs: 1600,
-    });
+    await feedback.withLoader(() => supabase.auth.signOut(), { minMs: AUTH_LOADER_MIN_MS });
     navigate('/login');
   }
 
