@@ -15,6 +15,7 @@ import {
   fetchSyncedTeachersList,
 } from '../../lib/curriculumData.js';
 import { supabase, barangays } from '../../lib/supabaseClient';
+import { feedback } from '../ui/index.js';
 import {
   fetchCurriculaFromDb,
   createCurriculumInDb,
@@ -407,7 +408,7 @@ export default function CurriculumGuides({
     } else if (targetType === 'teacher') {
       const teacher = activeTeachersList.find((t) => t.id === selectedTeacherId);
       if (!teacher) {
-        alert('Please select a teacher.');
+        feedback.warning({ title: 'Select a Teacher', message: 'Please select a teacher before assigning.' });
         return;
       }
       const built = buildAssignmentForTeacher(teacher, Math.random().toString(36).slice(2, 6));
@@ -415,12 +416,12 @@ export default function CurriculumGuides({
       createdOnly.push(built);
     } else if (targetType === 'barangay') {
       if (!selectedBarangayForAssign) {
-        alert('Please select a Barangay.');
+        feedback.warning({ title: 'Select a Barangay', message: 'Please select a barangay first.' });
         return;
       }
       const teachersInBrgy = activeTeachersList.filter((t) => t.barangay === selectedBarangayForAssign);
       if (teachersInBrgy.length === 0) {
-        alert('No teachers found in this Barangay.');
+        feedback.warning({ title: 'No Teachers Found', message: 'No teachers are assigned to this barangay yet.' });
         return;
       }
       teachersInBrgy.forEach((teacher) => {
@@ -430,12 +431,12 @@ export default function CurriculumGuides({
       });
     } else if (targetType === 'cdc') {
       if (!selectedCdcForAssign) {
-        alert('Please select a CDC.');
+        feedback.warning({ title: 'Select a Center', message: 'Please select a Day Care Center first.' });
         return;
       }
       const teachersInCdc = activeTeachersList.filter((t) => t.cdc_name === selectedCdcForAssign);
       if (teachersInCdc.length === 0) {
-        alert('No teachers found assigned to this CDC.');
+        feedback.warning({ title: 'No Teachers Found', message: 'No teachers are assigned to this Day Care Center yet.' });
         return;
       }
       teachersInCdc.forEach((teacher) => {
@@ -490,7 +491,12 @@ export default function CurriculumGuides({
 
   // Remove assignment
   const handleRemoveAssignment = async (id) => {
-    if (!confirm('Remove this curriculum assignment?')) return;
+    const ok = await feedback.confirm({
+      title: 'Remove Curriculum Assignment?',
+      message: 'This assignment will be removed from the selected teacher or center.',
+      confirmLabel: 'Remove',
+    });
+    if (!ok) return;
     const target = assignments.find((a) => a.id === id);
     const updated = assignments.filter((a) => a.id !== id);
     setAssignments(updated);
