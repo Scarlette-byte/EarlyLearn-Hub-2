@@ -596,7 +596,7 @@ export default function SignUp() {
                             className="mt-0.5"
                           />
                           <span>
-                            I accept the <strong>Data Privacy Notice</strong> and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year.
+                            I accept the <strong>Data Privacy Notice</strong> and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year, as well as optional verified email notifications if I add a notification email in my profile.
                           </span>
                         </label>
 
