@@ -24,17 +24,30 @@ export default function AdminEmailLog() {
   const [processing, setProcessing] = useState(false);
   const [rows, setRows] = useState([]);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [bounceUnsubCounts, setBounceUnsubCounts] = useState({ unsubscribed: 0, bouncedOrBlocked: 0 });
+  const dailyCap = 250;
 
   const loadOutbox = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('email_outbox')
-        .select('id, recipient_email_masked, event_type, category, status, attempts, max_attempts, last_error, provider, created_at, sent_at')
-        .order('created_at', { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      setRows(Array.isArray(data) ? data : []);
+      const [outboxRes, settingsRes] = await Promise.all([
+        supabase
+          .from('email_outbox')
+          .select('id, recipient_email_masked, event_type, category, status, attempts, max_attempts, last_error, provider, created_at, sent_at')
+          .order('created_at', { ascending: false })
+          .limit(200),
+        supabase
+          .from('user_notification_settings')
+          .select('delivery_status')
+          .neq('delivery_status', 'active'),
+      ]);
+      if (outboxRes.error) throw outboxRes.error;
+      setRows(Array.isArray(outboxRes.data) ? outboxRes.data : []);
+      const sRows = Array.isArray(settingsRes.data) ? settingsRes.data : [];
+      setBounceUnsubCounts({
+        unsubscribed: sRows.filter((s) => s.delivery_status === 'unsubscribed').length,
+        bouncedOrBlocked: sRows.filter((s) => ['hard_bounce', 'blocked', 'spam'].includes(s.delivery_status)).length,
+      });
     } catch (err) {
       feedback.error({ title: 'Could Not Load Email Log', message: err.message });
     } finally {
@@ -65,6 +78,14 @@ export default function AdminEmailLog() {
     }
   }
 
+  const todayPrefix = new Date().toISOString().slice(0, 10);
+  const sentToday = rows.filter(
+    (r) => r.status === 'sent' && String(r.sent_at || '').startsWith(todayPrefix)
+  ).length;
+  const capReached =
+    sentToday >= dailyCap ||
+    rows.some((r) => r.status === 'queued' && String(r.last_error || '').includes('Daily cap'));
+
   const counts = rows.reduce(
     (acc, r) => {
       if (r.status === 'queued' || r.status === 'processing') acc.queued += 1;
@@ -82,6 +103,11 @@ export default function AdminEmailLog() {
   return (
     <div className="space-y-4">
       <div className={cardBox}>
+        {capReached && (
+          <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold">
+            Daily email cap reached ({sentToday}/{dailyCap} sent today). Remaining queued emails will resume automatically tomorrow.
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
             <h3 className="font-fraunces text-lg font-bold text-dash-ink m-0 flex items-center gap-2">
@@ -111,22 +137,30 @@ export default function AdminEmailLog() {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+          <div className="p-3 rounded-xl bg-sky-50 border border-sky-200">
+            <div className="text-[11px] font-bold text-sky-900">Today vs Cap</div>
+            <div className="text-xl font-bold text-sky-950">{sentToday}/{dailyCap}</div>
+          </div>
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
             <div className="text-[11px] font-bold text-amber-900">Queued</div>
             <div className="text-xl font-bold text-amber-950">{counts.queued}</div>
           </div>
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-            <div className="text-[11px] font-bold text-emerald-800">Sent</div>
+            <div className="text-[11px] font-bold text-emerald-800">Sent (Recent)</div>
             <div className="text-xl font-bold text-emerald-950">{counts.sent}</div>
           </div>
           <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
-            <div className="text-[11px] font-bold text-rose-800">Failed (Retrying)</div>
-            <div className="text-xl font-bold text-rose-950">{counts.failed}</div>
+            <div className="text-[11px] font-bold text-rose-800">Failed / Dead</div>
+            <div className="text-xl font-bold text-rose-950">{counts.failed + counts.deadLetter}</div>
           </div>
           <div className="p-3 rounded-xl bg-slate-100 border border-slate-300">
-            <div className="text-[11px] font-bold text-slate-700">Dead Letter</div>
-            <div className="text-xl font-bold text-slate-900">{counts.deadLetter}</div>
+            <div className="text-[11px] font-bold text-slate-700">Unsubscribed</div>
+            <div className="text-xl font-bold text-slate-900">{bounceUnsubCounts.unsubscribed}</div>
+          </div>
+          <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+            <div className="text-[11px] font-bold text-rose-900">Bounced / Blocked</div>
+            <div className="text-xl font-bold text-rose-950">{bounceUnsubCounts.bouncedOrBlocked}</div>
           </div>
         </div>
 
