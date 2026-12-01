@@ -20,12 +20,13 @@ from security import (
 
 app = FastAPI(title="EarlyLearn Hub Report Service", version="1.0.0")
 
-app_origin = os.getenv("APP_ORIGIN", "http://localhost:5173")
+raw_origins = os.getenv("APP_ORIGIN", "http://localhost:5173")
+allowed_origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[app_origin],
+    allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
