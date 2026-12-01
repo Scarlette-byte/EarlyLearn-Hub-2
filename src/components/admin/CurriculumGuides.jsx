@@ -18,10 +18,15 @@ import { supabase, barangays } from '../../lib/supabaseClient';
 import { feedback } from '../ui/index.js';
 import {
   fetchCurriculaFromDb,
+  fetchCurriculumAssignmentTargets,
   createCurriculumInDb,
   updateCurriculumInDb,
+  checkCurriculumDependenciesInDb,
   softDeleteCurriculumInDb,
+  permanentlyDeleteCurriculumInDb,
   uploadCurriculumGuideFile,
+  saveCurriculumGuideAssignments,
+  removeCurriculumGuideAssignment,
 } from '../../lib/curriculumService.js';
 import {
   cardBox,
@@ -55,15 +60,36 @@ export default function CurriculumGuides({
   const [teacherUpdateTick, setTeacherUpdateTick] = useState(0);
   const [dbTeachers, setDbTeachers] = useState([]);
   const [dbCurricula, setDbCurricula] = useState([]);
+  const [dbCurriculaLoading, setDbCurriculaLoading] = useState(true);
+  const [dbCurriculaError, setDbCurriculaError] = useState('');
   const [guideModal, setGuideModal] = useState(null); // { id?, title, level, schoolYear, description, file, saving, error }
-  const [deleteGuideTarget, setDeleteGuideTarget] = useState(null);
+  const [deleteGuideModal, setDeleteGuideModal] = useState(null); // { guide, mode: 'archive'|'permanent', deps, checkingDeps, deleting, error }
+  const [guideDetailModal, setGuideDetailModal] = useState(null); // { guide, teacherIds, cdcIds, classIds, notes, saving, error }
+  const [assignmentTargets, setAssignmentTargets] = useState({ teachers: [], cdcs: [], classes: [] });
 
-  const reloadDbCurricula = () => {
-    fetchCurriculaFromDb().then(setDbCurricula).catch(() => {});
+  const reloadDbCurricula = async () => {
+    setDbCurriculaLoading(true);
+    setDbCurriculaError('');
+    try {
+      const rows = await fetchCurriculaFromDb();
+      setDbCurricula(rows);
+      setGuideDetailModal((prev) => {
+        if (!prev?.guide?.id) return prev;
+        const fresh = rows.find((r) => r.id === prev.guide.id);
+        return fresh ? { ...prev, guide: fresh } : null;
+      });
+    } catch (err) {
+      setDbCurriculaError(err.message || 'Could not load curriculum guides.');
+    } finally {
+      setDbCurriculaLoading(false);
+    }
   };
 
   useEffect(() => {
     reloadDbCurricula();
+    fetchCurriculumAssignmentTargets()
+      .then(setAssignmentTargets)
+      .catch(() => {});
   }, []);
 
   // Curriculum assignments state (persisted to localStorage)
@@ -556,88 +582,158 @@ export default function CurriculumGuides({
               Curriculum Guide Files ({dbCurricula.length})
             </h3>
             <p className="text-xs text-slate-500 m-0">
-              Upload, update, or archive official ECCD curriculum guides in private storage.
+              Upload, assign to teachers/CDCs/classes, update, or delete official ECCD curriculum guides in private storage.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              setGuideModal({
-                title: '',
-                level: 'Pre-K1',
-                schoolYear: '2026-2027',
-                description: '',
-                file: null,
-                saving: false,
-                error: '',
-              })
-            }
-            className="px-3.5 py-2 rounded-xl bg-brand-forest text-white font-bold text-xs border-none cursor-pointer"
-          >
-            + Add Curriculum Guide
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={reloadDbCurricula}
+              className="px-3 py-2 rounded-xl bg-ui-surface border border-ui-border text-ui-ink font-semibold text-xs cursor-pointer"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setGuideModal({
+                  title: '',
+                  level: 'Pre-K1',
+                  schoolYear: '2026-2027',
+                  description: '',
+                  file: null,
+                  saving: false,
+                  error: '',
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-brand-forest text-white font-bold text-xs border-none cursor-pointer"
+            >
+              + Add Curriculum Guide
+            </button>
+          </div>
         </div>
+
+        {dbCurriculaError && (
+          <div className="p-3 rounded-xl bg-status-error-bg border border-status-error-border text-status-error text-xs font-semibold">
+            {dbCurriculaError}
+          </div>
+        )}
+
+        {!dbCurriculaLoading && dbCurricula.length === 0 && !dbCurriculaError && (
+          <div className="p-4 rounded-xl border border-dashed border-ui-border bg-ui-surface-subtle text-xs text-ui-ink-muted">
+            No curriculum guides saved in the database yet. Click <strong>+ Add Curriculum Guide</strong> to upload one.
+          </div>
+        )}
 
         {dbCurricula.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {dbCurricula.map((g) => (
-              <div
-                key={g.id}
-                className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 truncate">{g.title}</div>
-                  <div className="text-[11px] text-slate-500">
-                    {g.level} • SY {g.school_year}
-                    {g.file_path ? ' • File attached' : ''}
+            {dbCurricula.map((g) => {
+              const asgCount = (g.curriculum_guide_assignments || []).length;
+              return (
+                <div
+                  key={g.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{g.title}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {g.level} • SY {g.school_year}
+                      {g.file_path ? ' • File attached' : ''}
+                      {' • '}
+                      <span className="font-semibold text-ui-ink">
+                        {asgCount} {asgCount === 1 ? 'assignment' : 'assignments'}
+                      </span>
+                    </div>
+                    {g.description && (
+                      <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">{g.description}</div>
+                    )}
                   </div>
-                  {g.description && (
-                    <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">{g.description}</div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {g.file_path && (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGuideDetailModal({
+                          guide: g,
+                          teacherIds: [],
+                          cdcIds: [],
+                          classIds: [],
+                          notes: '',
+                          saving: false,
+                          error: '',
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-brand-forest text-white border-none font-semibold cursor-pointer"
+                    >
+                      Assign / Details
+                    </button>
+                    {g.file_path && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const { data, error } = await supabase.storage
+                            .from('teacher-materials')
+                            .createSignedUrl(g.file_path, 300);
+                          if (error) {
+                            feedback.error({ title: 'Could Not Open File', message: error.message });
+                            return;
+                          }
+                          if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener');
+                        }}
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold cursor-pointer"
+                      >
+                        Open
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGuideModal({
+                          id: g.id,
+                          title: g.title,
+                          level: g.level || 'Pre-K1',
+                          schoolYear: g.school_year || '2026-2027',
+                          description: g.description || '',
+                          file: null,
+                          saving: false,
+                          error: '',
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold cursor-pointer"
+                    >
+                      Edit
+                    </button>
                     <button
                       type="button"
                       onClick={async () => {
-                        const { data } = await supabase.storage
-                          .from('teacher-materials')
-                          .createSignedUrl(g.file_path, 300);
-                        if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener');
+                        setDeleteGuideModal({
+                          guide: g,
+                          mode: 'archive',
+                          deps: null,
+                          checkingDeps: true,
+                          deleting: false,
+                          error: '',
+                        });
+                        try {
+                          const deps = await checkCurriculumDependenciesInDb(g.id);
+                          setDeleteGuideModal((prev) =>
+                            prev && prev.guide.id === g.id ? { ...prev, deps, checkingDeps: false } : prev
+                          );
+                        } catch (err) {
+                          setDeleteGuideModal((prev) =>
+                            prev && prev.guide.id === g.id
+                              ? { ...prev, checkingDeps: false, error: err.message }
+                              : prev
+                          );
+                        }
                       }}
-                      className="px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold cursor-pointer"
+                      className="px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold cursor-pointer"
                     >
-                      Open
+                      Delete
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGuideModal({
-                        id: g.id,
-                        title: g.title,
-                        level: g.level || 'Pre-K1',
-                        schoolYear: g.school_year || '2026-2027',
-                        description: g.description || '',
-                        file: null,
-                        saving: false,
-                        error: '',
-                      })
-                    }
-                    className="px-2 py-1 rounded-lg bg-white border border-slate-200 font-semibold cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteGuideTarget(g)}
-                    className="px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold cursor-pointer"
-                  >
-                    Delete
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -674,8 +770,12 @@ export default function CurriculumGuides({
                       filePath: filePath || null,
                     });
                   }
+                  await reloadDbCurricula();
                   setGuideModal(null);
-                  reloadDbCurricula();
+                  feedback.success({
+                    title: guideModal.id ? 'Curriculum Guide Updated' : 'Curriculum Guide Saved',
+                    message: `"${guideModal.title}" has been saved to the database.`,
+                  });
                 } catch (err) {
                   setGuideModal((p) => ({ ...p, saving: false, error: err.message }));
                 }
@@ -702,6 +802,7 @@ export default function CurriculumGuides({
                   >
                     <option value="Pre-K1">Pre-K1</option>
                     <option value="Pre-K2">Pre-K2</option>
+                    <option value="Kindergarten">Kindergarten</option>
                   </select>
                 </div>
                 <div>
@@ -755,33 +856,324 @@ export default function CurriculumGuides({
         </div>
       )}
 
-      {deleteGuideTarget && (
+      {guideDetailModal && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl space-y-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h4 className="font-fraunces text-base font-bold text-slate-900 m-0">
+                  {guideDetailModal.guide.title}
+                </h4>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {guideDetailModal.guide.level} • SY {guideDetailModal.guide.school_year}
+                </div>
+                {guideDetailModal.guide.description && (
+                  <p className="text-xs text-slate-600 m-0 mt-1.5">{guideDetailModal.guide.description}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = guideDetailModal.guide;
+                    setGuideDetailModal(null);
+                    setGuideModal({
+                      id: g.id,
+                      title: g.title,
+                      level: g.level || 'Pre-K1',
+                      schoolYear: g.school_year || '2026-2027',
+                      description: g.description || '',
+                      file: null,
+                      saving: false,
+                      error: '',
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 font-semibold border-none cursor-pointer"
+                >
+                  Edit Guide
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGuideDetailModal(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 font-semibold border-none cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-bold text-slate-800">
+                Current Assignments ({(guideDetailModal.guide.curriculum_guide_assignments || []).length})
+              </div>
+              {(guideDetailModal.guide.curriculum_guide_assignments || []).length === 0 ? (
+                <p className="text-slate-500 m-0">No teachers, CDCs, or classes assigned yet.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(guideDetailModal.guide.curriculum_guide_assignments || []).map((a) => {
+                    const label = a.teacher_id
+                      ? `Teacher: ${a.teacher?.profiles?.full_name || a.teacher_id}`
+                      : a.cdc_id
+                        ? `CDC: ${a.cdc?.name || a.cdc_id}`
+                        : `Class: ${a.cls?.name || a.class_id}`;
+                    return (
+                      <span
+                        key={a.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold"
+                      >
+                        <span>{label}</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await removeCurriculumGuideAssignment(a.id, guideDetailModal.guide.title);
+                              await reloadDbCurricula();
+                            } catch (err) {
+                              setGuideDetailModal((p) => (p ? { ...p, error: err.message } : p));
+                            }
+                          }}
+                          className="text-rose-700 font-bold bg-transparent border-none cursor-pointer p-0 ml-1"
+                          title="Unassign"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setGuideDetailModal((p) => ({ ...p, saving: true, error: '' }));
+                try {
+                  await saveCurriculumGuideAssignments({
+                    curriculum: guideDetailModal.guide,
+                    teacherIds: guideDetailModal.teacherIds,
+                    cdcIds: guideDetailModal.cdcIds,
+                    classIds: guideDetailModal.classIds,
+                    notes: guideDetailModal.notes,
+                  });
+                  await reloadDbCurricula();
+                  setGuideDetailModal((p) =>
+                    p ? { ...p, teacherIds: [], cdcIds: [], classIds: [], notes: '', saving: false } : p
+                  );
+                  feedback.success({
+                    title: 'Assignments Saved',
+                    message: 'Assigned teachers have been notified and can now access this guide.',
+                  });
+                } catch (err) {
+                  setGuideDetailModal((p) => ({ ...p, saving: false, error: err.message }));
+                }
+              }}
+              className="space-y-3 border-t border-slate-200 pt-3"
+            >
+              <div className="font-bold text-slate-800">Assign to Teachers, CDCs, or Classes</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1">
+                  <div className="font-bold text-[11px] text-slate-600 mb-1">Teachers</div>
+                  {assignmentTargets.teachers.map((t) => (
+                    <label key={t.id} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={guideDetailModal.teacherIds.includes(t.id)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setGuideDetailModal((p) => ({
+                            ...p,
+                            teacherIds: checked
+                              ? [...p.teacherIds, t.id]
+                              : p.teacherIds.filter((id) => id !== t.id),
+                          }));
+                        }}
+                      />
+                      <span className="truncate">{t.full_name}</span>
+                    </label>
+                  ))}
+                  {assignmentTargets.teachers.length === 0 && (
+                    <div className="text-[11px] text-slate-400">No approved teachers found.</div>
+                  )}
+                </div>
+
+                <div className="border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1">
+                  <div className="font-bold text-[11px] text-slate-600 mb-1">Child Development Centers</div>
+                  {assignmentTargets.cdcs.map((c) => (
+                    <label key={c.id} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={guideDetailModal.cdcIds.includes(c.id)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setGuideDetailModal((p) => ({
+                            ...p,
+                            cdcIds: checked ? [...p.cdcIds, c.id] : p.cdcIds.filter((id) => id !== c.id),
+                          }));
+                        }}
+                      />
+                      <span className="truncate">{c.name}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1">
+                  <div className="font-bold text-[11px] text-slate-600 mb-1">Classes</div>
+                  {assignmentTargets.classes.map((cls) => (
+                    <label key={cls.id} className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={guideDetailModal.classIds.includes(cls.id)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setGuideDetailModal((p) => ({
+                            ...p,
+                            classIds: checked
+                              ? [...p.classIds, cls.id]
+                              : p.classIds.filter((id) => id !== cls.id),
+                          }));
+                        }}
+                      />
+                      <span className="truncate">{cls.name} ({cls.level})</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold mb-1">Notes (Optional)</label>
+                <input
+                  type="text"
+                  value={guideDetailModal.notes}
+                  onChange={(e) => setGuideDetailModal((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="Optional instructions for assigned teachers"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+
+              {guideDetailModal.error && (
+                <p className="text-rose-700 font-semibold m-0">{guideDetailModal.error}</p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={guideDetailModal.saving}
+                  className="px-4 py-2 rounded-xl bg-brand-forest text-white font-bold border-none cursor-pointer"
+                >
+                  {guideDetailModal.saving ? 'Assigning...' : 'Assign Selected'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteGuideModal && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4 text-xs">
             <h4 className="font-fraunces text-base font-bold text-rose-800 m-0">
-              Archive Curriculum Guide?
+              Delete Curriculum Guide?
             </h4>
-            <p className="text-xs text-slate-600 m-0">
-              &ldquo;{deleteGuideTarget.title}&rdquo; will be archived (soft deleted) and hidden from teachers.
+            <p className="text-slate-600 m-0">
+              &ldquo;{deleteGuideModal.guide.title}&rdquo;: Assigned teachers will immediately lose access to this guide.
             </p>
+
+            <div className="space-y-2">
+              <label className="flex items-start gap-2 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+                <input
+                  type="radio"
+                  name="deleteGuideMode"
+                  checked={deleteGuideModal.mode === 'archive'}
+                  onChange={() => setDeleteGuideModal((p) => ({ ...p, mode: 'archive', error: '' }))}
+                />
+                <div>
+                  <div className="font-bold text-slate-900">Archive (Recommended, Soft Delete)</div>
+                  <div className="text-[11px] text-slate-500">
+                    Hides the guide from teachers while preserving linked topics, submissions, and history.
+                  </div>
+                </div>
+              </label>
+
+              <label className="flex items-start gap-2 p-2.5 rounded-xl border border-rose-200 bg-rose-50/40 cursor-pointer">
+                <input
+                  type="radio"
+                  name="deleteGuideMode"
+                  checked={deleteGuideModal.mode === 'permanent'}
+                  disabled={deleteGuideModal.deps && !deleteGuideModal.deps.canPermanentDelete}
+                  onChange={() => setDeleteGuideModal((p) => ({ ...p, mode: 'permanent', error: '' }))}
+                />
+                <div>
+                  <div className="font-bold text-rose-900">Delete Permanently</div>
+                  <div className="text-[11px] text-rose-700">
+                    Removes the database record, assignments, and uploaded file from private Storage.
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {deleteGuideModal.checkingDeps && (
+              <p className="text-slate-500 m-0">Checking linked topics and submissions...</p>
+            )}
+
+            {deleteGuideModal.deps && !deleteGuideModal.deps.canPermanentDelete && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                Permanent delete is blocked because teachers have {deleteGuideModal.deps.topicCount} topic(s),{' '}
+                {deleteGuideModal.deps.materialCount} material(s), or {deleteGuideModal.deps.submissionCount} submission(s) linked to this guide. Please archive instead.
+              </div>
+            )}
+
+            {deleteGuideModal.error && (
+              <p className="text-rose-700 font-semibold m-0">{deleteGuideModal.error}</p>
+            )}
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setDeleteGuideTarget(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold border-none cursor-pointer"
+                onClick={() => setDeleteGuideModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 font-bold border-none cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={
+                  deleteGuideModal.deleting ||
+                  deleteGuideModal.checkingDeps ||
+                  (deleteGuideModal.mode === 'permanent' &&
+                    deleteGuideModal.deps &&
+                    !deleteGuideModal.deps.canPermanentDelete)
+                }
                 onClick={async () => {
-                  await softDeleteCurriculumInDb(deleteGuideTarget.id);
-                  setDeleteGuideTarget(null);
-                  reloadDbCurricula();
+                  setDeleteGuideModal((p) => ({ ...p, deleting: true, error: '' }));
+                  try {
+                    if (deleteGuideModal.mode === 'permanent') {
+                      await permanentlyDeleteCurriculumInDb(deleteGuideModal.guide);
+                    } else {
+                      await softDeleteCurriculumInDb(deleteGuideModal.guide);
+                    }
+                    await reloadDbCurricula();
+                    setDeleteGuideModal(null);
+                    feedback.success({
+                      title:
+                        deleteGuideModal.mode === 'permanent'
+                          ? 'Curriculum Guide Permanently Deleted'
+                          : 'Curriculum Guide Archived',
+                      message: `"${deleteGuideModal.guide.title}" was ${
+                        deleteGuideModal.mode === 'permanent' ? 'permanently deleted' : 'archived'
+                      }.`,
+                    });
+                  } catch (err) {
+                    setDeleteGuideModal((p) => ({ ...p, deleting: false, error: err.message }));
+                  }
                 }}
-                className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold border-none cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold border-none cursor-pointer disabled:opacity-40"
               >
-                Confirm Delete
+                {deleteGuideModal.deleting
+                  ? 'Deleting...'
+                  : deleteGuideModal.mode === 'permanent'
+                    ? 'Delete Permanently'
+                    : 'Archive Guide'}
               </button>
             </div>
           </div>
