@@ -31,6 +31,7 @@ import {
   packTeacherContactAndCode,
 } from '../lib/learnersService.js';
 import { issuePasswordReset } from '../lib/teacherAuthService.js';
+import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
 import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopment.jsx';
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
 import NotificationBell from '../components/NotificationBell.jsx';
@@ -112,7 +113,8 @@ export default function TeacherDashboard({ profile }) {
   const [topicQuarterFilter, setTopicQuarterFilter] = useState('all');
   const [topicSearchQuery, setTopicSearchQuery] = useState('');
 
-  // Curriculum Guide Tab state (legacy fallback)
+  // Curriculum Guide Tab state
+  const [assignedGuides, setAssignedGuides] = useState([]);
   const [curriculumLevel, setCurriculumLevel] = useState('PRE-K1');
   const [curriculumQuarter, setCurriculumQuarter] = useState('all');
   const [curriculumSearch, setCurriculumSearch] = useState('');
@@ -3100,9 +3102,10 @@ const handleFileSelected = async (file) => {
     };
   }, [loadMyLearners]);
 
-  // Live synchronization: auto-reload admin-assigned curriculum topics and modules
+  // Live synchronization: auto-reload admin-assigned curriculum topics, guides, and modules
   useEffect(() => {
     setAssignments(getCleanCurriculumAssignments());
+    fetchCurriculaFromDb().then(setAssignedGuides).catch(() => setAssignedGuides([]));
 
     function handleAssignmentsSync(e) {
       if (
@@ -3418,6 +3421,55 @@ const handleFileSelected = async (file) => {
               )}
             </div>
           </div>
+
+          {assignedGuides.length > 0 && (
+            <div className="bg-white p-5 rounded-2xl border border-card-border shadow-xs space-y-3">
+              <div>
+                <h4 className="font-fraunces text-base font-bold text-slate-900 m-0">
+                  Assigned Curriculum Guides ({assignedGuides.length})
+                </h4>
+                <p className="text-xs text-slate-500 m-0 mt-0.5">
+                  Official ECCD curriculum guide documents assigned to you, your CDC, or your class.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {assignedGuides.map((g) => (
+                  <div
+                    key={g.id}
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{g.title}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {g.level} • SY {g.school_year}
+                      </div>
+                      {g.description && (
+                        <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">{g.description}</div>
+                      )}
+                    </div>
+                    {g.file_path && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const { data, error } = await supabase.storage
+                            .from('teacher-materials')
+                            .createSignedUrl(g.file_path, 300);
+                          if (error) {
+                            feedback.error({ title: 'Could Not Open Guide', message: error.message });
+                            return;
+                          }
+                          if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-brand-forest text-white font-bold border-none cursor-pointer shrink-0"
+                      >
+                        Open Guide
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {teacherToast && (
             <div className="p-3.5 rounded-2xl bg-slate-900 text-white text-xs font-bold flex items-center justify-between gap-3 shadow-md">

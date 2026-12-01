@@ -71,6 +71,42 @@ async function notifyAllOtherAdmins(
   }
 }
 
+async function sendInviteEmailIfConfigured(
+  toEmail: string | null,
+  inviteUrl: string,
+  code: string,
+  expiresInHours: number
+): Promise<{ emailSent: boolean; emailError: string | null }> {
+  const resendKey = Deno.env.get('RESEND_API_KEY') || '';
+  const fromEmail = Deno.env.get('INVITE_FROM_EMAIL') || 'EarlyLearn Hub <onboarding@resend.dev>';
+  if (!resendKey || !toEmail) {
+    return { emailSent: false, emailError: null };
+  }
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [toEmail],
+        subject: 'MSWD Administrator Invitation - EarlyLearn Hub',
+        html: `<p>You have been invited to join <strong>EarlyLearn Hub (MSWDO Manolo Fortich)</strong> as an Administrator.</p><p>Use this single-use invite link (expires in ${expiresInHours} hours):</p><p><a href="${inviteUrl}">${inviteUrl}</a></p><p>Or enter invite code: <strong>${code}</strong></p>`,
+      }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return { emailSent: false, emailError: `Email provider returned ${res.status}: ${text || 'Failed to send'}` };
+    }
+    return { emailSent: true, emailError: null };
+  } catch (err) {
+    return { emailSent: false, emailError: err instanceof Error ? err.message : 'Email send failed' };
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
@@ -224,22 +260,46 @@ Deno.serve(async (req: Request) => {
   if (callerErr || !caller) return jsonResponse({ error: 'Unauthorized.' }, 401);
 
   const callerRole = String(caller.app_metadata?.role || '').toLowerCase().trim();
-  if (callerRole !== 'admin') {
+  if (callerRole && callerRole !== 'admin') {
     return jsonResponse({ error: 'Forbidden: Only MSWD Administrators can manage admin invites.' }, 403);
   }
 
   const { data: callerProfile } = await supabaseAdmin
     .from('profiles')
-    .select('role, is_active')
+    .select('role, is_active, full_name')
     .eq('id', caller.id)
     .maybeSingle();
 
   if (!callerProfile || callerProfile.role !== 'admin' || callerProfile.is_active !== true) {
-    return jsonResponse({ error: 'Forbidden: Administrator account is inactive.' }, 403);
+    return jsonResponse({ error: 'Forbidden: Administrator account is inactive or lacks admin role.' }, 403);
   }
 
-  if (action === 'issue') {
-    const rawEmail = payload.email ? String(payload.email).trim().toLowerCase() : null;
+  const appOrigin = String(
+    payload.origin || req.headers.get('Origin') || Deno.env.get('APP_ORIGIN') || ''
+  ).replace(/\/$/, '');
+
+  if (action === 'issue' || action === 'resend') {
+    let rawEmail = payload.email ? String(payload.email).trim().toLowerCase() : null;
+    const oldInviteId = action === 'resend' ? String(payload.inviteId || '').trim() : '';
+
+    if (action === 'resend') {
+      if (!oldInviteId) return jsonResponse({ error: 'inviteId is required to resend.' }, 400);
+      const { data: existingInvite, error: exErr } = await supabaseAdmin
+        .from('admin_invites')
+        .select('id, email, used_at')
+        .eq('id', oldInviteId)
+        .maybeSingle();
+      if (exErr || !existingInvite) return jsonResponse({ error: 'Original invite not found.' }, 404);
+      if (existingInvite.used_at) return jsonResponse({ error: 'This invite has already been used.' }, 400);
+      rawEmail = existingInvite.email || rawEmail;
+
+      await supabaseAdmin
+        .from('admin_invites')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('id', oldInviteId)
+        .is('used_at', null);
+    }
+
     if (rawEmail && !isRealEmail(rawEmail)) {
       return jsonResponse({ error: 'Restricted email must be a valid non-synthetic email address.' }, 400);
     }
@@ -248,6 +308,7 @@ Deno.serve(async (req: Request) => {
     const expiresAt = new Date(Date.now() + hours * 3600 * 1000).toISOString();
     const rawCode = generateSecureCode();
     const codeHash = await sha256Hex(rawCode);
+    const inviteUrl = appOrigin ? `${appOrigin}/admin-invite?code=${rawCode}` : `/admin-invite?code=${rawCode}`;
 
     const { data: inserted, error: insertErr } = await supabaseAdmin
       .from('admin_invites')
@@ -269,20 +330,34 @@ Deno.serve(async (req: Request) => {
       actor_role: 'admin',
       table_name: 'admin_invites',
       op: 'EVENT',
-      event_type: 'admin_invite_issued',
+      event_type: action === 'resend' ? 'admin_invite_resent' : 'admin_invite_issued',
       metadata: {
         invite_id: inserted.id,
+        previous_invite_id: oldInviteId || null,
         restricted_email: rawEmail,
         expires_at: expiresAt,
       },
     });
 
+    await notifyAllOtherAdmins(
+      supabaseAdmin,
+      caller.id,
+      action === 'resend' ? 'admin_invite_resent' : 'admin_invite_issued',
+      action === 'resend' ? 'Admin Invite Resent' : 'New Admin Invite Issued',
+      `${callerProfile.full_name || 'An administrator'} ${action === 'resend' ? 'resent an' : 'issued a'} single-use admin invite${rawEmail ? ` for ${rawEmail}` : ''}.`
+    );
+
+    const { emailSent, emailError } = await sendInviteEmailIfConfigured(rawEmail, inviteUrl, rawCode, hours);
+
     return jsonResponse(
       {
         ok: true,
+        emailSent,
+        emailError,
         invite: {
           id: inserted.id,
           code: rawCode,
+          inviteUrl,
           email: rawEmail,
           expires_at: expiresAt,
         },

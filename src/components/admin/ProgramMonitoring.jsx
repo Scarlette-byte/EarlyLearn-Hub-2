@@ -11,7 +11,6 @@ import {
   cleanTeacherDisplayName,
 } from '../../lib/curriculumData.js';
 import {
-  validateActivityFile,
   isVideoItem,
   isImageItem,
   isPdfItem,
@@ -27,7 +26,6 @@ import Icon, {
   IconBuilding,
   IconPin,
   IconMaterials,
-  IconPlus,
 } from '../Icons.jsx';
 
 export default function ProgramMonitoring({
@@ -43,7 +41,6 @@ export default function ProgramMonitoring({
   const [inspectingModule, setInspectingModule] = useState(null);
   const [inspectingMediaUrl, setInspectingMediaUrl] = useState(null);
   const [inspectingMediaLoading, setInspectingMediaLoading] = useState(false);
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
 
   // Helper to retrieve authentic real teacher modules only, clearing out dummy partial data and category flashcards
   const getCleanTeacherModules = () => {
@@ -56,23 +53,6 @@ export default function ProgramMonitoring({
   const [commentText, setCommentText] = useState('');
   const [commentDecision, setCommentDecision] = useState('approve'); // 'approve' | 'revision' | 'keep'
   const [lastDeletedModule, setLastDeletedModule] = useState(null);
-  const [isLoadingSupabase, setIsLoadingSupabase] = useState(false);
-
-  // Manual record post modal state
-  const [newTitle, setNewTitle] = useState('');
-  const [newTeacherId, setNewTeacherId] = useState('');
-  const [newLevel, setNewLevel] = useState('Pre-K1');
-  const [newQuarter, setNewQuarter] = useState('1');
-  const [newWeek, setNewWeek] = useState('Week 1');
-  const [newSubTheme, setNewSubTheme] = useState('');
-  const [newModuleType, setNewModuleType] = useState('Activity Worksheet');
-  const [newDescription, setNewDescription] = useState('');
-  const [newFilePreview, setNewFilePreview] = useState(null);
-  const [newFileName, setNewFileName] = useState('');
-  const [newFileSize, setNewFileSize] = useState('');
-  const [newFileType, setNewFileType] = useState('');
-  const [newFileError, setNewFileError] = useState('');
-  const [uploadSuccess, setUploadSuccess] = useState('');
 
   // Resolve viewable media URL whenever inspectingModule changes
   useEffect(() => {
@@ -153,7 +133,6 @@ export default function ProgramMonitoring({
 
   // --- Load Materials directly from Supabase (Sync across all devices) ---
   const loadSupabaseModules = useCallback(async () => {
-    setIsLoadingSupabase(true);
     try {
       const { data, error } = await supabase
         .from('materials')
@@ -290,8 +269,6 @@ export default function ProgramMonitoring({
       }
     } catch (err) {
       console.warn('Could not load Supabase materials:', err);
-    } finally {
-      setIsLoadingSupabase(false);
     }
   }, []);
 
@@ -637,102 +614,6 @@ export default function ProgramMonitoring({
     });
   };
 
-  // Handle File Selection in Admin Record Post Modal (with size limit validation)
-  const handleAdminFileChange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setNewFileError('');
-
-    const validation = validateActivityFile(file);
-    if (!validation.valid) {
-      setNewFileError(validation.error);
-      e.target.value = '';
-      return;
-    }
-
-    setNewFileName(file.name);
-    setNewFileSize(validation.sizeFormatted);
-    setNewFileType(validation.fileType);
-
-    if (validation.category === 'video') {
-      setNewModuleType('Video Lesson Guide');
-    } else if (validation.category === 'document') {
-      setNewModuleType('Official PDF Document');
-    }
-
-    // Store large video/files (> 3 MB) in IndexedDB so localStorage never overflows
-    if (file.size > 3 * 1024 * 1024) {
-      const idbKey = `idb://${validation.category}-${Date.now()}-${file.name.replace(/[^a-z0-9.]/gi, '_')}`;
-      await saveMediaBlobToIndexedDB(idbKey, file);
-      setNewFilePreview(idbKey);
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setNewFilePreview(ev.target?.result || null);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Handle Add Module manually
-  const handleCreateModule = (e) => {
-    e.preventDefault();
-    const teacher = realTeachersList.find((t) => t.id === newTeacherId);
-    if (!teacher) {
-      feedback.warning({ title: 'Select a Teacher', message: 'Please select a teacher first.' });
-      return;
-    }
-
-    const newModuleObj = {
-      id: 'mod-' + Date.now(),
-      title: newTitle.trim(),
-      teacher_name: teacher.full_name,
-      teacher_id: teacher.id,
-      cdc_name: teacher.cdc_name,
-      barangay: teacher.barangay,
-      level: newLevel,
-      quarter: parseInt(newQuarter, 10),
-      week: newWeek,
-      sub_theme: newSubTheme,
-      theme: newLevel === 'Pre-K1' ? 'TELL ME ABOUT YOURSELF' : 'MORE ABOUT MYSELF AND MY SCHOOL',
-      module_type: newModuleType,
-      file_type: newFileType || (newModuleType.toLowerCase().includes('video') ? 'MP4' : 'PDF'),
-      file_size: newFileSize || '2.5 MB',
-      file_name: newFileName || null,
-      content_url: newFilePreview || null,
-      upload_date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      status: 'Approved',
-      verified_by_mswd: true,
-      is_deleted: false,
-      description: newDescription.trim() || 'Teacher-prepared early childhood module for daycare learners.',
-      downloads_count: 0,
-      is_custom_teacher_upload: true,
-    };
-
-    const updated = [newModuleObj, ...modules];
-    setModules(updated);
-    try {
-      localStorage.setItem('earlylearn_teacher_modules', JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('earlylearn_modules_updated', { detail: updated }));
-    } catch {
-      // Ignored
-    }
-
-    setUploadSuccess('Post successfully recorded and verified!');
-    setTimeout(() => {
-      setUploadModalOpen(false);
-      setUploadSuccess('');
-      setNewTitle('');
-      setNewDescription('');
-      setNewFilePreview(null);
-      setNewFileName('');
-      setNewFileSize('');
-      setNewFileType('');
-      setNewFileError('');
-    }, 1200);
-  };
-
   const activeModules = useMemo(() => modules.filter((m) => !m.is_deleted), [modules]);
   const deletedModules = useMemo(() => modules.filter((m) => m.is_deleted), [modules]);
 
@@ -901,25 +782,6 @@ export default function ProgramMonitoring({
                 <span>Cards</span>
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={loadSupabaseModules}
-              disabled={isLoadingSupabase}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs border border-slate-300 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              title="Sync latest teacher uploads directly from Supabase across all devices"
-            >
-              <Icon name="refresh" size={14} className={isLoadingSupabase ? 'animate-spin' : ''} />
-              <span>{isLoadingSupabase ? 'Syncing...' : 'Sync Supabase'}</span>
-            </button>
-
-            <button
-              onClick={() => setUploadModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-            >
-              <IconPlus className="w-3.5 h-3.5" />
-              <span>Record Post Upload</span>
-            </button>
           </div>
         </div>
 
@@ -1328,14 +1190,6 @@ export default function ProgramMonitoring({
                     ? 'When daycare teachers submit activity worksheets, lesson guides, or learning materials from their Teacher Dashboard, they will immediately appear here in real time for MSWD review, commenting, and approval.'
                     : 'No teacher posts match your current search query or active filter selections. Try clearing your filters or search term.'}
                 </p>
-                {totalModules === 0 && (
-                  <button
-                    onClick={() => setUploadModalOpen(true)}
-                    className="mt-4 px-4 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <span>+ Record First Post Upload</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -1557,14 +1411,6 @@ export default function ProgramMonitoring({
                     ? 'When daycare teachers submit activity worksheets, lesson guides, or learning materials from their Teacher Dashboard, they will immediately appear here in real time for MSWD review, commenting, and approval.'
                     : 'No teacher posts match your current search query or active filter selections. Try clearing your filters or search term.'}
                 </p>
-                {totalModules === 0 && (
-                  <button
-                    onClick={() => setUploadModalOpen(true)}
-                    className="mt-4 px-4 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <span>+ Record First Post Upload</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -2153,212 +1999,6 @@ export default function ProgramMonitoring({
                 >
                   <Icon name="save" size={14} />
                   <span>Save Comment &amp; Update Status</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ======================================================== */}
-      {/* MODAL: RECORD NEW MODULE / POST (ADMIN OVERRIDE)        */}
-      {/* ======================================================== */}
-      {uploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs animate-fadeIn">
-          <div className="bg-white rounded-3xl border border-card-border shadow-2xl max-w-lg w-full p-6 space-y-4 animate-scaleUp max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-[#F0E6D2]">
-              <div>
-                <h3 className="font-fraunces text-lg font-bold text-dash-ink m-0">
-                  Record Teacher Post (Activity or File)
-                </h3>
-                <p className="text-xs text-dash-ink-soft mt-0.5">
-                  Record and verify learning activities or files submitted by Day Care Teachers.
-                </p>
-              </div>
-              <button
-                onClick={() => setUploadModalOpen(false)}
-                aria-label="Close record post modal"
-                className="w-8 h-8 rounded-full bg-[#FAF5EC] hover:bg-[#F0E6D2] flex items-center justify-center text-dash-ink-soft text-sm transition-colors cursor-pointer"
-              >
-                <Icon name="close" size={15} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateModule} className="space-y-3.5 text-xs">
-              <div>
-                <label className="font-bold text-dash-ink block mb-1">Activity / File Title</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Pre-K1 W1: Name Tracing & Action Song Activity"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-dash-ink block mb-1">Submitting Teacher</label>
-                <select
-                  required
-                  value={newTeacherId}
-                  onChange={(e) => setNewTeacherId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                >
-                  <option value="">-- Choose Submitting Teacher --</option>
-                  {realTeachersList.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.full_name} — Brgy. {t.barangay} ({t.cdc_name})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-dash-ink block mb-1">Curriculum Level</label>
-                  <select
-                    value={newLevel}
-                    onChange={(e) => setNewLevel(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                  >
-                    <option value="Pre-K1">Pre-K 1 (3.11 years old)</option>
-                    <option value="Pre-K2">Pre-K 2 (4.11 years old)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-dash-ink block mb-1">Quarter</label>
-                  <select
-                    value={newQuarter}
-                    onChange={(e) => setNewQuarter(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                  >
-                    <option value="1">Quarter 1</option>
-                    <option value="2">Quarter 2</option>
-                    <option value="3">Quarter 3</option>
-                    <option value="4">Quarter 4</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-dash-ink block mb-1">Week</label>
-                  <input
-                    type="text"
-                    value={newWeek}
-                    onChange={(e) => setNewWeek(e.target.value)}
-                    placeholder="e.g. Week 1 or Week 2 & 3"
-                    className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-dash-ink block mb-1">Sub-Theme</label>
-                  <input
-                    type="text"
-                    value={newSubTheme}
-                    onChange={(e) => setNewSubTheme(e.target.value)}
-                    placeholder="e.g. I HAVE A NAME"
-                    className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="font-bold text-dash-ink block mb-1">Post / File Format</label>
-                <select
-                  value={newModuleType}
-                  onChange={(e) => setNewModuleType(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
-                >
-                  <option value="Activity Worksheet">Activity Worksheet</option>
-                  <option value="Lesson Plan & Practice Sheet">Lesson Plan &amp; Practice Sheet (File)</option>
-                  <option value="Official PDF Document">Official PDF Document (File)</option>
-                  <option value="Cut-out Sorting Activity">Cut-out Sorting Activity</option>
-                  <option value="Printable Emotion Flashcards">Printable Emotion Flashcards</option>
-                  <option value="Video Lesson Guide">Video Lesson Guide</option>
-                  <option value="Sensory Art & Parent Guide">Sensory Art &amp; Parent Guide</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="font-bold text-dash-ink block mb-1">Description &amp; Activity Instructions</label>
-                <textarea
-                  rows={3}
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="Outline toddler engagement steps and materials needed..."
-                  className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-semibold text-dash-ink outline-none focus:border-accent resize-none"
-                />
-              </div>
-
-              {/* Attach File / Image / Video + Applicable Size Limits */}
-              <div className="space-y-2 p-3.5 rounded-2xl bg-[#FAF5EC] border border-[#E5DCC9]">
-                <label className="font-bold text-dash-ink block">
-                  Attach Activity File, Image, or Video (Optional)
-                </label>
-                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] font-semibold text-amber-900 flex items-center gap-1.5 flex-wrap">
-                  <Icon name="ruler" size={13} className="shrink-0" />
-                  <span className="font-bold">Applicable File Size Limits:</span>
-                  <span>Images: Max 10 MB • Files/Docs (PDF/Word/PPT): Max 15 MB • Videos (MP4/WebM/MOV): Max 50 MB</span>
-                </div>
-                <input
-                  type="file"
-                  accept="image/*,video/*,.mp4,.webm,.mov,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx"
-                  onChange={handleAdminFileChange}
-                  className="w-full text-xs text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
-                />
-                {newFileError && (
-                  <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-bold text-[11px] flex items-center gap-1.5">
-                    <Icon name="warning" size={13} className="shrink-0" />
-                    <span>{newFileError}</span>
-                  </div>
-                )}
-                {newFileName && !newFileError && (
-                  <div className="p-2.5 rounded-xl bg-white border border-emerald-200 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-emerald-800 truncate inline-flex items-center gap-1">
-                        <Icon name="check" size={13} className="shrink-0" />
-                        <span>Attached: {newFileName} ({newFileSize})</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewFilePreview(null);
-                          setNewFileName('');
-                          setNewFileSize('');
-                          setNewFileType('');
-                        }}
-                        className="text-rose-600 font-bold hover:underline cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {uploadSuccess && (
-                <div className="p-3 rounded-xl bg-[#DCEBDD] text-[#2E6B38] font-bold text-center">
-                  {uploadSuccess}
-                </div>
-              )}
-
-              <div className="pt-2 flex justify-end gap-2 border-t border-card-border">
-                <button
-                  type="button"
-                  onClick={() => setUploadModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-[#D5C7B0] text-dash-ink font-bold text-xs cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-accent hover:bg-[#B5673C] text-white font-bold text-xs shadow-xs cursor-pointer"
-                >
-                  Record &amp; Verify Post
                 </button>
               </div>
             </form>

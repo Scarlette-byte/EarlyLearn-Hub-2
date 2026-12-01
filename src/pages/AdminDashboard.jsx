@@ -79,11 +79,7 @@ export default function AdminDashboard({ profile }) {
 
   // Core MSWD Datasets (Real Data from MSWDO Manolo Fortich)
   const [cdcs, setCdcs] = useState(realCdcsList);
-  const [learners, setLearners] = useState(() => {
-    return getStoredLearners().filter(
-      (l) => !isPlaceholderStudentName(l.full_name) && l.id !== 'lrn-real-001'
-    );
-  });
+  const [learners, setLearners] = useState([]);
   const [teachers, setTeachers] = useState(realTeachersList);
   const [assessments, setAssessments] = useState(getLocalCachedEccdAssessments);
   const [activityReports, setActivityReports] = useState(baselineActivityReports);
@@ -123,41 +119,68 @@ export default function AdminDashboard({ profile }) {
     }
   }, []);
 
-  // --- Load Real Learners from Supabase & Local Registration Records ---
+  // --- Load Learners from normalized Supabase tables (students + parents + enrollments) ---
   const loadLearners = useCallback(async () => {
     try {
-      const stored = getStoredLearners().filter(
-        (l) => !isPlaceholderStudentName(l.full_name) && l.id !== 'lrn-real-001'
-      );
       const { data, error } = await supabase
-        .from('learners')
-        .select('id, full_name, birthdate, barangay, cdc_id, parent_name, parent_contact, cdcs(name)')
-        .order('full_name');
+        .from('students')
+        .select(
+          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), cdcs(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level))'
+        )
+        .order('last_name', { ascending: true });
 
-      let combined = [...stored];
-      if (!error && data && data.length > 0) {
-        const existingIds = new Set(combined.map((l) => l.id));
-        const formattedData = data.map((l) => ({
-          ...l,
-          cdc_name: l.cdcs?.name || `${l.barangay || 'Municipal'} Child Development Center`,
-          enrollment_status: l.enrollment_status || 'Enrolled',
-          age: 3,
-        }));
-        formattedData.forEach((l) => {
-          if (!existingIds.has(l.id)) {
-            combined.push(l);
-          }
-        });
-      }
-      combined = combined.filter(
-        (l) => !isPlaceholderStudentName(l.full_name) && l.id !== 'lrn-real-001'
-      );
-      setLearners(combined);
-    } catch {
-      const stored = getStoredLearners().filter(
-        (l) => !isPlaceholderStudentName(l.full_name) && l.id !== 'lrn-real-001'
-      );
-      setLearners(stored);
+      if (error) throw error;
+
+      const calcAge = (bd) => {
+        if (!bd) return 3;
+        const d = new Date(bd);
+        if (Number.isNaN(d.getTime())) return 3;
+        const diff = Date.now() - d.getTime();
+        return Math.max(0, Math.floor(diff / (365.25 * 24 * 3600 * 1000)));
+      };
+
+      const formatted = (data || [])
+        .map((s) => {
+          const fullName = [s.first_name, s.middle_name, s.last_name].filter(Boolean).join(' ').trim();
+          const primaryLink =
+            (s.student_parents || []).find((sp) => sp.is_primary_contact) ||
+            (s.student_parents || [])[0] ||
+            null;
+          const activeEnrollment =
+            (s.enrollments || []).find((e) => e.status === 'active') ||
+            (s.enrollments || [])[0] ||
+            null;
+          return {
+            id: s.id,
+            lrn: s.lrn || '',
+            first_name: s.first_name || '',
+            middle_name: s.middle_name || '',
+            last_name: s.last_name || '',
+            full_name: fullName,
+            birthdate: s.birthdate || '',
+            sex: s.sex || 'F',
+            gender: s.sex === 'M' ? 'Male' : 'Female',
+            age: calcAge(s.birthdate),
+            level: activeEnrollment?.class?.level || 'Pre-K1',
+            barangay_id: s.barangay_id || '',
+            barangay: s.barangays?.name || '',
+            cdc_id: s.cdc_id || '',
+            cdc_name: s.cdcs?.name || '',
+            approval_status: s.approval_status || 'approved',
+            enrollment_id: activeEnrollment?.id || null,
+            enrollment_status: activeEnrollment?.status || 'active',
+            parent_id: primaryLink?.parent?.id || null,
+            parent_name: primaryLink?.parent?.profile?.full_name || '',
+            parent_contact: primaryLink?.parent?.profile?.phone_number || '',
+            address: primaryLink?.parent?.address || '',
+            relationship: primaryLink?.relationship || 'parent',
+          };
+        })
+        .filter((l) => !isPlaceholderStudentName(l.full_name));
+
+      setLearners(formatted);
+    } catch (err) {
+      console.warn('Could not load normalized students:', err);
     }
   }, []);
 
@@ -338,16 +361,52 @@ export default function AdminDashboard({ profile }) {
     }
   }
 
-  async function handleUpdateLearner(id, updates) {
-    setLearners((prev) =>
-      prev.map((l) => (l.id === id ? { ...l, ...updates } : l))
-    );
+  async function handleUpdateLearner(idOrLearner, maybeUpdates) {
+    const payload =
+      typeof idOrLearner === 'object' && idOrLearner !== null
+        ? idOrLearner
+        : { id: idOrLearner, ...(maybeUpdates || {}) };
 
-    try {
-      await supabase.from('learners').update(updates).eq('id', id);
-    } catch {
-      // handled
+    const sexCode =
+      payload.sex === 'M' || payload.sex === 'F'
+        ? payload.sex
+        : String(payload.gender || '').toLowerCase().startsWith('m')
+          ? 'M'
+          : 'F';
+
+    let firstName = String(payload.first_name || '').trim();
+    let lastName = String(payload.last_name || '').trim();
+    const middleName = String(payload.middle_name || '').trim();
+    if ((!firstName || !lastName) && payload.full_name) {
+      const parts = String(payload.full_name).trim().split(/\s+/);
+      firstName = firstName || parts[0] || '';
+      lastName = lastName || (parts.length > 1 ? parts.slice(1).join(' ') : parts[0]) || '';
     }
+
+    const { error } = await supabase.rpc('update_learner_and_guardian', {
+      p_student_id: payload.id,
+      p_first_name: firstName,
+      p_middle_name: middleName || null,
+      p_last_name: lastName,
+      p_sex: sexCode,
+      p_birthdate: payload.birthdate || null,
+      p_barangay_id: payload.barangay_id || null,
+      p_cdc_id: payload.cdc_id || null,
+      p_approval_status: payload.approval_status || null,
+      p_enrollment_id: payload.enrollment_id || null,
+      p_enrollment_status: payload.enrollment_status || null,
+      p_parent_id: payload.parent_id || null,
+      p_parent_name: payload.parent_name ?? null,
+      p_parent_phone: payload.parent_contact ?? null,
+      p_parent_address: payload.address ?? null,
+      p_parent_relationship: payload.relationship ?? null,
+    });
+
+    if (error) {
+      throw new Error(error.message || 'Failed to update learner and guardian details.');
+    }
+
+    await loadLearners();
   }
 
   async function handleDeleteLearner(id) {

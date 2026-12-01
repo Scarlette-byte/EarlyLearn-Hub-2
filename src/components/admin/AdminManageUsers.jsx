@@ -309,6 +309,20 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
     }
   }
 
+  async function extractEdgeFnError(error, data, fallback) {
+    if (data?.error) return data.error;
+    if (error) {
+      try {
+        if (error.context && typeof error.context.json === 'function') {
+          const parsed = await error.context.json();
+          if (parsed?.error) return parsed.error;
+        }
+      } catch {}
+      return error.message || fallback;
+    }
+    return fallback;
+  }
+
   async function submitIssueInvite(e) {
     e.preventDefault();
     setInviteModal((prev) => ({ ...prev, loading: true, error: '' }));
@@ -318,12 +332,17 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
           action: 'issue',
           email: inviteModal.email.trim() || undefined,
           expiresInHours: Number(inviteModal.hours || 24),
+          origin: window.location.origin,
         },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || 'Failed to issue invite.');
+        throw new Error(await extractEdgeFnError(error, data, 'Failed to issue invite.'));
       }
-      setInviteModal((prev) => ({ ...prev, loading: false, result: data.invite }));
+      setInviteModal((prev) => ({
+        ...prev,
+        loading: false,
+        result: { ...data.invite, emailSent: data.emailSent, emailError: data.emailError },
+      }));
       loadAll();
     } catch (err) {
       setInviteModal((prev) => ({ ...prev, loading: false, error: err.message }));
@@ -942,18 +961,54 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                         {statusLabel}
                       </span>
                       {statusLabel === 'Active' && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await supabase.functions.invoke('admin-invite', {
-                              body: { action: 'revoke', inviteId: inv.id },
-                            });
-                            loadAll();
-                          }}
-                          className="text-rose-700 font-bold bg-transparent border-none cursor-pointer underline"
-                        >
-                          Revoke
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const { data, error } = await supabase.functions.invoke('admin-invite', {
+                                  body: { action: 'resend', inviteId: inv.id, origin: window.location.origin },
+                                });
+                                if (error || data?.error) {
+                                  throw new Error(await extractEdgeFnError(error, data, 'Failed to resend invite.'));
+                                }
+                                setInviteModal({
+                                  email: inv.email || '',
+                                  hours: 24,
+                                  loading: false,
+                                  result: { ...data.invite, emailSent: data.emailSent, emailError: data.emailError },
+                                  error: '',
+                                });
+                                loadAll();
+                              } catch (err) {
+                                feedback.error({ title: 'Could Not Resend Invite', message: err.message });
+                              }
+                            }}
+                            className="text-brand-forest font-bold bg-transparent border-none cursor-pointer underline"
+                          >
+                            Resend
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const { data, error } = await supabase.functions.invoke('admin-invite', {
+                                  body: { action: 'revoke', inviteId: inv.id },
+                                });
+                                if (error || data?.error) {
+                                  throw new Error(await extractEdgeFnError(error, data, 'Failed to revoke invite.'));
+                                }
+                                loadAll();
+                                feedback.success({ title: 'Invite Revoked', message: 'The administrator invite was revoked.' });
+                              } catch (err) {
+                                feedback.error({ title: 'Could Not Revoke Invite', message: err.message });
+                              }
+                            }}
+                            className="text-rose-700 font-bold bg-transparent border-none cursor-pointer underline"
+                          >
+                            Revoke
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1407,6 +1462,16 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
               </form>
             ) : (
               <div className="space-y-3">
+                {inviteModal.result.emailSent ? (
+                  <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                    Invitation email sent to <strong>{inviteModal.result.email}</strong>. Copy this one-time link as a backup if needed:
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                    <strong>Email not sent automatically</strong>
+                    {inviteModal.result.emailError ? ` (${inviteModal.result.emailError})` : ' (email sending is not configured)'}. Copy and send this single-use link to the new administrator now — it is only shown once:
+                  </div>
+                )}
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-xs space-y-1.5">
                   <div>
                     Invite Code: <strong className="select-all">{inviteModal.result.code}</strong>
@@ -1415,13 +1480,26 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                     Link: <strong className="select-all">{`${window.location.origin}/admin-invite?code=${inviteModal.result.code}`}</strong>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setInviteModal(null)}
-                  className="w-full py-2.5 rounded-xl bg-brand-forest text-white text-xs font-bold border-none cursor-pointer"
-                >
-                  Done
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url = `${window.location.origin}/admin-invite?code=${inviteModal.result.code}`;
+                      await navigator.clipboard?.writeText(url).catch(() => {});
+                      feedback.success({ title: 'Invite Link Copied', message: 'Single-use admin invite link copied to clipboard.' });
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-ui-surface border border-ui-border text-ui-ink text-xs font-bold cursor-pointer"
+                  >
+                    Copy Invite Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInviteModal(null)}
+                    className="flex-1 py-2.5 rounded-xl bg-brand-forest text-white text-xs font-bold border-none cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
             )}
           </div>
