@@ -1,30 +1,42 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 
 const SIZE_MAP = {
-  sm: 'w-8 h-5',
-  md: 'w-14 h-9',
-  lg: 'w-20 h-12',
+  sm: 'w-10 h-6',
+  md: 'w-28 h-16',
+  lg: 'w-52 h-32',
 };
 
-function StaticDotsFallback({ size = 'md' }) {
-  const dotSize = size === 'sm' ? 'w-1.5 h-1.5' : size === 'lg' ? 'w-3 h-3' : 'w-2 h-2';
+function DotsFallback({ size = 'md', animated = true }) {
+  const dotSize = size === 'sm' ? 'w-1.5 h-1.5' : size === 'lg' ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5';
+  const anim = animated ? 'animate-bounce' : '';
   return (
-    <span className="inline-flex items-center gap-1" aria-hidden="true">
-      <span className={`${dotSize} rounded-full bg-[#78BD58]`} />
-      <span className={`${dotSize} rounded-full bg-[#D96B3B]`} />
-      <span className={`${dotSize} rounded-full bg-[#1E3F2B]`} />
+    <span className="inline-flex items-center gap-1.5" aria-hidden="true">
+      <span
+        className={`${dotSize} rounded-full bg-brand-forest ${anim}`}
+        style={animated ? { animationDelay: '0ms' } : undefined}
+      />
+      <span
+        className={`${dotSize} rounded-full bg-brand-yellow ${anim}`}
+        style={animated ? { animationDelay: '150ms' } : undefined}
+      />
+      <span
+        className={`${dotSize} rounded-full bg-dash-burnt ${anim}`}
+        style={animated ? { animationDelay: '300ms' } : undefined}
+      />
     </span>
   );
 }
 
 /**
- * Shared three-bouncing-dots Lottie Loader.
- * Dynamically imports lottie-react + local JSON; respects prefers-reduced-motion.
+ * Shared DotLottie Loader (.lottie).
+ * Lazy-loads @lottiefiles/dotlottie-react and src/assets/lottie/loader.lottie.
+ * Respects prefers-reduced-motion and pauses when tab is hidden.
  */
 export default function Loader({ size = 'md', label, className = '' }) {
-  const [LottieComp, setLottieComp] = useState(null);
-  const [animationData, setAnimationData] = useState(null);
+  const [DotLottieComp, setDotLottieComp] = useState(null);
+  const [lottieSrc, setLottieSrc] = useState(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const playerRef = useRef(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.matchMedia) {
@@ -32,22 +44,35 @@ export default function Loader({ size = 'md', label, className = '' }) {
     }
     let mounted = true;
     Promise.all([
-      import('lottie-react'),
-      import('../../assets/lottie/loader-dots.json'),
+      import('@lottiefiles/dotlottie-react'),
+      import('../../assets/lottie/loader.lottie?url'),
     ])
-      .then(([lottieMod, jsonMod]) => {
+      .then(([mod, urlMod]) => {
         if (!mounted) return;
-        const Comp = lottieMod.default?.default || lottieMod.default || lottieMod.Lottie || lottieMod;
-        if (typeof Comp === 'function' || (Comp && typeof Comp === 'object' && Comp.$$typeof)) {
-          setLottieComp(() => Comp);
-        }
-        setAnimationData(jsonMod.default || jsonMod);
+        const Comp = mod.DotLottieReact || mod.default?.DotLottieReact || mod.default;
+        if (Comp) setDotLottieComp(() => Comp);
+        setLottieSrc(urlMod.default || urlMod);
       })
       .catch(() => {});
+
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Pause animation when browser tab is hidden, resume when visible
+  useEffect(() => {
+    function onVisibilityChange() {
+      const player = playerRef.current;
+      if (!player) return;
+      try {
+        if (document.hidden) player.pause?.();
+        else if (!reducedMotion) player.play?.();
+      } catch {}
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [reducedMotion]);
 
   return (
     <div
@@ -57,14 +82,20 @@ export default function Loader({ size = 'md', label, className = '' }) {
       className={`inline-flex flex-col items-center justify-center gap-2 ${className}`}
     >
       <div className={`relative overflow-hidden flex items-center justify-center ${SIZE_MAP[size] || SIZE_MAP.md}`}>
-        {reducedMotion || !LottieComp || !animationData ? (
-          <StaticDotsFallback size={size} />
+        {reducedMotion ? (
+          <DotsFallback size={size} animated={false} />
+        ) : !DotLottieComp || !lottieSrc ? (
+          <DotsFallback size={size} animated />
         ) : (
-          <LottieComp
-            animationData={animationData}
+          <DotLottieComp
+            src={lottieSrc}
             loop
             autoplay
-            className="w-[180%] h-[180%] shrink-0"
+            layout={{ fit: 'cover', align: [0.5, 0.5] }}
+            dotLottieRefCallback={(instance) => {
+              playerRef.current = instance;
+            }}
+            className="w-full h-full"
           />
         )}
       </div>
@@ -76,7 +107,7 @@ export default function Loader({ size = 'md', label, className = '' }) {
 }
 
 /**
- * Full-screen blocking LoaderOverlay: soft cream wash + light blur, centered Lottie dots,
+ * Full-screen blocking LoaderOverlay: soft cream wash + light blur, centered DotLottie,
  * no card/box/text/buttons. Locks body scroll and makes background inert while active.
  */
 export function LoaderOverlay({ open }) {
@@ -97,7 +128,7 @@ export function LoaderOverlay({ open }) {
       aria-live="polite"
       aria-busy="true"
       aria-label="Working"
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-ui-bg/85 backdrop-blur-xs select-none"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-ui-bg/90 backdrop-blur-xs select-none"
     >
       <Loader size="lg" />
     </div>

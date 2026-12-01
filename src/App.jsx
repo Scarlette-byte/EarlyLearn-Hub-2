@@ -5,7 +5,7 @@ import SignUp from './pages/SignUp.jsx';
 import TeacherSignUp from './pages/TeacherSignUp.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
-import { FeedbackProvider } from './components/ui/index.js';
+import { FeedbackProvider, Loader } from './components/ui/index.js';
 import { DashboardTabSkeleton } from './components/ui/Skeleton.jsx';
 
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard.jsx'));
@@ -15,7 +15,7 @@ const StudentDashboard = lazy(() => import('./pages/StudentDashboard.jsx'));
 export default function App() {
   return (
     <FeedbackProvider>
-      <Suspense fallback={<div className="min-h-screen bg-ui-bg"><DashboardTabSkeleton /></div>}>
+      <Suspense fallback={<div className="min-h-screen bg-ui-bg flex items-center justify-center"><Loader size="lg" /></div>}>
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />

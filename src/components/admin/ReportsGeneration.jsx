@@ -5,7 +5,7 @@ import {
 } from '../../lib/templateExport.js';
 import { supabase, barangays } from '../../lib/supabaseClient';
 import { REPORT_REGISTRY, exportReportToCsv, logReportExport } from '../../lib/reportRegistry.js';
-import { Button, Table, FormField, Badge, EmptyState } from '../ui/index.js';
+import { Button, Table, FormField, Badge, EmptyState, feedback } from '../ui/index.js';
 
 export default function Reports({
   learners = [],
@@ -63,36 +63,38 @@ export default function Reports({
     setExportErr('');
     setGenerating(true);
     try {
-      const serviceUrl =
-        (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
-      let generatedViaService = false;
+      await feedback.withLoader(async () => {
+        const serviceUrl =
+          (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
+        let generatedViaService = false;
 
-      if (serviceUrl) {
-        try {
-          const tplKey = REPORT_TEMPLATE_MAP[activeReport.id] || 'cdc_monitoring';
-          await downloadOfficialTemplate(tplKey, barangay || 'MSWDO', {
-            school_year: schoolYear,
-            barangay,
-            cdc_id: cdcId,
-            format: 'pdf',
-          });
-          generatedViaService = true;
-        } catch {
-          // Fall back to formatted client-side PDF reflecting exact filtered rows
+        if (serviceUrl) {
+          try {
+            const tplKey = REPORT_TEMPLATE_MAP[activeReport.id] || 'cdc_monitoring';
+            await downloadOfficialTemplate(tplKey, barangay || 'MSWDO', {
+              school_year: schoolYear,
+              barangay,
+              cdc_id: cdcId,
+              format: 'pdf',
+            });
+            generatedViaService = true;
+          } catch {
+            // Fall back to formatted client-side PDF reflecting exact filtered rows
+          }
         }
-      }
 
-      if (!generatedViaService) {
-        await exportFormattedReportPdf({
-          reportTitle: activeReport.title,
-          description: activeReport.description,
-          columns: activeReport.columns,
-          rows,
-          filenamePrefix: activeReport.id,
-          filters,
-        });
-      }
-      await logReportExport(supabase, { reportId: activeReport.id, format: 'pdf', filters });
+        if (!generatedViaService) {
+          await exportFormattedReportPdf({
+            reportTitle: activeReport.title,
+            description: activeReport.description,
+            columns: activeReport.columns,
+            rows,
+            filenamePrefix: activeReport.id,
+            filters,
+          });
+        }
+        await logReportExport(supabase, { reportId: activeReport.id, format: 'pdf', filters });
+      });
     } catch (err) {
       setExportErr(err?.message || 'Unable to generate PDF.');
     } finally {
@@ -102,8 +104,10 @@ export default function Reports({
 
   const handleExportCsv = async () => {
     if (!activeReport) return;
-    await logReportExport(supabase, { reportId: activeReport.id, format: 'csv', filters });
-    exportReportToCsv(`${activeReport.id}_${schoolYear}.csv`, activeReport.columns, rows);
+    await feedback.withLoader(async () => {
+      await logReportExport(supabase, { reportId: activeReport.id, format: 'csv', filters });
+      exportReportToCsv(`${activeReport.id}_${schoolYear}.csv`, activeReport.columns, rows);
+    });
   };
 
   return (

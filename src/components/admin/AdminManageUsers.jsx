@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabaseClient';
 import { issuePasswordReset } from '../../lib/teacherAuthService.js';
 import { cardBox, table, th, td, pillClass } from '../../lib/ui.js';
@@ -41,6 +42,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [openMenuId, setOpenMenuId] = useState(null);
+  const [menuPosition, setMenuPosition] = useState(null);
 
   // Detail Drawer
   const [drawerUser, setDrawerUser] = useState(null);
@@ -328,6 +330,226 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
     }
   }
 
+  const closeRowMenu = useCallback(() => {
+    setOpenMenuId(null);
+    setMenuPosition(null);
+  }, []);
+
+  useEffect(() => {
+    if (!openMenuId) return undefined;
+    const handlePointerDown = (e) => {
+      if (e.target.closest('[data-user-menu-root], [data-user-menu-portal]')) return;
+      closeRowMenu();
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') closeRowMenu();
+    };
+    const handleViewportChange = () => {
+      if (menuPosition) closeRowMenu();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('resize', handleViewportChange);
+    };
+  }, [openMenuId, menuPosition, closeRowMenu]);
+
+  function toggleDesktopMenu(event, rowId) {
+    if (openMenuId === rowId) {
+      closeRowMenu();
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 220 && rect.top > spaceBelow;
+    setMenuPosition({
+      top: openUp ? undefined : rect.bottom + 4,
+      bottom: openUp ? window.innerHeight - rect.top + 4 : undefined,
+      right: Math.max(8, window.innerWidth - rect.right),
+    });
+    setOpenMenuId(rowId);
+  }
+
+  function renderRowMenuItems(row, isLastActiveAdmin) {
+    return (
+      <>
+        {segment === 'teachers' && row.teacherStatus === 'pending' && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeRowMenu();
+                setApprovalModal({
+                  teacher: row,
+                  action: 'approve',
+                  cdcId: row.cdcId || cdcs[0]?.id || '',
+                  reason: '',
+                  loading: false,
+                  error: '',
+                });
+              }}
+              className="block w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeRowMenu();
+                setApprovalModal({
+                  teacher: row,
+                  action: 'reject',
+                  cdcId: row.cdcId,
+                  reason: '',
+                  loading: false,
+                  error: '',
+                });
+              }}
+              className="block w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+            >
+              Reject
+            </button>
+          </>
+        )}
+        {segment === 'teachers' && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              closeRowMenu();
+              setAssignCdcModal({
+                teacher: row,
+                cdcId: row.cdcId || cdcs[0]?.id || '',
+                saving: false,
+                error: '',
+              });
+            }}
+            className="block w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+          >
+            {row.cdcName ? 'Change Center' : 'Assign Center'}
+          </button>
+        )}
+        {segment === 'teachers' && row.teacherStatus === 'approved' && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              closeRowMenu();
+              setApprovalModal({
+                teacher: row,
+                action: 'suspend',
+                cdcId: row.cdcId,
+                reason: '',
+                loading: false,
+                error: '',
+              });
+            }}
+            className="block w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+          >
+            Suspend
+          </button>
+        )}
+        {segment === 'teachers' &&
+          (row.teacherStatus === 'suspended' || row.teacherStatus === 'rejected') && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeRowMenu();
+                setApprovalModal({
+                  teacher: row,
+                  action: 'reactivate',
+                  cdcId: row.cdcId || cdcs[0]?.id || '',
+                  reason: '',
+                  loading: false,
+                  error: '',
+                });
+              }}
+              className="block w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+            >
+              Reactivate
+            </button>
+          )}
+        {(segment === 'teachers' || segment === 'parents') && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeRowMenu();
+                setResetModal({
+                  user: row,
+                  reason: '',
+                  loading: false,
+                  result: null,
+                  error: '',
+                });
+              }}
+              className="block w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
+            >
+              Reset Password
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeRowMenu();
+                setDeleteTeacherModal({
+                  user: row,
+                  mode: 'archive',
+                  confirmName: '',
+                  deleteClassData: false,
+                  reassignToTeacherId: '',
+                  reason: '',
+                  loading: false,
+                  error: '',
+                });
+              }}
+              className="block w-full text-left px-3 py-2 text-xs font-bold text-status-error hover:bg-status-error-bg bg-transparent border-none cursor-pointer"
+            >
+              Delete
+            </button>
+          </>
+        )}
+        {segment === 'admins' && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={isLastActiveAdmin}
+            onClick={() => {
+              closeRowMenu();
+              setAdminActionModal({
+                admin: row,
+                action: row.is_active === false ? 'reactivate' : 'deactivate',
+                reason: '',
+                loading: false,
+                error: '',
+              });
+            }}
+            className="block w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer disabled:opacity-40"
+          >
+            {row.is_active === false ? 'Reactivate' : 'Deactivate'}
+          </button>
+        )}
+      </>
+    );
+  }
+
+  const activeDesktopMenuRow =
+    openMenuId && menuPosition ? pagedRows.find((r) => r.id === openMenuId) || null : null;
+  const activeDesktopMenuIsLastAdmin =
+    activeDesktopMenuRow &&
+    segment === 'admins' &&
+    activeDesktopMenuRow.is_active !== false &&
+    activeAdminsCount <= 1;
+
   return (
     <div className="space-y-4">
       <div className={cardBox}>
@@ -503,182 +725,26 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       </button>
 
                       {!isSelf && (
-                        <div className="relative">
+                        <div className="relative" data-user-menu-root>
                           <button
                             type="button"
                             aria-haspopup="menu"
-                            aria-expanded={menuOpen}
+                            aria-expanded={menuOpen && !menuPosition}
                             aria-label={`Actions for ${row.full_name}`}
-                            onClick={() => setOpenMenuId(menuOpen ? null : row.id)}
+                            onClick={() => {
+                              setMenuPosition(null);
+                              setOpenMenuId(menuOpen ? null : row.id);
+                            }}
                             className="px-3 py-1.5 rounded-lg bg-ui-surface hover:bg-ui-surface-subtle text-ui-ink font-bold text-xs border border-ui-border cursor-pointer"
                           >
                             ···
                           </button>
-                          {menuOpen && (
+                          {menuOpen && !menuPosition && (
                             <div
                               role="menu"
-                              className="absolute right-0 mt-1 w-48 rounded-xl bg-ui-surface border border-ui-border shadow-xl z-40 py-1 text-left"
+                              className="absolute right-0 mt-1 w-48 rounded-xl bg-ui-surface border border-ui-border shadow-xl z-40 py-1 text-left flex flex-col whitespace-normal"
                             >
-                              {segment === 'teachers' && row.teacherStatus === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setApprovalModal({
-                                        teacher: row,
-                                        action: 'approve',
-                                        cdcId: row.cdcId || cdcs[0]?.id || '',
-                                        reason: '',
-                                        loading: false,
-                                        error: '',
-                                      });
-                                    }}
-                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setApprovalModal({
-                                        teacher: row,
-                                        action: 'reject',
-                                        cdcId: row.cdcId,
-                                        reason: '',
-                                        loading: false,
-                                        error: '',
-                                      });
-                                    }}
-                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                  >
-                                    Reject
-                                  </button>
-                                </>
-                              )}
-                              {segment === 'teachers' && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    setAssignCdcModal({
-                                      teacher: row,
-                                      cdcId: row.cdcId || cdcs[0]?.id || '',
-                                      saving: false,
-                                      error: '',
-                                    });
-                                  }}
-                                  className="w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                >
-                                  {row.cdcName ? 'Change Center' : 'Assign Center'}
-                                </button>
-                              )}
-                              {segment === 'teachers' && row.teacherStatus === 'approved' && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    setApprovalModal({
-                                      teacher: row,
-                                      action: 'suspend',
-                                      cdcId: row.cdcId,
-                                      reason: '',
-                                      loading: false,
-                                      error: '',
-                                    });
-                                  }}
-                                  className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                >
-                                  Suspend
-                                </button>
-                              )}
-                              {segment === 'teachers' &&
-                                (row.teacherStatus === 'suspended' || row.teacherStatus === 'rejected') && (
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setApprovalModal({
-                                        teacher: row,
-                                        action: 'reactivate',
-                                        cdcId: row.cdcId || cdcs[0]?.id || '',
-                                        reason: '',
-                                        loading: false,
-                                        error: '',
-                                      });
-                                    }}
-                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                  >
-                                    Reactivate
-                                  </button>
-                                )}
-                              {(segment === 'teachers' || segment === 'parents') && (
-                                <>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setResetModal({
-                                        user: row,
-                                        reason: '',
-                                        loading: false,
-                                        result: null,
-                                        error: '',
-                                      });
-                                    }}
-                                    className="w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                  >
-                                    Reset Password
-                                  </button>
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setDeleteTeacherModal({
-                                        user: row,
-                                        mode: 'archive',
-                                        confirmName: '',
-                                        deleteClassData: false,
-                                        reassignToTeacherId: '',
-                                        reason: '',
-                                        loading: false,
-                                        error: '',
-                                      });
-                                    }}
-                                    className="w-full text-left px-3 py-2 text-xs font-bold text-status-error hover:bg-status-error-bg bg-transparent border-none cursor-pointer"
-                                  >
-                                    Delete
-                                  </button>
-                                </>
-                              )}
-                              {segment === 'admins' && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  disabled={isLastActiveAdmin}
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    setAdminActionModal({
-                                      admin: row,
-                                      action: row.is_active === false ? 'reactivate' : 'deactivate',
-                                      reason: '',
-                                      loading: false,
-                                      error: '',
-                                    });
-                                  }}
-                                  className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer disabled:opacity-40"
-                                >
-                                  {row.is_active === false ? 'Reactivate' : 'Deactivate'}
-                                </button>
-                              )}
+                              {renderRowMenuItems(row, isLastActiveAdmin)}
                             </div>
                           )}
                         </div>
@@ -777,184 +843,17 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                             </button>
 
                             {!isSelf && (
-                              <div className="relative">
+                              <div className="relative" data-user-menu-root>
                                 <button
                                   type="button"
                                   aria-haspopup="menu"
-                                  aria-expanded={menuOpen}
+                                  aria-expanded={menuOpen && Boolean(menuPosition)}
                                   aria-label={`Actions for ${row.full_name}`}
-                                  onClick={() => setOpenMenuId(menuOpen ? null : row.id)}
+                                  onClick={(e) => toggleDesktopMenu(e, row.id)}
                                   className="px-2.5 py-1 rounded-lg bg-ui-surface hover:bg-ui-surface-subtle text-ui-ink font-bold text-xs border border-ui-border cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-focus"
                                 >
                                   ···
                                 </button>
-                                {menuOpen && (
-                                  <div
-                                    role="menu"
-                                    className="absolute right-0 mt-1 w-48 rounded-xl bg-ui-surface border border-ui-border shadow-xl z-40 py-1 text-left"
-                                  >
-                                    {segment === 'teachers' && row.teacherStatus === 'pending' && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setOpenMenuId(null);
-                                            setApprovalModal({
-                                              teacher: row,
-                                              action: 'approve',
-                                              cdcId: row.cdcId || cdcs[0]?.id || '',
-                                              reason: '',
-                                              loading: false,
-                                              error: '',
-                                            });
-                                          }}
-                                          className="w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                        >
-                                          Approve
-                                        </button>
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setOpenMenuId(null);
-                                            setApprovalModal({
-                                              teacher: row,
-                                              action: 'reject',
-                                              cdcId: row.cdcId,
-                                              reason: '',
-                                              loading: false,
-                                              error: '',
-                                            });
-                                          }}
-                                          className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                        >
-                                          Reject
-                                        </button>
-                                      </>
-                                    )}
-                                    {segment === 'teachers' && (
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        onClick={() => {
-                                          setOpenMenuId(null);
-                                          setAssignCdcModal({
-                                            teacher: row,
-                                            cdcId: row.cdcId || cdcs[0]?.id || '',
-                                            saving: false,
-                                            error: '',
-                                          });
-                                        }}
-                                        className="w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                      >
-                                        {row.cdcName ? 'Change Center' : 'Assign Center'}
-                                      </button>
-                                    )}
-                                    {segment === 'teachers' && row.teacherStatus === 'approved' && (
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        onClick={() => {
-                                          setOpenMenuId(null);
-                                          setApprovalModal({
-                                            teacher: row,
-                                            action: 'suspend',
-                                            cdcId: row.cdcId,
-                                            reason: '',
-                                            loading: false,
-                                            error: '',
-                                          });
-                                        }}
-                                        className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                      >
-                                        Suspend
-                                      </button>
-                                    )}
-                                    {segment === 'teachers' &&
-                                      (row.teacherStatus === 'suspended' || row.teacherStatus === 'rejected') && (
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setOpenMenuId(null);
-                                            setApprovalModal({
-                                              teacher: row,
-                                              action: 'reactivate',
-                                              cdcId: row.cdcId || cdcs[0]?.id || '',
-                                              reason: '',
-                                              loading: false,
-                                              error: '',
-                                            });
-                                          }}
-                                          className="w-full text-left px-3 py-2 text-xs font-semibold text-status-ok hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                        >
-                                          Reactivate
-                                        </button>
-                                      )}
-                                    {(segment === 'teachers' || segment === 'parents') && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setOpenMenuId(null);
-                                            setResetModal({
-                                              user: row,
-                                              reason: '',
-                                              loading: false,
-                                              result: null,
-                                              error: '',
-                                            });
-                                          }}
-                                          className="w-full text-left px-3 py-2 text-xs font-semibold text-ui-ink hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer"
-                                        >
-                                          Reset Password
-                                        </button>
-                                        <button
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() => {
-                                            setOpenMenuId(null);
-                                            setDeleteTeacherModal({
-                                              user: row,
-                                              mode: 'archive',
-                                              confirmName: '',
-                                              deleteClassData: false,
-                                              reassignToTeacherId: '',
-                                              reason: '',
-                                              loading: false,
-                                              error: '',
-                                            });
-                                          }}
-                                          className="w-full text-left px-3 py-2 text-xs font-bold text-status-error hover:bg-status-error-bg bg-transparent border-none cursor-pointer"
-                                        >
-                                          Delete
-                                        </button>
-                                      </>
-                                    )}
-                                    {segment === 'admins' && (
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        disabled={isLastActiveAdmin}
-                                        onClick={() => {
-                                          setOpenMenuId(null);
-                                          setAdminActionModal({
-                                            admin: row,
-                                            action: row.is_active === false ? 'reactivate' : 'deactivate',
-                                            reason: '',
-                                            loading: false,
-                                            error: '',
-                                          });
-                                        }}
-                                        className="w-full text-left px-3 py-2 text-xs font-semibold text-status-warn hover:bg-ui-surface-subtle bg-transparent border-none cursor-pointer disabled:opacity-40"
-                                      >
-                                        {row.is_active === false ? 'Reactivate' : 'Deactivate'}
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
                               </div>
                             )}
                           </div>
@@ -965,6 +864,23 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                 </tbody>
               </table>
             </div>
+            {activeDesktopMenuRow &&
+              createPortal(
+                <div
+                  role="menu"
+                  data-user-menu-portal
+                  style={{
+                    position: 'fixed',
+                    top: menuPosition.top,
+                    bottom: menuPosition.bottom,
+                    right: menuPosition.right,
+                  }}
+                  className="w-48 rounded-xl bg-ui-surface border border-ui-border shadow-xl z-50 py-1 text-left flex flex-col whitespace-normal"
+                >
+                  {renderRowMenuItems(activeDesktopMenuRow, activeDesktopMenuIsLastAdmin)}
+                </div>,
+                document.body
+              )}
           </>
         )}
 
