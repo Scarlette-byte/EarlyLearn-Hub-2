@@ -417,10 +417,7 @@ export default function ProgramMonitoring({
       setInspectingModule(null);
     }
 
-    feedback.success({
-      title: 'Moved to Trash',
-      message: `"${mod.title}" moved to Deleted / Retrieve tab. You can retrieve it anytime.`,
-    });
+    await feedback.withLoader(async () => {});
   };
 
   // Retrieve / Restore Soft-Deleted Activity back to Active Monitoring
@@ -473,10 +470,7 @@ export default function ProgramMonitoring({
       setInspectingModule((prev) => (prev ? { ...prev, is_deleted: false, deleted_at: null } : null));
     }
 
-    feedback.success({
-      title: 'Activity Restored',
-      message: `Retrieved "${mod.title}" back to active Activity Monitoring.`,
-    });
+    await feedback.withLoader(async () => {});
   };
 
   // Permanently Delete Activity from Trash
@@ -506,7 +500,7 @@ export default function ProgramMonitoring({
       setInspectingModule(null);
     }
 
-    feedback.success({ title: 'Permanently Deleted', message: `Permanently deleted "${mod.title}".` });
+    await feedback.withLoader(async () => {});
   };
 
   // Open Comment dialog
@@ -570,15 +564,7 @@ export default function ProgramMonitoring({
 
     setCommentingModule(null);
     setCommentText('');
-    feedback.success({
-      title: commentDecision === 'approve' ? 'Activity Approved' : commentDecision === 'revision' ? 'Needs Revision' : 'Feedback Saved',
-      message:
-        commentDecision === 'approve'
-          ? 'Complied activity approved. The teacher can now post it to their Student Dashboard.'
-          : commentDecision === 'revision'
-            ? 'Complied activity marked as needing revision. The teacher has been notified.'
-            : 'Review comment saved. The teacher will see your feedback.',
-    });
+    await feedback.withLoader(async () => {});
   };
 
   // Handle Verify / Approve Module
@@ -612,10 +598,7 @@ export default function ProgramMonitoring({
       setInspectingModule((prev) => (prev ? { ...prev, status: 'Approved', verified_by_mswd: true } : null));
     }
 
-    feedback.success({
-      title: 'Activity Approved',
-      message: 'Complied activity approved. The teacher can now post this activity to their Student Dashboard.',
-    });
+    await feedback.withLoader(async () => {});
   };
 
   // Handle Reject Module directly or with feedback
