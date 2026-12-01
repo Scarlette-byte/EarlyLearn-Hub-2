@@ -1172,6 +1172,25 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                     })
                     .eq('id', assignCdcModal.teacher.id);
                   if (updErr) throw updErr;
+
+                  if (assignCdcModal.cdcId) {
+                    const { count: classCount } = await supabase
+                      .from('classes')
+                      .select('id', { count: 'exact', head: true })
+                      .eq('teacher_id', assignCdcModal.teacher.id)
+                      .eq('is_active', true);
+                    if (!classCount) {
+                      await supabase.from('classes').insert({
+                        cdc_id: assignCdcModal.cdcId,
+                        teacher_id: assignCdcModal.teacher.id,
+                        name: `Pre-K1 (${String(assignCdcModal.teacher.id).slice(0, 6)})`,
+                        level: 'Pre-K1',
+                        school_year: '2026-2027',
+                        is_active: true,
+                      });
+                    }
+                  }
+
                   await supabase.rpc('log_event', {
                     p_event_type: 'teacher_cdc_assigned',
                     p_metadata: {

@@ -4,8 +4,8 @@ import { supabase, barangays, normalizeAuthIdentifier } from '../lib/supabaseCli
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import {
   verifyTeacherRegistrationCode,
+  normalizeRegistrationCode,
   getTeachersForBarangay,
-  buildDefaultTeacherCode,
   recordRegisteredLearner,
   packLearnerContactMeta,
   cleanStudentName,
@@ -58,7 +58,7 @@ export default function SignUp() {
   }, [helperBarangay]);
 
   async function handleVerifyCode(codeToVerify = registrationCode) {
-    const trimmed = String(codeToVerify || '').trim().toUpperCase().replace(/\s+/g, '');
+    const trimmed = normalizeRegistrationCode(codeToVerify);
     setCodeError('');
     if (!trimmed) {
       setVerifiedTeacher(null);
@@ -455,7 +455,7 @@ export default function SignUp() {
                               {helperBarangay && helperTeachers.length > 0 && (
                                 <div className="space-y-1.5">
                                   {helperTeachers.map((t) => {
-                                    const code = t.registration_code || buildDefaultTeacherCode(t);
+                                    const code = t.registration_code || '';
                                     return (
                                       <div
                                         key={t.id}
@@ -466,20 +466,22 @@ export default function SignUp() {
                                             {t.full_name}
                                           </div>
                                           <div className="text-[10.5px] text-slate-500 font-mono">
-                                            Code: <strong>{code}</strong>
+                                            Code: <strong>{code || 'Pending activation'}</strong>
                                           </div>
                                         </div>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setRegistrationCode(code);
-                                            setShowCodeHelper(false);
-                                            handleVerifyCode(code);
-                                          }}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer hover:bg-emerald-700 shrink-0"
-                                        >
-                                          Use Code
-                                        </button>
+                                        {code && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setRegistrationCode(code);
+                                              handleVerifyCode(code);
+                                              setShowCodeHelper(false);
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-brand-forest text-white font-bold border-none cursor-pointer shrink-0"
+                                          >
+                                            Use
+                                          </button>
+                                        )}
                                       </div>
                                     );
                                   })}
