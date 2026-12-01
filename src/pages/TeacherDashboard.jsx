@@ -3040,24 +3040,29 @@ const handleFileSelected = async (file) => {
     setCreatingParent(true);
     setLearnerActionMsg({ text: '', type: '' });
     try {
-      const effectiveBrgy = myBarangay || profile?.barangay || 'Dalirig';
-      const effectiveCdc =
-        myCdcName ||
-        profile?.cdc_name ||
-        `${effectiveBrgy} Child Development Center`;
-      const effectiveTeacherName = myFullName || profile?.full_name || 'Day Care Teacher';
+      const res = await feedback.withLoader(async () => {
+        const effectiveBrgy = myBarangay || profile?.barangay || 'Dalirig';
+        const effectiveCdc =
+          myCdcName ||
+          profile?.cdc_name ||
+          `${effectiveBrgy} Child Development Center`;
+        const effectiveTeacherName = myFullName || profile?.full_name || 'Day Care Teacher';
 
-      const res = await createParentAccountByTeacher({
-        parentName: newParentName.trim(),
-        childName: newChildName.trim(),
-        childAge: newChildAge,
-        identifier: newParentIdentifier.trim(),
-        teacherId: currentUserId,
-        teacherName: effectiveTeacherName,
-        barangay: effectiveBrgy,
-        cdcName: effectiveCdc,
-        cdcId: myCdcId || null,
-        registrationCode: teacherRegCode,
+        const created = await createParentAccountByTeacher({
+          parentName: newParentName.trim(),
+          childName: newChildName.trim(),
+          childAge: newChildAge,
+          identifier: newParentIdentifier.trim(),
+          teacherId: currentUserId,
+          teacherName: effectiveTeacherName,
+          barangay: effectiveBrgy,
+          cdcName: effectiveCdc,
+          cdcId: myCdcId || null,
+          registrationCode: teacherRegCode,
+        });
+
+        await loadMyLearners();
+        return created;
       });
 
       setCreateParentModalOpen(false);
@@ -3065,7 +3070,6 @@ const handleFileSelected = async (file) => {
       setNewChildName('');
       setNewParentIdentifier('');
       setCreatedParentCredentials(res.credentials);
-      await loadMyLearners();
       setLearnerActionMsg({
         text: `Parent & Learner account for "${res.credentials.childName}" created and approved in Supabase!`,
         type: 'ok',
