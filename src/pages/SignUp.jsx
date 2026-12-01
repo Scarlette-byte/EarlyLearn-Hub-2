@@ -596,7 +596,7 @@ export default function SignUp() {
                             className="mt-0.5"
                           />
                           <span>
-                            I accept the <strong>Data Privacy Notice</strong> and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year, as well as optional verified email notifications if I add a notification email in my profile.
+                            I accept the <strong>Data Privacy Notice</strong> and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year, and (if I add and verify a notification email) to sharing my email address, first name, role, and class name with Brevo solely to deliver class alerts (unsubscribe anytime).
                           </span>
                         </label>
 
