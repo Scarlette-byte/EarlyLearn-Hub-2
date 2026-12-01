@@ -55,3 +55,12 @@ erDiagram
 ## Draft SQL
 
 See [supabase/schema_normalized_draft.sql](file:///C:/earlyLearningHub/EarlyLearn-Hub-2/supabase/schema_normalized_draft.sql).
+
+## RLS Policy Rule & Cycle-Free Helpers (`020_rls_recursion_fix.sql`)
+
+**Rule for future RLS policies:** A policy on Table A must **never** directly query Table B if any policy on Table B queries Table A (directly or transitively). Always route cross-table membership checks through the `STABLE SECURITY DEFINER` helpers (`SET search_path = ''`, schema-qualified `public.*` names, `(select auth.uid())`, `EXECUTE` granted only to `authenticated`):
+
+- `is_admin()`, `is_admin_or_superadmin()`, `is_approved_teacher()`, `current_teacher_cdc_id()`
+- `is_teacher_of_class(class_id)`, `class_ids_for_teacher()`, `is_teacher_of_student(student_id)`
+- `is_parent_of_student(student_id)`, `student_ids_for_parent()`, `class_ids_for_parent()`, `is_parent_of_cdc(cdc_id)`
+- `is_teacher_assigned_curriculum(curriculum_id)`, `can_teacher_read_curriculum_file(file_path)`
