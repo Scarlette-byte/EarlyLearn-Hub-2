@@ -41,6 +41,8 @@ export default function NotificationEmailSettings({ userId }) {
   const [emailInput, setEmailInput] = useState('');
   const [verifiedAt, setVerifiedAt] = useState(null);
   const [unsubscribedAt, setUnsubscribedAt] = useState(null);
+  const [deliveryStatus, setDeliveryStatus] = useState('active');
+  const [deliveryReason, setDeliveryReason] = useState('');
   const [prefs, setPrefs] = useState({
     class_updates: true,
     announcements: true,
@@ -54,7 +56,7 @@ export default function NotificationEmailSettings({ userId }) {
     try {
       const { data } = await supabase
         .from('user_notification_settings')
-        .select('notification_email, email_verified_at, prefs, unsubscribed_all_at')
+        .select('notification_email, email_verified_at, prefs, unsubscribed_all_at, delivery_status, delivery_status_reason')
         .eq('user_id', userId)
         .maybeSingle();
 
@@ -62,6 +64,8 @@ export default function NotificationEmailSettings({ userId }) {
         setEmailInput(data.notification_email || '');
         setVerifiedAt(data.email_verified_at || null);
         setUnsubscribedAt(data.unsubscribed_all_at || null);
+        setDeliveryStatus(data.delivery_status || 'active');
+        setDeliveryReason(data.delivery_status_reason || '');
         setPrefs({
           class_updates: data.prefs?.class_updates ?? true,
           announcements: data.prefs?.announcements ?? true,
@@ -187,7 +191,14 @@ export default function NotificationEmailSettings({ userId }) {
         </div>
       )}
 
-      {unsubscribedAt && (
+      {deliveryStatus && deliveryStatus !== 'active' && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900">
+          <strong>Email delivery paused ({deliveryStatus.replace('_', ' ')}):</strong>{' '}
+          {deliveryReason || 'Emails to this address were stopped.'} Save and verify a working email address above to resume email alerts.
+        </div>
+      )}
+
+      {unsubscribedAt && deliveryStatus === 'active' && (
         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
           You previously unsubscribed from all email notifications. Toggle any category below to re-enable email alerts.
         </div>
@@ -220,7 +231,7 @@ export default function NotificationEmailSettings({ userId }) {
       </div>
 
       <p className="text-[11px] text-ui-ink-muted m-0 leading-relaxed">
-        <strong>Privacy Notice:</strong> Notification emails never include your child&apos;s full name, evaluation scores, feedback text, or health details — you must sign in to view details. Every email includes a one-click unsubscribe link.
+        <strong>Privacy Notice:</strong> Verified email notifications are delivered via <strong>Brevo</strong>. Only your email address, first name, role, and class/CDC name are shared with Brevo — never your child&apos;s name, evaluation scores, feedback text, or health details. Every email includes a one-click unsubscribe link.
       </p>
     </div>
   );
