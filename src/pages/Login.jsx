@@ -9,6 +9,7 @@ import {
   formatRoleLabel,
 } from '../lib/roles.js';
 import { feedback } from '../components/ui/index.js';
+import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { syncStudentLogin, getStudentApprovalStatus } from '../lib/learnersService.js';
 import {
   resolveTeacherForLogin,
@@ -223,7 +224,11 @@ export default function Login() {
 
     setLoading(true);
 
-    // Resolve candidate emails for teachers and parents
+    let outcome = { status: 'error', message: 'Unable to sign in. Please try again.' };
+    try {
+      outcome = await feedback.withLoader(
+        async () => {
+          // Resolve candidate emails for teachers and parents
     const teacherMatch = await resolveTeacherForLogin(trimmedInput);
     const parentMatch = !teacherMatch ? await resolveParentForLogin(trimmedInput) : null;
 
@@ -265,12 +270,10 @@ export default function Login() {
     }
 
     if (!authSuccessData) {
-      triggerAlert({
-        text: lastError?.message || 'Invalid login credentials. Please check your username/ID and password.',
-        type: 'error',
-      });
-      setLoading(false);
-      return;
+      return {
+        status: 'error',
+        message: lastError?.message || 'Invalid login credentials. Please check your username/ID and password.',
+      };
     }
 
     let activeUser = authSuccessData.user;
@@ -298,12 +301,10 @@ export default function Login() {
 
     if (!effectiveRole) {
       await supabase.auth.signOut();
-      setLoading(false);
-      triggerAlert({
-        text: 'Your account is still being set up or has no role assigned yet. Please try signing in again, or contact your teacher or MSWDO administrator.',
-        type: 'error',
-      });
-      return;
+      return {
+        status: 'error',
+        message: 'Your account is still being set up or has no role assigned yet. Please try signing in again, or contact your teacher or MSWDO administrator.',
+      };
     }
 
     // Load or initialize profile display row (role written from trusted server claim only)
@@ -349,28 +350,12 @@ export default function Login() {
       const expiresAt = activeUser.app_metadata?.temp_password_expires_at;
       if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
         await supabase.auth.signOut();
-        setLoading(false);
-        triggerAlert({
-          text: 'Your temporary password has expired. Please request a new reset code from your teacher or MSWDO administrator.',
-          type: 'error',
-        });
-        return;
+        return {
+          status: 'error',
+          message: 'Your temporary password has expired. Please request a new reset code from your teacher or MSWDO administrator.',
+        };
       }
-
-      setPasswordChangeState({
-        user: activeUser,
-        effectiveRole,
-        currentPassword: password,
-      });
-      setNewPassword('');
-      setConfirmPassword('');
-      setTouched({ identifier: false, password: false, newPassword: false, confirmPassword: false });
-      feedback.info({
-        title: 'Password Change Required',
-        message: 'You signed in with a temporary password. Please set your own personal password to continue.',
-      });
-      setLoading(false);
-      return;
+      return { status: 'force_change', user: activeUser, effectiveRole };
     }
 
     // Gate 2: Parent / Student Approval Gate
@@ -379,22 +364,18 @@ export default function Login() {
         const approvalInfo = await getStudentApprovalStatus(activeUser, profile);
         if (approvalInfo.approval_status === 'pending') {
           await supabase.auth.signOut();
-          setLoading(false);
           const teacherLabel = approvalInfo.adviser_name || 'your assigned Day Care Teacher';
-          triggerAlert({
-            text: `Your parent account is pending approval from ${teacherLabel}. Please wait for your teacher to approve your registration.`,
-            type: 'error',
-          });
-          return;
+          return {
+            status: 'error',
+            message: `Your parent account is pending approval from ${teacherLabel}. Please wait for your teacher to approve your registration.`,
+          };
         }
         if (approvalInfo.approval_status === 'rejected') {
           await supabase.auth.signOut();
-          setLoading(false);
-          triggerAlert({
-            text: 'Your registration was declined by the assigned teacher. Please coordinate with your Child Development Center.',
-            type: 'error',
-          });
-          return;
+          return {
+            status: 'error',
+            message: 'Your registration was declined by the assigned teacher. Please coordinate with your Child Development Center.',
+          };
         }
 
         await syncStudentLogin(activeUser, profile);
@@ -403,16 +384,34 @@ export default function Login() {
       }
     }
 
-    const fullName = String(profile.full_name || activeUser.email || 'User').trim();
-    const firstName = fullName.split(/\s+/)[0] || 'User';
+    return { status: 'ok', effectiveRole };
+        },
+        { minMs: AUTH_LOADER_MIN_MS }
+      );
+    } catch (err) {
+      outcome = { status: 'error', message: err?.message || 'Unable to sign in. Please try again.' };
+    }
+
     setLoading(false);
-    await feedback.welcome({
-      title: `Welcome, ${firstName}`,
-      roleLabel: formatRoleLabel(effectiveRole),
-      message: 'You are signed in. Taking you to your dashboard now.',
-      playful: effectiveRole === 'student',
-    });
-    navigate(getRoleDashboardPath(effectiveRole), { replace: true });
+
+    if (outcome.status === 'ok') {
+      navigate(getRoleDashboardPath(outcome.effectiveRole), { replace: true });
+      return;
+    }
+
+    if (outcome.status === 'force_change') {
+      setPasswordChangeState({
+        user: outcome.user,
+        effectiveRole: outcome.effectiveRole,
+        currentPassword: password,
+      });
+      setNewPassword('');
+      setConfirmPassword('');
+      setTouched({ identifier: false, password: false, newPassword: false, confirmPassword: false });
+      return;
+    }
+
+    triggerAlert({ text: outcome.message, type: 'error' });
   }
 
   async function handlePasswordChangeSubmit(e) {
@@ -451,54 +450,37 @@ export default function Login() {
     setChangingPassword(true);
     setMsg({ text: '', type: '' });
 
-    const { error: updateErr } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
+    try {
+      await feedback.withLoader(
+        async () => {
+          const { error: updateErr } = await supabase.auth.updateUser({
+            password: newPassword,
+          });
+          if (updateErr) throw new Error(updateErr.message);
 
-    if (updateErr) {
-      triggerAlert({ text: 'Failed to update password: ' + updateErr.message, type: 'error' });
+          try {
+            await supabase.functions.invoke('complete-password-change', { body: {} });
+          } catch {}
+
+          try {
+            await supabase
+              .from('teachers')
+              .update({ must_change_password: false })
+              .eq('id', passwordChangeState.user.id);
+          } catch {}
+
+          try {
+            await supabase.auth.refreshSession();
+          } catch {}
+        },
+        { minMs: AUTH_LOADER_MIN_MS }
+      );
       setChangingPassword(false);
-      return;
-    }
-
-    try {
-      const { error: completeErr } = await supabase.functions.invoke('complete-password-change', {
-        body: {},
-      });
-      if (completeErr) {
-        console.warn('complete-password-change warning:', completeErr.message);
-      }
+      navigate(getRoleDashboardPath(passwordChangeState.effectiveRole), { replace: true });
     } catch (err) {
-      console.warn('Could not invoke complete-password-change:', err);
+      setChangingPassword(false);
+      triggerAlert({ text: 'Failed to update password: ' + (err.message || 'Unknown error'), type: 'error' });
     }
-
-    try {
-      await supabase
-        .from('teachers')
-        .update({ must_change_password: false })
-        .eq('id', passwordChangeState.user.id);
-    } catch (err) {
-      console.warn('Could not clear must_change_password flag on teachers:', err);
-    }
-
-    try {
-      await supabase.auth.refreshSession();
-    } catch {}
-
-    setChangingPassword(false);
-    const firstName =
-      String(passwordChangeState.user.user_metadata?.full_name || passwordChangeState.user.email || 'User')
-        .trim()
-        .split(/\s+/)[0] || 'User';
-    await feedback.welcome({
-      title: `Welcome, ${firstName}`,
-      roleLabel: formatRoleLabel(passwordChangeState.effectiveRole),
-      message: 'Your new password is saved. Taking you to your dashboard now.',
-      playful: passwordChangeState.effectiveRole === 'student',
-    });
-
-    const dest = getRoleDashboardPath(passwordChangeState.effectiveRole);
-    navigate(dest, { replace: true });
   }
 
   async function handleCancelPasswordChange() {
