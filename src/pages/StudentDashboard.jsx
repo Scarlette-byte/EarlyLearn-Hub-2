@@ -7,7 +7,9 @@ import { CategoryBadge } from '../components/Category3DBadges.jsx';
 import Icon, { resolveCategoryIconKey } from '../components/Icons.jsx';
 import { PlayfulIcon, KidIllustration, CountingVisual } from '../components/KidIllustrations.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
-import { feedback } from '../components/ui/index.js';
+import NotificationBell from '../components/NotificationBell.jsx';
+import NotificationEmailSettings from '../components/NotificationEmailSettings.jsx';
+import { feedback, Modal } from '../components/ui/index.js';
 import {
   getDefaultTeacherForBarangay,
   syncStudentLogin,
@@ -39,6 +41,7 @@ export default function StudentDashboard({ profile }) {
   const currentUserId = profile?.id || 'demo-student';
 
   const [view, setView] = useState('home'); // home | category_detail | content
+  const [emailSettingsOpen, setEmailSettingsOpen] = useState(false);
   const [dbStudentSummary, setDbStudentSummary] = useState(null);
   const [studentSummaryLoading, setStudentSummaryLoading] = useState(true);
 
@@ -1648,16 +1651,36 @@ export default function StudentDashboard({ profile }) {
                 </div>
               </div>
 
-              <button
-                onClick={handleLogout}
-                className="px-4 py-2 rounded-full bg-white hover:bg-rose-50 text-[#473E85] hover:text-rose-600 font-extrabold text-xs border border-purple-100 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer ml-auto"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
-                </svg>
-                <span>Log Out</span>
-              </button>
+              <div className="flex items-center gap-2 ml-auto">
+                <NotificationBell userId={currentUserId} />
+                <button
+                  type="button"
+                  onClick={() => setEmailSettingsOpen(true)}
+                  className="px-3.5 py-2 rounded-full bg-white hover:bg-purple-50 text-[#473E85] font-extrabold text-xs border border-purple-100 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Icon name="mail" size={14} />
+                  <span>Email Alerts</span>
+                </button>
+                <button
+                  onClick={handleLogout}
+                  className="px-4 py-2 rounded-full bg-white hover:bg-rose-50 text-[#473E85] hover:text-rose-600 font-extrabold text-xs border border-purple-100 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
+                  </svg>
+                  <span>Log Out</span>
+                </button>
+              </div>
             </div>
+            <Modal
+              open={emailSettingsOpen}
+              onClose={() => setEmailSettingsOpen(false)}
+              title="Email Notifications"
+              subtitle="Optional alerts for class activities, materials, and announcements"
+              maxWidth="max-w-lg"
+            >
+              <NotificationEmailSettings userId={currentUserId} />
+            </Modal>
             {/* ======================================================== */}
             {/* TABS VIEW SWITCHER (BASED ON navTab)                     */}
             {/* ======================================================== */}
