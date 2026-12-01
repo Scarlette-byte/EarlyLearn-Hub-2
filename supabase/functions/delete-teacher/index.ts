@@ -1,10 +1,10 @@
-// Supabase Edge Function: delete-teacher
-// Supports `mode: 'archive'` (preferred default) and `mode: 'permanent'`.
-//   - Verifies caller is an active `admin` via verified JWT `app_metadata.role`.
-//   - Guards against self-deletion or deleting an `admin` account.
-//   - Handles dependent data without orphaning: reassigns or archives classes,
-//     preserves submission & enrollment history, notifies affected parents,
-//     revokes sessions, and writes an audit.logs event.
+// Supabase Edge Function: delete-teacher (Unified Parent & Teacher Archive / Permanent Delete)
+// Authorized strictly from verified JWT (`app_metadata.role === 'admin'` & active profile).
+// Cannot delete admins, self, or last active admin.
+// Modes:
+//   - 'archive' (default, reversible): disables login, revokes sessions, preserves all history.
+//   - 'permanent': requires `confirmName` matching target's full_name; removes auth user,
+//     profile, teacher/parent rows, dependent records, and Storage files without orphaning.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 
@@ -21,6 +21,20 @@ function jsonResponse(body: Record<string, unknown>, status = 200) {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
+}
+
+async function removeStoragePaths(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  bucket: string,
+  paths: string[]
+) {
+  const clean = paths.filter((p) => typeof p === 'string' && p.trim().length > 0 && !p.startsWith('http'));
+  if (clean.length === 0) return;
+  try {
+    await supabaseAdmin.storage.from(bucket).remove(clean);
+  } catch {
+    // Best-effort storage cleanup
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -41,18 +55,33 @@ Deno.serve(async (req: Request) => {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
+  // 1. Verify caller is an active admin via verified JWT
   const { data: { user: caller }, error: callerError } = await supabaseAdmin.auth.getUser(token);
   if (callerError || !caller) return jsonResponse({ error: 'Unauthorized.' }, 401);
 
   if (String(caller.app_metadata?.role || '').toLowerCase().trim() !== 'admin') {
-    return jsonResponse({ error: 'Forbidden: Administrator privileges are required.' }, 403);
+    return jsonResponse({ error: 'Forbidden: Only MSWD Administrators can delete accounts.' }, 403);
   }
 
+  const { data: callerProfile } = await supabaseAdmin
+    .from('profiles')
+    .select('role, is_active')
+    .eq('id', caller.id)
+    .maybeSingle();
+
+  if (!callerProfile || callerProfile.role !== 'admin' || callerProfile.is_active !== true) {
+    return jsonResponse({ error: 'Forbidden: Active administrator account required.' }, 403);
+  }
+
+  // 2. Parse & validate payload
   let payload: {
+    targetUserId?: string;
     teacherId?: string;
     mode?: 'archive' | 'permanent';
+    confirmName?: string;
     reason?: string;
     reassignToTeacherId?: string;
+    deleteClassData?: boolean;
   };
   try {
     payload = await req.json();
@@ -60,163 +89,287 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
   }
 
-  const teacherId = String(payload.teacherId || '').trim();
+  const targetUserId = String(payload.targetUserId || payload.teacherId || '').trim();
   const mode = payload.mode === 'permanent' ? 'permanent' : 'archive';
   const reason = String(payload.reason || 'Removed by MSWD Administrator').trim();
+  const confirmName = String(payload.confirmName || '').trim();
   const reassignToTeacherId = payload.reassignToTeacherId ? String(payload.reassignToTeacherId).trim() : null;
+  const deleteClassData = payload.deleteClassData === true;
 
-  if (!UUID_REGEX.test(teacherId)) {
-    return jsonResponse({ error: 'A valid teacher UUID (`teacherId`) is required.' }, 400);
+  if (!UUID_REGEX.test(targetUserId)) {
+    return jsonResponse({ error: 'A valid user UUID is required.' }, 400);
   }
-  if (teacherId === caller.id) {
-    return jsonResponse({ error: 'Cannot delete or archive your own active account.' }, 400);
+  if (targetUserId === caller.id) {
+    return jsonResponse({ error: 'Forbidden: You cannot delete or archive your own account.' }, 403);
   }
 
-  const { data: targetUserRes } = await supabaseAdmin.auth.admin.getUserById(teacherId);
+  // 3. Fetch target user & block admin targets
+  const { data: targetUserRes } = await supabaseAdmin.auth.admin.getUserById(targetUserId);
   const targetUser = targetUserRes?.user || null;
-  if (targetUser && String(targetUser.app_metadata?.role || '').toLowerCase().trim() === 'admin') {
-    return jsonResponse({ error: 'Forbidden: Administrator accounts cannot be deleted here.' }, 403);
-  }
+  const targetAppRole = String(targetUser?.app_metadata?.role || '').toLowerCase().trim();
 
   const { data: targetProfile } = await supabaseAdmin
     .from('profiles')
-    .select('role, full_name')
-    .eq('id', teacherId)
+    .select('role, full_name, is_active')
+    .eq('id', targetUserId)
     .maybeSingle();
 
-  if (targetProfile?.role === 'admin') {
-    return jsonResponse({ error: 'Forbidden: Target profile belongs to an Administrator.' }, 403);
+  const effectiveRole = targetAppRole || String(targetProfile?.role || '').toLowerCase().trim();
+  if (effectiveRole === 'admin') {
+    return jsonResponse({ error: 'Forbidden: Administrator accounts cannot be deleted here.' }, 403);
+  }
+  if (!targetUser && !targetProfile) {
+    return jsonResponse({ error: 'Target account not found.' }, 404);
   }
 
-  // Find affected classes and parents before modifying
-  const { data: teacherClasses } = await supabaseAdmin
-    .from('classes')
-    .select('id, name')
-    .eq('teacher_id', teacherId);
+  const displayName = String(targetProfile?.full_name || targetUser?.user_metadata?.full_name || '').trim();
 
-  const classIds = (teacherClasses || []).map((c: { id: string }) => c.id);
-  const affectedParentIds = new Set<string>();
-
-  if (classIds.length > 0) {
-    const { data: enrRows } = await supabaseAdmin
-      .from('enrollments')
-      .select('student_id')
-      .in('class_id', classIds);
-    const studentIds = (enrRows || []).map((e: { student_id: string }) => e.student_id).filter(Boolean);
-    if (studentIds.length > 0) {
-      const { data: spRows } = await supabaseAdmin
-        .from('student_parents')
-        .select('parent_id')
-        .in('student_id', studentIds);
-      (spRows || []).forEach((r: { parent_id: string }) => {
-        if (r.parent_id) affectedParentIds.add(r.parent_id);
-      });
-    }
-
-    if (reassignToTeacherId && UUID_REGEX.test(reassignToTeacherId)) {
-      await supabaseAdmin
-        .from('classes')
-        .update({ teacher_id: reassignToTeacherId })
-        .in('id', classIds);
-    } else {
-      await supabaseAdmin
-        .from('classes')
-        .update({ is_active: false, teacher_id: null })
-        .in('id', classIds);
+  if (mode === 'permanent') {
+    if (!confirmName || confirmName.toLowerCase() !== displayName.toLowerCase()) {
+      return jsonResponse(
+        { error: `Permanent deletion requires typing the exact name "${displayName}" to confirm.` },
+        400
+      );
     }
   }
 
-  // Notify affected parents
-  for (const parentId of affectedParentIds) {
-    await supabaseAdmin.rpc('create_notification', {
-      p_user_id: parentId,
-      p_type: 'teacher_reassigned',
-      p_title: 'Class Teacher Update',
-      p_body: reassignToTeacherId
-        ? `Your child's class has been reassigned to a new Day Care Teacher.`
-        : `Your child's class teacher (${targetProfile?.full_name || 'Day Care Teacher'}) is no longer active. Submission history is preserved.`,
-      p_link: '/student-dashboard',
-    });
-  }
-
+  // ------------------------------------------------------------
+  // ARCHIVE MODE (Reversible, keeps history, ends sessions)
+  // ------------------------------------------------------------
   if (mode === 'archive') {
     const nowIso = new Date().toISOString();
-    await supabaseAdmin
-      .from('teachers')
-      .update({
-        status: 'archived',
-        is_active: false,
-        suspension_reason: reason,
-        updated_at: nowIso,
-      })
-      .eq('id', teacherId);
 
     await supabaseAdmin
       .from('profiles')
       .update({ is_active: false, updated_at: nowIso })
-      .eq('id', teacherId);
+      .eq('id', targetUserId);
+
+    if (effectiveRole === 'teacher') {
+      await supabaseAdmin
+        .from('teachers')
+        .update({
+          status: 'archived',
+          is_active: false,
+          suspension_reason: reason,
+          updated_at: nowIso,
+        })
+        .eq('id', targetUserId);
+
+      if (reassignToTeacherId && UUID_REGEX.test(reassignToTeacherId)) {
+        await supabaseAdmin
+          .from('classes')
+          .update({ teacher_id: reassignToTeacherId })
+          .eq('teacher_id', targetUserId);
+      }
+    }
 
     if (targetUser) {
-      await supabaseAdmin.auth.admin.updateUserById(teacherId, {
+      const nextMeta: Record<string, unknown> = { ...(targetUser.app_metadata || {}) };
+      if (effectiveRole === 'teacher') nextMeta.teacher_status = 'suspended';
+      await supabaseAdmin.auth.admin.updateUserById(targetUserId, {
         ban_duration: '876000h',
-        app_metadata: {
-          ...(targetUser.app_metadata || {}),
-          teacher_status: 'suspended',
-        },
+        app_metadata: nextMeta,
       });
-      await supabaseAdmin.auth.admin.signOut(teacherId, 'global');
+      await supabaseAdmin.auth.admin.signOut(targetUserId, 'global');
     }
 
     await supabaseAdmin.schema('audit').from('logs').insert({
       actor_uid: caller.id,
       actor_role: 'admin',
-      table_name: 'teachers',
+      table_name: effectiveRole === 'teacher' ? 'teachers' : 'parents',
       op: 'EVENT',
-      event_type: 'teacher_archived',
+      event_type: 'account_archived',
       metadata: {
-        teacher_id: teacherId,
+        target_user_id: targetUserId,
+        target_role: effectiveRole,
+        mode: 'archive',
         reason,
-        reassigned_to: reassignToTeacherId,
-        affected_classes: classIds.length,
-        notified_parents: affectedParentIds.size,
       },
     });
 
-    return jsonResponse({ success: true, mode: 'archive', teacherId }, 200);
+    return jsonResponse({ success: true, mode: 'archive', targetUserId }, 200);
   }
 
-  // Permanent delete: preserve submissions/enrollments; nullify teacher references where needed
-  await supabaseAdmin.from('assignments').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', teacherId);
-  await supabaseAdmin.from('eccd_assessments').update({ assessed_by: null }).eq('assessed_by', teacherId);
+  // ------------------------------------------------------------
+  // PERMANENT DELETE MODE
+  // ------------------------------------------------------------
+  if (effectiveRole === 'teacher') {
+    const { data: teacherClasses } = await supabaseAdmin
+      .from('classes')
+      .select('id, name')
+      .eq('teacher_id', targetUserId);
 
-  const { error: teachersDelErr } = await supabaseAdmin.from('teachers').delete().eq('id', teacherId);
-  if (teachersDelErr) {
-    return jsonResponse({ error: `Failed deleting teacher record: ${teachersDelErr.message}` }, 500);
+    const classIds = (teacherClasses || []).map((c: { id: string }) => c.id);
+    const affectedParentIds = new Set<string>();
+    let activeLearnerCount = 0;
+
+    if (classIds.length > 0) {
+      const { data: enrRows } = await supabaseAdmin
+        .from('enrollments')
+        .select('student_id, status')
+        .in('class_id', classIds);
+
+      const activeEnr = (enrRows || []).filter(
+        (e: { status?: string }) => !e.status || e.status === 'active' || e.status === 'approved'
+      );
+      activeLearnerCount = activeEnr.length;
+
+      const studentIds = (enrRows || []).map((e: { student_id: string }) => e.student_id).filter(Boolean);
+      if (studentIds.length > 0) {
+        const { data: spRows } = await supabaseAdmin
+          .from('student_parents')
+          .select('parent_id')
+          .in('student_id', studentIds);
+        (spRows || []).forEach((r: { parent_id: string }) => {
+          if (r.parent_id) affectedParentIds.add(r.parent_id);
+        });
+      }
+
+      if (activeLearnerCount > 0 && !reassignToTeacherId && !deleteClassData) {
+        return jsonResponse(
+          {
+            error: `This teacher still has ${activeLearnerCount} active learner(s). Reassign their classes to another teacher or explicitly confirm deleting class data.`,
+            code: 'TEACHER_HAS_ACTIVE_LEARNERS',
+            activeLearnerCount,
+          },
+          409
+        );
+      }
+
+      if (reassignToTeacherId && UUID_REGEX.test(reassignToTeacherId)) {
+        await supabaseAdmin.from('classes').update({ teacher_id: reassignToTeacherId }).in('id', classIds);
+        await supabaseAdmin.from('assignments').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('materials').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('eccd_assessments').update({ assessor_id: reassignToTeacherId }).eq('assessor_id', targetUserId);
+        await supabaseAdmin.from('announcements').update({ author_id: reassignToTeacherId }).eq('author_id', targetUserId);
+      } else {
+        // Explicit deleteClassData: clean up storage files before cascading class deletion
+        const { data: mats } = await supabaseAdmin
+          .from('materials')
+          .select('content_url')
+          .eq('teacher_id', targetUserId);
+        await removeStoragePaths(
+          supabaseAdmin,
+          'teacher-materials',
+          (mats || []).map((m: { content_url?: string }) => m.content_url || '')
+        );
+
+        await supabaseAdmin.from('eccd_assessments').delete().eq('assessor_id', targetUserId);
+        await supabaseAdmin.from('materials').delete().eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('assignments').delete().eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
+        await supabaseAdmin.from('classes').delete().in('id', classIds);
+      }
+    } else {
+      await supabaseAdmin.from('eccd_assessments').delete().eq('assessor_id', targetUserId);
+      await supabaseAdmin.from('materials').delete().eq('teacher_id', targetUserId);
+      await supabaseAdmin.from('assignments').delete().eq('teacher_id', targetUserId);
+      await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
+    }
+
+    // Remove teacher proof file if present
+    const { data: tRow } = await supabaseAdmin
+      .from('teachers')
+      .select('proof_path')
+      .eq('id', targetUserId)
+      .maybeSingle();
+    if (tRow?.proof_path) {
+      await removeStoragePaths(supabaseAdmin, 'teacher-proofs', [tRow.proof_path]);
+    }
+
+    for (const parentId of affectedParentIds) {
+      await supabaseAdmin.rpc('create_notification', {
+        p_user_id: parentId,
+        p_type: 'teacher_reassigned',
+        p_title: 'Class Teacher Update',
+        p_body: reassignToTeacherId
+          ? 'Your child’s class has been reassigned to another Day Care Teacher.'
+          : 'Your child’s class was closed by the MSWD Administrator.',
+        p_link: '/student-dashboard',
+      });
+    }
+
+    const { error: teachersDelErr } = await supabaseAdmin.from('teachers').delete().eq('id', targetUserId);
+    if (teachersDelErr) {
+      return jsonResponse({ error: `Failed deleting teacher record: ${teachersDelErr.message}` }, 500);
+    }
+  } else {
+    // PARENT / STUDENT PERMANENT DELETE
+    const { data: spLinks } = await supabaseAdmin
+      .from('student_parents')
+      .select('student_id')
+      .eq('parent_id', targetUserId);
+
+    const studentIds = (spLinks || []).map((r: { student_id: string }) => r.student_id).filter(Boolean);
+
+    for (const sid of studentIds) {
+      const { count: otherGuardians } = await supabaseAdmin
+        .from('student_parents')
+        .select('parent_id', { count: 'exact', head: true })
+        .eq('student_id', sid)
+        .neq('parent_id', targetUserId);
+
+      if ((otherGuardians ?? 0) > 0) {
+        // Another guardian exists: only unlink this parent
+        await supabaseAdmin
+          .from('student_parents')
+          .delete()
+          .eq('student_id', sid)
+          .eq('parent_id', targetUserId);
+      } else {
+        // Sole guardian: remove submission storage files, then delete student (cascades enrollments/submissions/eccd)
+        const { data: subs } = await supabaseAdmin
+          .from('submissions')
+          .select('id')
+          .eq('student_id', sid);
+        const subIds = (subs || []).map((s: { id: string }) => s.id);
+        if (subIds.length > 0) {
+          const { data: sFiles } = await supabaseAdmin
+            .from('submission_files')
+            .select('file_path')
+            .in('submission_id', subIds);
+          await removeStoragePaths(
+            supabaseAdmin,
+            'student-submissions',
+            (sFiles || []).map((f: { file_path?: string }) => f.file_path || '')
+          );
+        }
+        await supabaseAdmin.from('consents').delete().eq('student_id', sid);
+        await supabaseAdmin.from('students').delete().eq('id', sid);
+      }
+    }
+
+    await supabaseAdmin.from('consents').delete().eq('parent_id', targetUserId);
+    await supabaseAdmin.from('parents').delete().eq('id', targetUserId);
   }
 
-  await supabaseAdmin.from('profiles').delete().eq('id', teacherId);
+  // Clean shared profile/notifications/consents & Auth user
+  await supabaseAdmin.from('notifications').delete().eq('user_id', targetUserId);
+  await supabaseAdmin.from('consents').delete().eq('user_id', targetUserId);
+  await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
+  await supabaseAdmin.from('profiles').delete().eq('id', targetUserId);
 
   if (targetUser) {
-    const { error: authDelErr } = await supabaseAdmin.auth.admin.deleteUser(teacherId);
+    await supabaseAdmin.auth.admin.signOut(targetUserId, 'global');
+    const { error: authDelErr } = await supabaseAdmin.auth.admin.deleteUser(targetUserId);
     if (authDelErr) {
-      return jsonResponse({ error: `Failed deleting teacher auth user: ${authDelErr.message}` }, 500);
+      return jsonResponse({ error: `Failed deleting auth user: ${authDelErr.message}` }, 500);
     }
   }
 
   await supabaseAdmin.schema('audit').from('logs').insert({
     actor_uid: caller.id,
     actor_role: 'admin',
-    table_name: 'teachers',
+    table_name: effectiveRole === 'teacher' ? 'teachers' : 'parents',
     op: 'EVENT',
-    event_type: 'teacher_deleted',
+    event_type: 'account_deleted',
     metadata: {
-      teacher_id: teacherId,
+      target_user_id: targetUserId,
+      target_role: effectiveRole,
+      mode: 'permanent',
       reason,
-      reassigned_to: reassignToTeacherId,
-      affected_classes: classIds.length,
-      notified_parents: affectedParentIds.size,
     },
   });
 
-  return jsonResponse({ success: true, mode: 'permanent', teacherId }, 200);
+  return jsonResponse({ success: true, mode: 'permanent', targetUserId }, 200);
 });
