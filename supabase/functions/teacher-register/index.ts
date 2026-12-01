@@ -215,6 +215,17 @@ Deno.serve(async (req: Request) => {
         p_body: `${fullName} applied as ${positionTitle} at ${cdcRow.name}. Review in Manage Users → Teachers.`,
         p_link: '/admin-dashboard',
       });
+      await supabaseAdmin.rpc('enqueue_notification_email', {
+        p_user_id: adm.id,
+        p_event_type: 'teacher_application',
+        p_category: 'submissions_and_approvals',
+        p_class_id: null,
+        p_class_name: cdcRow.name,
+        p_teacher_name: 'EarlyLearn Hub',
+        p_item_title: 'New Teacher Application',
+        p_action_link: '/admin-dashboard',
+        p_idempotency_key: `teacher_application:${userId}:${adm.id}`,
+      });
     }
   }
 
