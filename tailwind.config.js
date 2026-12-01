@@ -11,6 +11,8 @@ export default {
       },
       colors: {
         // Official EarlyLearn Hub Brand Palette & AA-Accessible Variants
+        'brand-forest': '#1E3F2B',
+        'brand-forest-deep': '#163020',
         'brand-leaf': '#78BD58',
         'brand-leaf-deep': '#2F6F22',
         'brand-leaf-hover': '#265B1B',
@@ -33,14 +35,15 @@ export default {
         'ui-ink': '#1E2D24',
         'ui-ink-secondary': '#4A5D52',
         'ui-ink-muted': '#677A6E',
+        'ui-muted': '#677A6E',
         'ui-border': '#E8E0D2',
         'ui-border-strong': '#D2C7B5',
         'ui-focus': '#D96B3B',
         'dash-sage': '#E7F0E6',
         'dash-peach': '#FDECE4',
         'dash-cream': '#FFF8EE',
-        'dash-burnt': '#D96B3B',
-        'dash-burnt-hover': '#C2592B',
+        'dash-burnt': '#B54D22',
+        'dash-burnt-hover': '#9C401A',
         'dash-forest': '#1E3F2B',
         'dash-forest-deep': '#163020',
 
