@@ -5,6 +5,7 @@ import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js'
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
+import { feedback } from '../components/ui/index.js';
 
 export default function TeacherSignUp() {
   const [cdcs, setCdcs] = useState([]);
@@ -115,8 +116,12 @@ export default function TeacherSignUp() {
       if (data?.error) throw new Error(data.error);
 
       setSubmitted(true);
+      feedback.success({
+        title: 'Application Submitted',
+        message: 'Your teacher application is waiting for MSWDO Administrator approval.',
+      });
     } catch (err) {
-      setError(err.message || 'Failed to submit teacher registration.');
+      feedback.error({ title: 'Registration Failed', message: err.message || 'Failed to submit teacher registration.' });
     } finally {
       setSubmitting(false);
     }
