@@ -6,7 +6,9 @@ import {
   getEffectiveRole,
   getDbRole,
   getRoleDashboardPath,
+  formatRoleLabel,
 } from '../lib/roles.js';
+import { feedback } from '../components/ui/index.js';
 import { syncStudentLogin, getStudentApprovalStatus } from '../lib/learnersService.js';
 import {
   resolveTeacherForLogin,
@@ -102,9 +104,13 @@ export default function Login() {
   }
 
   function triggerAlert(nextMsg) {
-    setMsg(nextMsg);
-    if (nextMsg?.type === 'error') {
-      setShakeCount((c) => c + 1);
+    if (nextMsg?.text) {
+      if (nextMsg.type === 'error') {
+        setShakeCount((c) => c + 1);
+        feedback.error({ title: 'Unable to Sign In', message: nextMsg.text });
+      } else {
+        feedback.info({ title: 'Notice', message: nextMsg.text });
+      }
     }
   }
 
@@ -359,9 +365,9 @@ export default function Login() {
       setNewPassword('');
       setConfirmPassword('');
       setTouched({ identifier: false, password: false, newPassword: false, confirmPassword: false });
-      setMsg({
-        text: 'Temporary password detected. Please set a new password to continue.',
-        type: 'error',
+      feedback.info({
+        title: 'Password Change Required',
+        message: 'You signed in with a temporary password. Please set your own personal password to continue.',
       });
       setLoading(false);
       return;
@@ -397,12 +403,16 @@ export default function Login() {
       }
     }
 
-    const roleTag = effectiveRole === 'admin' ? ' • MSWD Admin' : '';
-    setMsg({ text: `Welcome, ${profile.full_name || activeUser.email}!${roleTag}`, type: 'ok' });
-
-    setTimeout(() => {
-      navigate(getRoleDashboardPath(effectiveRole), { replace: true });
-    }, 500);
+    const fullName = String(profile.full_name || activeUser.email || 'User').trim();
+    const firstName = fullName.split(/\s+/)[0] || 'User';
+    setLoading(false);
+    await feedback.welcome({
+      title: `Welcome, ${firstName}`,
+      roleLabel: formatRoleLabel(effectiveRole),
+      message: 'You are signed in. Taking you to your dashboard now.',
+      playful: effectiveRole === 'student',
+    });
+    navigate(getRoleDashboardPath(effectiveRole), { replace: true });
   }
 
   async function handlePasswordChangeSubmit(e) {
@@ -476,12 +486,19 @@ export default function Login() {
     } catch {}
 
     setChangingPassword(false);
-    setMsg({ text: 'Password updated! Redirecting to your dashboard...', type: 'ok' });
+    const firstName =
+      String(passwordChangeState.user.user_metadata?.full_name || passwordChangeState.user.email || 'User')
+        .trim()
+        .split(/\s+/)[0] || 'User';
+    await feedback.welcome({
+      title: `Welcome, ${firstName}`,
+      roleLabel: formatRoleLabel(passwordChangeState.effectiveRole),
+      message: 'Your new password is saved. Taking you to your dashboard now.',
+      playful: passwordChangeState.effectiveRole === 'student',
+    });
 
     const dest = getRoleDashboardPath(passwordChangeState.effectiveRole);
-    setTimeout(() => {
-      navigate(dest, { replace: true });
-    }, 500);
+    navigate(dest, { replace: true });
   }
 
   async function handleCancelPasswordChange() {
