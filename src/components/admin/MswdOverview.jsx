@@ -241,7 +241,7 @@ export default function MswdOverview({
               </span>
             </div>
             <h4 className="font-fraunces text-base font-bold text-dash-ink group-hover:text-[#8C6200] transition-colors">
-              Reports Generation
+              Reports
             </h4>
             <p className="text-xs text-dash-ink-soft leading-relaxed">
               Generate and download monthly or yearly municipal reports on child enrollment, attendance, developmental progress, and center metrics.

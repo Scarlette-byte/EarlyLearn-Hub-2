@@ -294,7 +294,7 @@ export default function Login() {
       await supabase.auth.signOut();
       setLoading(false);
       triggerAlert({
-        text: 'Account role claim (app_metadata.role) is not configured on the server. Please contact the MSWDO administrator.',
+        text: 'Your account is still being set up or has no role assigned yet. Please try signing in again, or contact your teacher or MSWDO administrator.',
         type: 'error',
       });
       return;

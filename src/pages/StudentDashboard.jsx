@@ -3551,7 +3551,16 @@ export default function StudentDashboard({ profile }) {
                   </div>
 
                   {/* RIGHT COLUMN ON LAPTOP: STUDENT SUBMISSION FORM */}
-                  {currentMaterial.type === 'activity' && (
+                  {currentMaterial.type === 'activity' && (() => {
+                    const currentSubmission =
+                      submissionsByMaterial[currentMaterial?.id] ||
+                      submissionsByMaterial[String(currentMaterial?.title || '').trim().toLowerCase()];
+                    const currentSubStatus = String(currentSubmission?.status || '').toLowerCase();
+                    const isReturnedForRevision =
+                      currentSubStatus === 'needs_revision' || currentSubStatus === 'returned';
+                    const isSubmissionLocked =
+                      (submitted || isActivityCompleted(currentMaterial)) && !isReturnedForRevision;
+                    return (
                     <div className="lg:col-span-5 space-y-4">
                       {/* TEACHER CHECK STATUS BANNER */}
                       {isActivityCompleted(currentMaterial) && (
@@ -3605,9 +3614,10 @@ export default function StudentDashboard({ profile }) {
 
                         <input
                           type="file"
+                          disabled={isSubmissionLocked}
                           accept="image/*,video/*,.mp4,.webm,.mov,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt"
                           onChange={handleActivityFileChange}
-                          className="w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-extrabold file:bg-coral file:text-white hover:file:bg-coral-deep cursor-pointer"
+                          className="w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-extrabold file:bg-coral file:text-white hover:file:bg-coral-deep cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         />
 
                         {activityFilePreview && (
@@ -3662,21 +3672,23 @@ export default function StudentDashboard({ profile }) {
                                   <Icon name="eye" className="w-3 h-3 shrink-0" />
                                   <span>View</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setActivityFilePreview(null);
-                                    setActivityFileDisplayUrl(null);
-                                    setActivityFileName('');
-                                    setActivityFileType('');
-                                    setActivityFileSize('');
-                                    setSubmitted(false);
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold cursor-pointer flex items-center gap-1"
-                                >
-                                  <Icon name="close" className="w-3 h-3 shrink-0" />
-                                  <span>Remove</span>
-                                </button>
+                                {!isSubmissionLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActivityFilePreview(null);
+                                      setActivityFileDisplayUrl(null);
+                                      setActivityFileName('');
+                                      setActivityFileType('');
+                                      setActivityFileSize('');
+                                      setSubmitted(false);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold cursor-pointer flex items-center gap-1"
+                                  >
+                                    <Icon name="close" className="w-3 h-3 shrink-0" />
+                                    <span>Remove</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -3689,28 +3701,31 @@ export default function StudentDashboard({ profile }) {
                         </label>
                         <textarea
                           value={answer}
+                          disabled={isSubmissionLocked}
                           onChange={(e) => {
                             setAnswer(e.target.value);
                             if (submitted) setSubmitted(false);
                           }}
                           placeholder="Type your answer or comment here..."
-                          className="w-full min-h-[100px] rounded-2xl border-2 border-[#F0E9D6] p-3 font-nunito text-[15px] outline-none focus:border-accent"
+                          className="w-full min-h-[100px] rounded-2xl border-2 border-[#F0E9D6] p-3 font-nunito text-[15px] outline-none focus:border-accent disabled:bg-slate-50 disabled:cursor-not-allowed"
                         />
                       </div>
 
                       <div className="mt-3 flex items-center justify-between flex-wrap gap-2">
                         <button
                           onClick={submitAnswer}
-                          disabled={submittingAnswer}
+                          disabled={submittingAnswer || isSubmissionLocked}
                           className="border-none bg-[#4CAF7D] hover:bg-[#3d9a69] text-white px-6 py-3 rounded-2xl font-extrabold text-[15px] cursor-pointer shadow-[0_4px_0_rgba(0,0,0,0.1)] active:translate-y-0.5 disabled:opacity-60 disabled:cursor-not-allowed transition-all flex items-center gap-2"
                         >
                           {!submittingAnswer && <Icon name="check-circle" className="w-4 h-4 shrink-0" />}
                           <span>
                             {submittingAnswer
                               ? 'Submitting...'
-                              : submitted
-                                ? 'Update Submission'
-                                : 'Submit'}
+                              : isSubmissionLocked
+                                ? 'Submitted (Locked)'
+                                : isReturnedForRevision
+                                  ? 'Resubmit Work'
+                                  : 'Submit'}
                           </span>
                         </button>
                         {submitted && (
@@ -3737,7 +3752,8 @@ export default function StudentDashboard({ profile }) {
                         </div>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -3881,8 +3897,7 @@ export default function StudentDashboard({ profile }) {
                           </button>
                         </div>
                       </div>
-                    );
-                  })()}
+                  )}
                 </div>
 
                 <div>

@@ -50,6 +50,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
   const [resetModal, setResetModal] = useState(null); // { user, reason, loading, result, error }
   const [adminActionModal, setAdminActionModal] = useState(null); // { admin, action: 'deactivate'|'reactivate', reason, loading, error }
   const [inviteModal, setInviteModal] = useState(null); // { email, hours, loading, result, error }
+  const [deleteTeacherModal, setDeleteTeacherModal] = useState(null); // { teacher, mode: 'archive'|'permanent', reassignToTeacherId, reason, loading, error }
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -613,6 +614,25 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                             </button>
                           )}
 
+                          {segment === 'teachers' && !isSelf && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteTeacherModal({
+                                  teacher: row,
+                                  mode: 'archive',
+                                  reassignToTeacherId: '',
+                                  reason: '',
+                                  loading: false,
+                                  error: '',
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs border border-rose-200 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          )}
+
                           {segment === 'admins' && !isSelf && (
                             <button
                               type="button"
@@ -1016,6 +1036,118 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Delete / Archive Teacher Modal */}
+      {deleteTeacherModal && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl space-y-4">
+            <h4 className="font-fraunces text-base font-bold m-0 text-rose-800">
+              Remove Teacher: {deleteTeacherModal.teacher.full_name}
+            </h4>
+            <p className="text-xs text-dash-ink-soft m-0 leading-relaxed">
+              Archiving (recommended) disables login and preserves all class, learner, and submission history. Permanently deleting removes the auth account and profile; classes will be archived or reassigned, and affected parents will be notified.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setDeleteTeacherModal((p) => ({ ...p, loading: true, error: '' }));
+                try {
+                  const { data, error } = await supabase.functions.invoke('delete-teacher', {
+                    body: {
+                      teacherId: deleteTeacherModal.teacher.id,
+                      mode: deleteTeacherModal.mode,
+                      reason: deleteTeacherModal.reason,
+                      reassignToTeacherId: deleteTeacherModal.reassignToTeacherId || undefined,
+                    },
+                  });
+                  if (error || data?.error) {
+                    throw new Error(data?.error || error?.message || 'Failed to remove teacher.');
+                  }
+                  setBanner({
+                    text: `Teacher "${deleteTeacherModal.teacher.full_name}" ${deleteTeacherModal.mode === 'archive' ? 'archived' : 'deleted'}.`,
+                    type: 'ok',
+                  });
+                  setDeleteTeacherModal(null);
+                  loadAll();
+                } catch (err) {
+                  setDeleteTeacherModal((p) => ({ ...p, loading: false, error: err.message }));
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-bold mb-1">Action Mode</label>
+                <select
+                  value={deleteTeacherModal.mode}
+                  onChange={(e) => setDeleteTeacherModal((p) => ({ ...p, mode: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-ui-border text-xs bg-white"
+                >
+                  <option value="archive">Archive Teacher (Recommended — keeps all records)</option>
+                  <option value="permanent">Permanently Delete Account (keeps submissions)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Reassign Classes To (Optional)</label>
+                <select
+                  value={deleteTeacherModal.reassignToTeacherId}
+                  onChange={(e) =>
+                    setDeleteTeacherModal((p) => ({ ...p, reassignToTeacherId: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-ui-border text-xs bg-white"
+                >
+                  <option value="">Archive classes (no reassignment)</option>
+                  {profiles
+                    .filter(
+                      (p) =>
+                        p.role === 'teacher' &&
+                        p.id !== deleteTeacherModal.teacher.id &&
+                        teachersById[p.id]?.status === 'approved'
+                    )
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.full_name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Reason *</label>
+                <input
+                  type="text"
+                  required
+                  minLength={5}
+                  value={deleteTeacherModal.reason}
+                  onChange={(e) => setDeleteTeacherModal((p) => ({ ...p, reason: e.target.value }))}
+                  placeholder="e.g. Resigned / transferred to another municipality"
+                  className="w-full px-3 py-2 rounded-xl border border-ui-border text-xs"
+                />
+              </div>
+              {deleteTeacherModal.error && (
+                <p className="text-xs text-rose-700 font-semibold m-0">{deleteTeacherModal.error}</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTeacherModal(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold border-none cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteTeacherModal.loading}
+                  className="px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold border-none cursor-pointer"
+                >
+                  {deleteTeacherModal.loading
+                    ? 'Processing...'
+                    : deleteTeacherModal.mode === 'archive'
+                      ? 'Archive Teacher'
+                      : 'Permanently Delete'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
