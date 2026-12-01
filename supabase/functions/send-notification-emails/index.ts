@@ -76,15 +76,38 @@ Deno.serve(async (req: Request) => {
     Deno.env.get('APP_ORIGIN') || 'https://earlylearn-hub.vercel.app'
   ).replace(/\/$/, '');
 
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
   const oneHourAgoIso = new Date(Date.now() - 3600 * 1000).toISOString();
+  const todayStartIso = `${nowIso.slice(0, 10)}T00:00:00.000Z`;
+  const tomorrowStartIso = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
+  const dailyCap = Math.max(1, Number(Deno.env.get('EMAIL_DAILY_CAP') || 250));
 
-  // Fetch due queued/failed rows (cap batch at 100 rows per run)
+  const { count: sentTodayCount } = await supabaseAdmin
+    .from('email_outbox')
+    .select('id', { count: 'exact', head: true })
+    .eq('status', 'sent')
+    .gte('sent_at', todayStartIso);
+
+  let sentToday = sentTodayCount || 0;
+  if (sentToday >= dailyCap) {
+    await supabaseAdmin.schema('audit').from('logs').insert({
+      actor_role: 'system',
+      table_name: 'email_outbox',
+      op: 'EVENT',
+      event_type: 'email_daily_cap_reached',
+      metadata: { sent_today: sentToday, daily_cap: dailyCap },
+    });
+    return jsonResponse({ ok: true, capReached: true, sentToday, dailyCap, processed: 0, sent: 0, failed: 0 });
+  }
+
+  // Fetch due queued/failed rows ordered by priority (announcements/feedback first) then created_at
   const { data: dueRows, error: fetchErr } = await supabaseAdmin
     .from('email_outbox')
     .select('*')
     .in('status', ['queued', 'failed'])
     .lte('next_retry_at', nowIso)
+    .order('priority', { ascending: true })
     .order('created_at', { ascending: true })
     .limit(100);
 
@@ -105,10 +128,20 @@ Deno.serve(async (req: Request) => {
   let sentCount = 0;
   let failedCount = 0;
   let skippedCount = 0;
+  let capReached = false;
 
   for (const [, batch] of groups.entries()) {
     const first = batch[0];
     const batchIds = batch.map((r) => r.id);
+
+    if (sentToday >= dailyCap) {
+      capReached = true;
+      await supabaseAdmin
+        .from('email_outbox')
+        .update({ status: 'queued', next_retry_at: tomorrowStartIso, last_error: `Daily cap (${dailyCap}) reached; resumed tomorrow.` })
+        .in('id', batchIds);
+      continue;
+    }
 
     // Claim batch atomically
     await supabaseAdmin
@@ -117,10 +150,10 @@ Deno.serve(async (req: Request) => {
       .in('id', batchIds)
       .in('status', ['queued', 'failed']);
 
-    // Check recipient verified email + preferences
+    // Check recipient verified email + preferences + delivery_status
     const { data: settings } = await supabaseAdmin
       .from('user_notification_settings')
-      .select('notification_email, email_verified_at, prefs, unsubscribed_all_at')
+      .select('notification_email, email_verified_at, prefs, unsubscribed_all_at, delivery_status')
       .eq('user_id', first.user_id)
       .maybeSingle();
 
@@ -132,6 +165,7 @@ Deno.serve(async (req: Request) => {
       recipientEmail.endsWith('@earlylearn.ph') ||
       !settings?.email_verified_at ||
       settings?.unsubscribed_all_at ||
+      (settings?.delivery_status && settings.delivery_status !== 'active') ||
       !prefEnabled
     ) {
       await supabaseAdmin
@@ -192,9 +226,22 @@ Deno.serve(async (req: Request) => {
       html: emailContent.html,
       text: emailContent.text,
       unsubscribeUrl,
+      templateKey: first.category,
+      params: {
+        class_name: first.class_name || 'EarlyLearn Hub',
+        teacher_name: first.teacher_name || 'MSWDO Manolo Fortich',
+        item_title:
+          batch.length > 1
+            ? `${batch.length} new updates (${first.item_title || 'View in app'})`
+            : first.item_title || 'New update',
+        item_count: batch.length,
+        link: `${appOrigin}${first.action_link || '/login'}`,
+        unsubscribe_url: unsubscribeUrl,
+      },
     });
 
     if (res.ok) {
+      sentToday += 1;
       const sentAtIso = new Date().toISOString();
       await supabaseAdmin
         .from('email_outbox')
@@ -263,5 +310,8 @@ Deno.serve(async (req: Request) => {
     sent: sentCount,
     failed: failedCount,
     skipped: skippedCount,
+    capReached,
+    sentToday,
+    dailyCap,
   });
 });

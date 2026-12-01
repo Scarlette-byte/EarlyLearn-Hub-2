@@ -6,6 +6,8 @@ export interface EmailSendInput {
   html: string;
   text: string;
   unsubscribeUrl?: string;
+  templateKey?: 'class_updates' | 'announcements' | 'submissions_and_approvals' | 'verify_email';
+  params?: Record<string, string | number>;
 }
 
 export interface EmailSendResult {
@@ -102,7 +104,7 @@ export async function sendTransactionalEmail(input: EmailSendInput): Promise<Ema
 
   const provider =
     explicitProvider ||
-    (resendKey ? 'resend' : brevoKey ? 'brevo' : smtpHost ? 'smtp' : 'unconfigured');
+    (brevoKey ? 'brevo' : resendKey ? 'resend' : smtpHost ? 'smtp' : 'unconfigured');
 
   if (provider === 'unconfigured' || provider === 'disabled') {
     return {
@@ -142,24 +144,48 @@ export async function sendTransactionalEmail(input: EmailSendInput): Promise<Ema
   }
 
   if (provider === 'brevo') {
+    if (!brevoKey) {
+      return { ok: false, provider: 'brevo', error: 'BREVO_API_KEY is not configured.' };
+    }
     const senderMatch = from.match(/^(.*)<([^>]+)>$/);
-    const senderName = senderMatch ? senderMatch[1].trim() : 'EarlyLearn Hub - MSWDO Manolo Fortich';
-    const senderEmail = senderMatch ? senderMatch[2].trim() : from;
+    const senderName =
+      Deno.env.get('BREVO_SENDER_NAME') ||
+      (senderMatch ? senderMatch[1].trim() : 'EarlyLearn Hub - MSWDO Manolo Fortich');
+    const senderEmail =
+      Deno.env.get('BREVO_SENDER_EMAIL') || (senderMatch ? senderMatch[2].trim() : from);
+
+    const templateEnvMap: Record<string, string | undefined> = {
+      class_updates: Deno.env.get('BREVO_TEMPLATE_CLASS_UPDATE'),
+      announcements: Deno.env.get('BREVO_TEMPLATE_ANNOUNCEMENT'),
+      submissions_and_approvals: Deno.env.get('BREVO_TEMPLATE_SUBMISSION_APPROVAL'),
+      verify_email: Deno.env.get('BREVO_TEMPLATE_VERIFY_EMAIL'),
+    };
+    const rawTemplateId = input.templateKey ? templateEnvMap[input.templateKey] : undefined;
+    const templateId = rawTemplateId ? Number(rawTemplateId) : 0;
+
+    const brevoBody: Record<string, unknown> = {
+      sender: { name: senderName, email: senderEmail },
+      to: [{ email: input.to }],
+      replyTo: replyTo ? { email: replyTo } : undefined,
+      headers,
+    };
+
+    if (templateId > 0 && Number.isFinite(templateId)) {
+      brevoBody.templateId = templateId;
+      brevoBody.params = input.params || {};
+    } else {
+      brevoBody.subject = input.subject;
+      brevoBody.htmlContent = input.html;
+      brevoBody.textContent = input.text;
+    }
+
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
         'api-key': brevoKey,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        sender: { name: senderName, email: senderEmail },
-        to: [{ email: input.to }],
-        replyTo: replyTo ? { email: replyTo } : undefined,
-        subject: input.subject,
-        htmlContent: input.html,
-        textContent: input.text,
-        headers,
-      }),
+      body: JSON.stringify(brevoBody),
     });
     if (!res.ok) {
       const msg = await res.text().catch(() => '');
@@ -345,4 +371,83 @@ For your child's privacy, full details are only shown after you sign in.
 Unsubscribe: ${unsubscribeUrl}`;
 
   return { subject, html, text };
+}
+
+export async function syncBrevoContact(params: {
+  email: string;
+  firstName?: string;
+  role?: string;
+  classOrCdcName?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const brevoKey = Deno.env.get('BREVO_API_KEY') || '';
+  const listId = Number(Deno.env.get('BREVO_LIST_ID') || 0);
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  if (!brevoKey || !cleanEmail || cleanEmail.endsWith('@earlylearn.ph')) {
+    return { ok: true };
+  }
+
+  try {
+    const body: Record<string, unknown> = {
+      email: cleanEmail,
+      updateEnabled: true,
+      emailBlacklisted: false,
+      attributes: {
+        FIRSTNAME: String(params.firstName || '').trim() || 'User',
+        ROLE: String(params.role || 'parent').trim(),
+        CLASS_OR_CDC: String(params.classOrCdcName || '').trim(),
+      },
+    };
+    if (listId > 0) body.listIds = [listId];
+
+    const res = await fetch('https://api.brevo.com/v3/contacts', {
+      method: 'POST',
+      headers: { 'api-key': brevoKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return { ok: false, error: `Brevo contact sync HTTP ${res.status}: ${text.slice(0, 180)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Brevo contact sync failed' };
+  }
+}
+
+export async function removeBrevoContact(
+  email: string,
+  opts: { deleteContact?: boolean; blacklist?: boolean } = {}
+): Promise<void> {
+  const brevoKey = Deno.env.get('BREVO_API_KEY') || '';
+  const listId = Number(Deno.env.get('BREVO_LIST_ID') || 0);
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!brevoKey || !cleanEmail || cleanEmail.endsWith('@earlylearn.ph')) return;
+
+  try {
+    if (opts.deleteContact) {
+      await fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(cleanEmail)}`, {
+        method: 'DELETE',
+        headers: { 'api-key': brevoKey },
+      });
+      return;
+    }
+
+    if (listId > 0) {
+      await fetch(`https://api.brevo.com/v3/contacts/lists/${listId}/contacts/remove`, {
+        method: 'POST',
+        headers: { 'api-key': brevoKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emails: [cleanEmail] }),
+      });
+    }
+
+    if (opts.blacklist) {
+      await fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(cleanEmail)}`, {
+        method: 'PUT',
+        headers: { 'api-key': brevoKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emailBlacklisted: true }),
+      });
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
 }

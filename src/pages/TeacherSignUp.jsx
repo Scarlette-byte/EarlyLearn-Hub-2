@@ -315,7 +315,7 @@ export default function TeacherSignUp() {
                 className="mt-0.5 rounded border-ui-border text-brand-forest"
               />
               <span>
-                I consent to the processing of my application details by the Manolo Fortich MSWDO for educator accreditation under the Data Privacy Act of 2012, and to optional verified email alerts for account updates and announcements.
+                I consent to the processing of my application details by the Manolo Fortich MSWDO for educator accreditation under the Data Privacy Act of 2012, and (if I verify a notification email) to sharing my email address, first name, role, and CDC name with Brevo solely for official alerts (unsubscribe anytime).
               </span>
             </label>
 
