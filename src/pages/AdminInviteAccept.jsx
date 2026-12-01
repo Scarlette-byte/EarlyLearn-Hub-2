@@ -5,6 +5,7 @@ import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js'
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
+import { feedback } from '../components/ui/index.js';
 
 export default function AdminInviteAccept() {
   const [searchParams] = useSearchParams();
@@ -57,8 +58,12 @@ export default function AdminInviteAccept() {
       }
       if (data?.error) throw new Error(data.error);
       setDone(true);
+      feedback.success({
+        title: 'Admin Account Activated',
+        message: 'You can now sign in with your email and password.',
+      });
     } catch (err) {
-      setError(err.message || 'Failed to redeem administrator invite.');
+      feedback.error({ title: 'Invite Failed', message: err.message || 'Failed to redeem administrator invite.' });
     } finally {
       setSubmitting(false);
     }
