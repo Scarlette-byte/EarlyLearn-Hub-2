@@ -7,6 +7,7 @@ import { CategoryBadge } from '../components/Category3DBadges.jsx';
 import Icon, { resolveCategoryIconKey } from '../components/Icons.jsx';
 import { PlayfulIcon, KidIllustration, CountingVisual } from '../components/KidIllustrations.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
+import { feedback } from '../components/ui/index.js';
 import {
   getDefaultTeacherForBarangay,
   syncStudentLogin,
@@ -1263,11 +1264,12 @@ export default function StudentDashboard({ profile }) {
     }
 
     setSubmittingAnswer(false);
-    setDoneMsg({
-      text: 'Nice! Your answer and file have been saved and submitted to your teacher across all devices!',
-      error: false,
-    });
     setSubmitted(true);
+    feedback.success({
+      title: 'Work Submitted!',
+      message: 'Great job! Your answer and file have been sent to your teacher.',
+      playful: true,
+    });
   }
 
   // --- Student Upload Submission ---
@@ -1389,19 +1391,20 @@ export default function StudentDashboard({ profile }) {
     }
 
     setUploading(false);
-    setUploadMsg({ text: 'Activity uploaded successfully! Your teacher will review it.', type: 'ok' });
-
-    setTimeout(() => {
-      setIsUploadModalOpen(false);
-      setUploadTitle('');
-      setUploadNote('');
-      setUploadFilePreview(null);
-      setUploadFileName('');
-      setUploadFileType('');
-      setUploadFileSize('');
-      setUploadMsg({ text: '', type: '' });
-      setActivityTab('student_uploads');
-    }, 1200);
+    setIsUploadModalOpen(false);
+    setUploadTitle('');
+    setUploadNote('');
+    setUploadFilePreview(null);
+    setUploadFileName('');
+    setUploadFileType('');
+    setUploadFileSize('');
+    setUploadMsg({ text: '', type: '' });
+    setActivityTab('student_uploads');
+    feedback.success({
+      title: 'Activity Uploaded!',
+      message: 'Your activity was sent to your teacher for review.',
+      playful: true,
+    });
   }
 
   const NAV_ITEMS = [
