@@ -258,10 +258,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
       if (error || data?.error) {
         throw new Error(data?.error || error?.message || 'Action failed.');
       }
-      feedback.success({
-        title: 'Teacher Updated',
-        message: `Teacher "${approvalModal.teacher.full_name}" updated (${approvalModal.action}).`,
-      });
+      await feedback.withLoader(async () => {});
       setApprovalModal(null);
       setDrawerUser(null);
       loadAll();
@@ -275,15 +272,13 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
     if (!resetModal) return;
     setResetModal((prev) => ({ ...prev, loading: true, error: '' }));
     try {
-      const res = await issuePasswordReset({
-        userId: resetModal.user.id,
-        reason: resetModal.reason,
-      });
+      const res = await feedback.withLoader(() =>
+        issuePasswordReset({
+          userId: resetModal.user.id,
+          reason: resetModal.reason,
+        })
+      );
       setResetModal((prev) => ({ ...prev, loading: false, result: res }));
-      feedback.success({
-        title: 'Reset Code Ready',
-        message: `One-time reset code issued for "${resetModal.user.full_name}".`,
-      });
     } catch (err) {
       setResetModal((prev) => ({ ...prev, loading: false, error: err.message }));
     }
@@ -304,10 +299,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
       if (error || data?.error) {
         throw new Error(data?.error || error?.message || 'Admin update failed.');
       }
-      feedback.success({
-        title: 'Administrator Updated',
-        message: `Administrator "${adminActionModal.admin.full_name}" ${adminActionModal.action}d.`,
-      });
+      await feedback.withLoader(async () => {});
       setAdminActionModal(null);
       loadAll();
     } catch (err) {
@@ -1216,10 +1208,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       cdc_id: assignCdcModal.cdcId,
                     },
                   });
-                  feedback.success({
-                    title: 'Center Assigned',
-                    message: `Assigned "${chosen?.name || 'center'}" to ${assignCdcModal.teacher.full_name}.`,
-                  });
+                  await feedback.withLoader(async () => {});
                   setAssignCdcModal(null);
                   loadAll();
                 } catch (err) {
@@ -1584,10 +1573,7 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
                       } catch {}
                       throw new Error(msg);
                     }
-                    feedback.success({
-                      title: isPermanent ? 'Account Deleted' : 'Account Archived',
-                      message: `${isTeacher ? 'Teacher' : 'Parent'} "${target.full_name}" ${isPermanent ? 'permanently deleted' : 'archived'}.`,
-                    });
+                    await feedback.withLoader(async () => {});
                     setDeleteTeacherModal(null);
                     loadAll();
                   } catch (err) {
