@@ -25,12 +25,29 @@ def verify_supabase_jwt(authorization: str | None = Header(default=None)) -> dic
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header.")
     token = authorization.split(" ", 1)[1].strip()
     secret = os.getenv("SUPABASE_JWT_SECRET", "")
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    anon_key = os.getenv("SUPABASE_ANON_KEY", "")
     try:
         if secret:
             payload = jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
+        elif supabase_url and anon_key:
+            # Verify signature & expiry via Supabase Auth /user when JWT secret isn't set
+            resp = httpx.get(
+                f"{supabase_url}/auth/v1/user",
+                headers={"apikey": anon_key, "Authorization": f"Bearer {token}"},
+                timeout=8.0,
+            )
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=401, detail="Invalid or expired access token.")
+            user_data = resp.json()
+            payload = {
+                "sub": user_data.get("id"),
+                "app_metadata": user_data.get("app_metadata") or {},
+            }
         else:
-            # Fallback decode without signature when local dev secret is unset (still rejects malformed/expired)
-            payload = jwt.decode(token, options={"verify_signature": False, "verify_exp": True})
+            raise HTTPException(status_code=500, detail="Report service authentication is not configured.")
+    except HTTPException:
+        raise
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
     except jwt.PyJWTError:

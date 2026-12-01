@@ -131,20 +131,45 @@ export async function getTeacherRegistrationCode({ teacherId, teacherName, baran
  * Saves a teacher's unique Registration Code directly to Supabase `teachers` and Auth metadata
  * so parents on any device can verify and register using that code.
  */
+export function normalizeRegistrationCode(codeInput) {
+  return String(codeInput || '')
+    .trim()
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+}
+
+function getVerificationClientKey() {
+  try {
+    const existing = localStorage.getItem('earlylearn_client_key');
+    if (existing) return existing;
+    const generated =
+      (typeof crypto !== 'undefined' && crypto.randomUUID && crypto.randomUUID()) ||
+      `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem('earlylearn_client_key', generated);
+    return generated;
+  } catch {
+    return 'web-anon';
+  }
+}
+
 export async function saveTeacherRegistrationCode({ teacherId, contactNumber, registrationCode }) {
-  const cleanCode = (registrationCode || '').trim().toUpperCase();
+  const cleanCode = normalizeRegistrationCode(registrationCode);
   if (!cleanCode) return null;
 
   const packedContact = packTeacherContactAndCode(contactNumber, cleanCode);
 
   if (teacherId && isValidUuid(teacherId)) {
-    try {
-      await supabase
-        .from('teachers')
-        .update({ contact_number: packedContact })
-        .eq('id', teacherId);
-    } catch (err) {
-      console.warn('Could not update teacher registration code in teachers table:', err);
+    const { error: updErr } = await supabase
+      .from('teachers')
+      .update({
+        registration_code: cleanCode,
+        contact_number: packedContact,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', teacherId);
+    if (updErr) {
+      throw new Error(`Failed to save registration code: ${updErr.message}`);
     }
   }
 
@@ -161,10 +186,10 @@ export async function saveTeacherRegistrationCode({ teacherId, contactNumber, re
 
 /**
  * Verifies a Teacher Registration Code entered by a Parent on /signup against Supabase `teachers`
- * and accredited MSWDO teacher records. Works across devices even before the parent logs in.
+ * via the rate-limited `verify_teacher_registration_code` RPC.
  */
 export async function verifyTeacherRegistrationCode(codeInput) {
-  const cleanInput = String(codeInput || '').trim().toUpperCase().replace(/\s+/g, '');
+  const cleanInput = normalizeRegistrationCode(codeInput);
   if (!cleanInput) {
     return {
       valid: false,
@@ -173,10 +198,11 @@ export async function verifyTeacherRegistrationCode(codeInput) {
     };
   }
 
-  // 1. Narrow RPC lookup (anon-safe, no contact_number or teacher list exposed)
+  // 1. Narrow RPC lookup (anon-safe, rate-limited, no teacher list exposed)
   try {
     const { data: rpcRows, error: rpcErr } = await supabase.rpc('verify_teacher_registration_code', {
       p_code: cleanInput,
+      p_client_key: getVerificationClientKey(),
     });
     if (!rpcErr && Array.isArray(rpcRows) && rpcRows[0]) {
       const t = rpcRows[0];
@@ -184,7 +210,9 @@ export async function verifyTeacherRegistrationCode(codeInput) {
         return {
           valid: false,
           reason: t.reason || 'invalid',
-          message: t.message || 'Invalid registration code. Please check with your assigned Day Care Teacher.',
+          message:
+            t.message ||
+            "This code isn't active. Please ask your teacher for the current code, or contact MSWDO.",
         };
       }
       const fallbackCdc = getCdcForBarangay(t.barangay);
@@ -204,31 +232,10 @@ export async function verifyTeacherRegistrationCode(codeInput) {
     console.warn('Supabase teacher code lookup warning:', err);
   }
 
-  // 2. Fallback check against accredited MSWDO teacher baseline list (only if RPC unavailable)
-  for (const t of realTeachersList) {
-    const defaultCode = buildDefaultTeacherCode(t);
-    const shortBrgyCode = t.barangay
-      ? `ELH-${t.barangay.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 7)}`
-      : '';
-    if (defaultCode.toUpperCase() === cleanInput || (shortBrgyCode && shortBrgyCode === cleanInput)) {
-      return {
-        valid: true,
-        reason: 'ok',
-        code: defaultCode,
-        teacherId: t.id,
-        teacherName: t.full_name,
-        barangay: t.barangay,
-        cdcId: null,
-        cdcName: t.cdc_name || `${t.barangay} Child Development Center`,
-        classId: null,
-      };
-    }
-  }
-
   return {
     valid: false,
     reason: 'invalid',
-    message: 'Invalid registration code. Please check the code from your assigned Day Care Teacher.',
+    message: "This code isn't active. Please ask your teacher for the current code, or contact MSWDO.",
   };
 }
 

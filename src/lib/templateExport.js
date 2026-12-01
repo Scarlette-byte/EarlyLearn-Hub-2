@@ -28,6 +28,35 @@ export const OFFICIAL_TEMPLATES = [
   },
 ];
 
+export async function checkReportServiceHealth() {
+  const serviceUrl =
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
+  if (!serviceUrl) {
+    return {
+      available: false,
+      reason: 'VITE_REPORT_SERVICE_URL is not configured in this build.',
+    };
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+  try {
+    const res = await fetch(`${serviceUrl.replace(/\/$/, '')}/health`, {
+      signal: controller?.signal,
+    });
+    if (!res.ok) {
+      return { available: false, reason: `Health check returned HTTP ${res.status}.` };
+    }
+    return { available: true, reason: '' };
+  } catch (err) {
+    return {
+      available: false,
+      reason: err?.message || 'Report service health check timed out or failed CORS.',
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function downloadOfficialTemplate(templateKey, contextLabel = '', filters = {}) {
   const tpl = OFFICIAL_TEMPLATES.find((t) => t.key === templateKey);
   if (!tpl) throw new Error('Unknown template');

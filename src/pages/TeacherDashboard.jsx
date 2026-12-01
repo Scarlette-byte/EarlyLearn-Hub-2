@@ -25,6 +25,7 @@ import {
   getTeacherRegistrationCode,
   saveTeacherRegistrationCode,
   generateNewTeacherCode,
+  normalizeRegistrationCode,
   updateParentApprovalStatus,
   createParentAccountByTeacher,
   parseTeacherContactAndCode,
@@ -280,6 +281,7 @@ useEffect(() => {
 }, [myLearners]);
 const [learnersLoading, setLearnersLoading] = useState(true);
 const [teacherRegCode, setTeacherRegCode] = useState('');
+const [teacherCodeStatus, setTeacherCodeStatus] = useState({ checked: false, active: true, reason: '', dbCode: '' });
 const [codeCopied, setCodeCopied] = useState(false);
 const [codeSaving, setCodeSaving] = useState(false);
 const [learnerActionMsg, setLearnerActionMsg] = useState({ text: '', type: '' });
@@ -3105,6 +3107,58 @@ const handleFileSelected = async (file) => {
 
   // Live synchronization: auto-reload admin-assigned curriculum topics, guides, and modules
   useEffect(() => {
+    if (currentUserId && currentUserId !== 'demo-teacher') {
+      Promise.all([
+        supabase
+          .from('teachers')
+          .select('status, is_active, cdc_id, registration_code')
+          .eq('id', currentUserId)
+          .maybeSingle(),
+        supabase
+          .from('classes')
+          .select('id', { count: 'exact', head: true })
+          .eq('teacher_id', currentUserId)
+          .eq('is_active', true),
+      ])
+        .then(([tRes, cRes]) => {
+          const tRow = tRes.data;
+          if (!tRow) return;
+          const dbCode = normalizeRegistrationCode(tRow.registration_code);
+          if (dbCode && teacherRegCode && dbCode !== normalizeRegistrationCode(teacherRegCode)) {
+            console.error(
+              `[RegCode Mismatch] Dashboard code (${teacherRegCode}) differs from DB registration_code (${dbCode}). Syncing to DB code.`
+            );
+            setTeacherRegCode(tRow.registration_code);
+          } else if (dbCode && !teacherRegCode) {
+            setTeacherRegCode(tRow.registration_code);
+          }
+          if (tRow.status !== 'approved' || tRow.is_active === false) {
+            setTeacherCodeStatus({
+              checked: true,
+              active: false,
+              reason: `Your teacher account status is "${tRow.status || 'inactive'}". Parents cannot use your code until MSWDO approves/reactivates your account.`,
+              dbCode,
+            });
+          } else if (!tRow.cdc_id || (cRes.count || 0) === 0) {
+            setTeacherCodeStatus({
+              checked: true,
+              active: false,
+              reason: 'No active class or CDC is assigned to your account yet. Contact MSWDO so parents can verify your code.',
+              dbCode,
+            });
+          } else if (!dbCode) {
+            setTeacherCodeStatus({
+              checked: true,
+              active: false,
+              reason: 'No registration code is saved in the database yet. Click "New Code" to generate one.',
+              dbCode: '',
+            });
+          } else {
+            setTeacherCodeStatus({ checked: true, active: true, reason: '', dbCode });
+          }
+        })
+        .catch(() => {});
+    }
     setAssignments(getCleanCurriculumAssignments());
     fetchCurriculaFromDb().then(setAssignedGuides).catch(() => setAssignedGuides([]));
 
@@ -4001,6 +4055,11 @@ const handleFileSelected = async (file) => {
               <p className="text-xs text-slate-500 m-0">
                 Share this code with parents so they can register on the Sign Up page, or create a parent account directly below. Parents who register with your code require your approval before accessing their child&apos;s dashboard.
               </p>
+              {teacherCodeStatus.checked && !teacherCodeStatus.active && (
+                <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold">
+                  Code Not Active Yet: {teacherCodeStatus.reason}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
