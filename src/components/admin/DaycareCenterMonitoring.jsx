@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase, barangays } from '../../lib/supabaseClient';
 import { cleanTeacherDisplayName } from '../../lib/curriculumData.js';
+import { checkReportServiceHealth } from '../../lib/templateExport.js';
 import Icon from '../Icons.jsx';
 import Loader from '../ui/Loader.jsx';
 import { EmptyState, feedback } from '../ui/index.js';
@@ -23,6 +24,11 @@ export default function DaycareCenterMonitoring({
   const [selectedCdc, setSelectedCdc] = useState(null);
   const [reportForm, setReportForm] = useState(null); // { id?, monitoring_date, teacher_name, observations, areas_for_improvement, recommendations, saving }
   const [downloadingId, setDownloadingId] = useState(null);
+  const [reportServiceStatus, setReportServiceStatus] = useState({
+    checked: false,
+    available: true,
+    reason: '',
+  });
 
   // Add / Edit / Delete CDC modal
   const [cdcModal, setCdcModal] = useState(null); // { id?, name, center_type, barangay, address, status, permit_number, recognition_status, capacity, saving, error }
@@ -55,6 +61,9 @@ export default function DaycareCenterMonitoring({
 
   useEffect(() => {
     loadData();
+    checkReportServiceHealth().then((res) =>
+      setReportServiceStatus({ checked: true, available: res.available, reason: res.reason })
+    );
   }, [loadData]);
 
   const effectiveCdcs = useMemo(() => {
@@ -245,44 +254,61 @@ export default function DaycareCenterMonitoring({
   async function handleDownloadDocx(report) {
     const serviceUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_REPORT_SERVICE_URL) || '';
-    if (!serviceUrl) {
-      feedback.info({
-        title: 'Report Service Needed',
-        message: 'Start the Python report service (services/reports) and set VITE_REPORT_SERVICE_URL to download .docx files.',
+    if (!serviceUrl || !reportServiceStatus.available) {
+      feedback.error({
+        title: 'Report Downloads Unavailable',
+        message: 'Report downloads are temporarily unavailable. Please try again later or contact the MSWDO.',
+        technicalDetails: reportServiceStatus.reason || 'VITE_REPORT_SERVICE_URL is not set.',
+        showAdminDetails: true,
       });
       return;
     }
     setDownloadingId(report.id);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token;
-      const resp = await fetch(`${serviceUrl.replace(/\/$/, '')}/reports/cdc-monitoring`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          cdc_name: selectedCdc.name,
-          barangay: report.barangay || selectedCdc.barangayName,
-          teacher_name: report.teacher_name,
-          monitoring_date: report.monitoring_date,
-          observations: report.observations,
-          areas_for_improvement: report.areas_for_improvement,
-          recommendations: report.recommendations,
-          format: 'docx',
-        }),
+      await feedback.withLoader(async () => {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        const resp = await fetch(`${serviceUrl.replace(/\/$/, '')}/reports/cdc-monitoring`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            cdc_name: selectedCdc.name,
+            barangay: report.barangay || selectedCdc.barangayName,
+            teacher_name: report.teacher_name,
+            monitoring_date: report.monitoring_date,
+            observations: report.observations,
+            areas_for_improvement: report.areas_for_improvement,
+            recommendations: report.recommendations,
+            format: 'docx',
+          }),
+        });
+        if (!resp.ok) throw new Error(`Report service returned ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `CDC-Monitoring-${selectedCdc.name.replace(/\s+/g, '_')}-${report.monitoring_date}.docx`;
+        a.click();
+        URL.revokeObjectURL(url);
+        await supabase.rpc('log_event', {
+          p_event_type: 'report_exported',
+          p_metadata: {
+            report_id: report.id,
+            template: 'cdc_monitoring',
+            cdc_id: selectedCdc.id,
+          },
+        }).catch(() => {});
       });
-      if (!resp.ok) throw new Error(`Report service returned ${resp.status}`);
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `CDC-Monitoring-${selectedCdc.name.replace(/\s+/g, '_')}-${report.monitoring_date}.docx`;
-      a.click();
-      URL.revokeObjectURL(url);
     } catch (err) {
-      feedback.error({ title: 'Download Failed', message: err.message || 'Could not reach report service.', showAdminDetails: true });
+      feedback.error({
+        title: 'Report Downloads Unavailable',
+        message: 'Report downloads are temporarily unavailable. Please try again later or contact the MSWDO.',
+        technicalDetails: err.message || 'Could not reach report service.',
+        showAdminDetails: true,
+      });
     } finally {
       setDownloadingId(null);
     }
@@ -628,9 +654,17 @@ export default function DaycareCenterMonitoring({
                       <div className="flex gap-1.5">
                         <button
                           type="button"
-                          disabled={downloadingId === rep.id}
+                          disabled={
+                            downloadingId === rep.id ||
+                            (reportServiceStatus.checked && !reportServiceStatus.available)
+                          }
                           onClick={() => handleDownloadDocx(rep)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold border border-emerald-200 cursor-pointer"
+                          title={
+                            reportServiceStatus.checked && !reportServiceStatus.available
+                              ? 'Report downloads are temporarily unavailable. Please try again later or contact the MSWDO.'
+                              : 'Download official monitoring report (.docx)'
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold border border-emerald-200 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                         >
                           {downloadingId === rep.id ? 'Downloading...' : 'Download (.docx)'}
                         </button>
