@@ -7,7 +7,7 @@ import { feedback } from '../components/ui/FeedbackProvider.jsx';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 
-export default function SignUp() {
+export default function SignUp({ embedded = false, isFlipping = false }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const typeParam = searchParams.get('type');
@@ -169,72 +169,35 @@ export default function SignUp() {
   }
 
   if (teacherSubmitted) {
+    const submittedCard = (
+      <div className="p-6 sm:p-8 lg:p-10 text-center space-y-4 min-h-[560px] flex flex-col items-center justify-center bg-ui-surface">
+        <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
+          <UserCheck className="w-7 h-7" />
+        </div>
+        <h1 className="font-baloo text-2xl font-bold text-[#0D2B1E]">Application Submitted</h1>
+        <p className="text-sm text-ui-muted">
+          Your teacher / Child Development Worker account is pending MSWDO approval. You will be notified once an administrator reviews your application.
+        </p>
+        <Link
+          to="/login"
+          className="inline-block w-full py-2.5 rounded-xl bg-[#123B29] text-white font-bold text-sm hover:bg-[#0D2B1E]"
+        >
+          Back to Sign In
+        </Link>
+      </div>
+    );
+    if (embedded) return submittedCard;
     return (
       <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-ui-surface rounded-3xl border border-white/15 p-7 text-center shadow-2xl space-y-4">
-          <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
-            <UserCheck className="w-7 h-7" />
-          </div>
-          <h1 className="font-baloo text-2xl font-bold text-[#0D2B1E]">Application Submitted</h1>
-          <p className="text-sm text-ui-muted">
-            Your teacher / Child Development Worker account is pending MSWDO approval. You will be notified once an administrator reviews your application.
-          </p>
-          <Link
-            to="/login"
-            className="inline-block w-full py-2.5 rounded-xl bg-[#123B29] text-white font-bold text-sm hover:bg-[#0D2B1E]"
-          >
-            Back to Sign In
-          </Link>
+        <div className="max-w-md w-full bg-ui-surface rounded-3xl border border-white/15 shadow-2xl overflow-hidden">
+          {submittedCard}
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex flex-col items-center justify-center p-3 sm:p-6 lg:p-8 relative overflow-x-hidden">
-      <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-        <img
-          src="/login-landscape-bg.png"
-          alt=""
-          className="w-full h-full object-cover object-center"
-        />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/65 via-[#123B29]/50 to-[#1B5139]/60 backdrop-blur-[2px]" />
-      </div>
-
-      <div className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Brand Panel (matches Login.jsx) */}
-        <div className="lg:col-span-5 relative overflow-hidden bg-ui-panel text-white flex flex-col justify-between p-6 sm:p-8 lg:p-10 min-h-[220px] lg:min-h-[560px]">
-          <img
-            src="/login-landscape-bg.png"
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-center"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/85 via-[#123B29]/75 to-[#1B5139]/80"
-          />
-          <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-            <div className="hidden lg:block absolute -right-28 top-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-gradient-to-br from-brand-leaf/45 to-brand-forest-deep/80 shadow-inner" />
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-36 h-36 sm:w-44 sm:h-44 rounded-full bg-gradient-to-tr from-brand-forest-deep via-brand-leaf/60 to-brand-yellow/35 opacity-80 shadow-lg" />
-            <div className="absolute -bottom-16 -left-16 w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-gradient-to-tr from-brand-yellow/25 to-brand-leaf/35" />
-          </div>
-          <div className="relative z-10 space-y-4">
-            <PineappleLogo size={48} showText />
-            <h1 className="font-baloo text-2xl sm:text-3xl font-extrabold leading-tight">
-              EarlyLearn Hub
-            </h1>
-            <p className="text-sm text-white/80 leading-relaxed">
-              Municipality of Manolo Fortich — MSWDO Early Childhood Care &amp; Development Portal.
-            </p>
-          </div>
-          <div className="relative z-10 mt-6 pt-4 border-t border-white/15 text-xs text-white/75">
-            Parent accounts are created first; your child&apos;s details are collected after you sign in and connect with your teacher.
-          </div>
-        </div>
-
-        {/* Right Form Panel */}
-        <div className="lg:col-span-7 p-6 sm:p-8 lg:p-10 bg-ui-surface">
+  const formPanel = (
+    <div className={`${embedded ? 'min-h-[560px]' : 'lg:col-span-7'} p-6 sm:p-8 lg:p-10 bg-ui-surface flex flex-col justify-center`}>
           <div className="mb-5">
             <h2 className="font-baloo text-2xl font-black text-ui-ink">Create Account</h2>
             <p className="text-xs text-ui-muted mt-0.5">Sign up to access EarlyLearn Hub</p>
@@ -421,12 +384,33 @@ export default function SignUp() {
 
           <p className="text-center text-xs text-ui-muted mt-5">
             Already have an account?{' '}
-            <Link to="/login" className="font-bold text-[#123B29] hover:underline">
-              Sign In
+            <Link
+              to="/login"
+              aria-disabled={submitting || isFlipping}
+              onClick={(e) => {
+                if (submitting || isFlipping) e.preventDefault();
+              }}
+              className={`font-bold text-[#123B29] hover:underline ${
+                submitting || isFlipping ? 'pointer-events-none opacity-60' : ''
+              }`}
+            >
+              Log in
             </Link>
           </p>
         </div>
-      </div>
+  );
+
+  return (
+    <>
+      {embedded ? (
+        formPanel
+      ) : (
+        <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex flex-col items-center justify-center p-3 sm:p-6 lg:p-8 relative overflow-x-hidden">
+          <div className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+            <div className="lg:col-span-12">{formPanel}</div>
+          </div>
+        </div>
+      )}
 
       {privacyModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -448,6 +432,6 @@ export default function SignUp() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

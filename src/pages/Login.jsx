@@ -66,7 +66,7 @@ function detectAlertVariant(msg) {
   return 'error';
 }
 
-export default function Login() {
+export default function Login({ embedded = false, isFlipping = false }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -568,101 +568,8 @@ export default function Login() {
     );
   }
 
-  return (
-    <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex flex-col items-center justify-center p-3 sm:p-6 lg:p-8 relative overflow-x-hidden selection:bg-brand-yellow/40 selection:text-ui-ink">
-      {/* Full-Screen Playful Preschool Learning Landscape Background */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-        <img
-          src="/login-landscape-bg.png"
-          alt=""
-          className="w-full h-full object-cover object-center"
-        />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/65 via-[#123B29]/50 to-[#1B5139]/60 backdrop-blur-[2px]" />
-      </div>
-
-      {/* Centered Wide Rounded Card */}
-      <motion.div
-        key={passwordChangeState ? 'forced-password-card' : 'signin-card'}
-        variants={containerVariants}
-        initial="hidden"
-        animate={
-          shakeCount > 0 && !prefersReducedMotion
-            ? {
-                opacity: 1,
-                x: [0, -7, 7, -5, 5, -2, 2, 0],
-                transition: { duration: 0.36 },
-              }
-            : 'visible'
-        }
-        className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12"
-      >
-        {/* ================================================================= */}
-        {/* LEFT HALF: BRAND-GRADIENT PANEL WITH LANDSCAPE BACKGROUND          */}
-        {/* ================================================================= */}
-        <aside
-          aria-label="Program information"
-          className="lg:col-span-6 relative overflow-hidden bg-ui-panel text-white flex flex-col justify-between p-6 sm:p-8 lg:p-10 min-h-[220px] lg:min-h-[560px]"
-        >
-          {/* Playful Preschool Learning Landscape Background + Legible Forest Overlay */}
-          <img
-            src="/login-landscape-bg.png"
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full object-cover object-center"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/85 via-[#123B29]/75 to-[#1B5139]/80"
-          />
-          {/* Overlapping Gradient Circles / Spheres */}
-          <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-            {/* Big circle forming a curved edge into the white half */}
-            <motion.div
-              animate={prefersReducedMotion ? undefined : { y: [0, -10, 0], scale: [1, 1.02, 1] }}
-              transition={{ duration: 10, repeat: Infinity, ease: 'easeInOut' }}
-              className="hidden lg:block absolute -right-28 top-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-gradient-to-br from-brand-leaf/45 to-brand-forest-deep/80 shadow-inner"
-            />
-            {/* Glossy sphere lower center */}
-            <motion.div
-              animate={prefersReducedMotion ? undefined : { y: [0, 12, 0], x: [0, -6, 0] }}
-              transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute bottom-6 left-1/2 -translate-x-1/2 w-36 h-36 sm:w-44 sm:h-44 rounded-full bg-gradient-to-tr from-brand-forest-deep via-brand-leaf/60 to-brand-yellow/35 opacity-80 shadow-lg"
-            />
-            {/* Partial circle bottom-left */}
-            <motion.div
-              animate={prefersReducedMotion ? undefined : { y: [0, -8, 0], x: [0, 6, 0] }}
-              transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute -bottom-16 -left-16 w-48 h-48 sm:w-56 sm:h-56 rounded-full bg-gradient-to-tr from-brand-yellow/25 to-brand-leaf/35"
-            />
-          </div>
-
-          {/* Brand Content */}
-          <div className="relative z-10 space-y-4">
-            <PineappleLogo variant="horizontal" size={42} theme="dark" />
-          </div>
-
-          <div className="relative z-10 space-y-2.5 my-4 lg:my-auto">
-            <h2 className="font-baloo text-3xl sm:text-4xl font-black uppercase tracking-wider text-white m-0 leading-none">
-              WELCOME
-            </h2>
-            <p className="text-xs sm:text-sm font-extrabold uppercase tracking-[0.18em] text-brand-yellow m-0">
-              EarlyLearn Hub
-            </p>
-            <p className="text-xs sm:text-sm text-white/85 leading-relaxed m-0 max-w-sm pt-1">
-              Official digital platform for Child Development Centers, Day Care Teachers, and Parents under the MSWDO Manolo Fortich ECCD program.
-            </p>
-          </div>
-
-          <div className="relative z-10 hidden lg:flex items-center gap-2 text-[11px] text-white/75 font-semibold pt-4 border-t border-white/15">
-            <Icon name="shield" size={14} className="text-brand-yellow shrink-0" />
-            <span>Municipality of Manolo Fortich • MSWDO ECCD</span>
-          </div>
-        </aside>
-
-        {/* ================================================================= */}
-        {/* RIGHT HALF: WHITE FORM PANEL                                       */}
-        {/* ================================================================= */}
-        <main className="lg:col-span-6 bg-ui-surface p-6 sm:p-9 lg:p-10 relative overflow-hidden flex flex-col justify-center">
+  const formContent = (
+    <main className={`${embedded ? 'min-h-[560px]' : 'lg:col-span-6'} bg-ui-surface p-6 sm:p-9 lg:p-10 relative overflow-hidden flex flex-col justify-center`}>
           {/* Partial brand-colored circle in the bottom-right corner */}
           <div
             aria-hidden="true"
@@ -1253,7 +1160,13 @@ export default function Login() {
                     Don&apos;t have an account?{' '}
                     <Link
                       to="/signup"
-                      className="font-extrabold text-[#1B5139] hover:text-[#123B29] no-underline hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-focus"
+                      aria-disabled={loading || isFlipping}
+                      onClick={(e) => {
+                        if (loading || isFlipping) e.preventDefault();
+                      }}
+                      className={`font-extrabold text-[#1B5139] hover:text-[#123B29] no-underline hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-ui-focus ${
+                        loading || isFlipping ? 'pointer-events-none opacity-60' : ''
+                      }`}
                     >
                       Sign Up
                     </Link>
@@ -1263,7 +1176,23 @@ export default function Login() {
             </AnimatePresence>
           </div>
         </main>
-      </motion.div>
+  );
+
+  if (embedded) return formContent;
+
+  return (
+    <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex flex-col items-center justify-center p-3 sm:p-6 lg:p-8 relative overflow-x-hidden selection:bg-brand-yellow/40 selection:text-ui-ink">
+      <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+        <img
+          src="/login-landscape-bg.png"
+          alt=""
+          className="w-full h-full object-cover object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/65 via-[#123B29]/50 to-[#1B5139]/60 backdrop-blur-[2px]" />
+      </div>
+      <div className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        <div className="lg:col-span-12">{formContent}</div>
+      </div>
     </div>
   );
 }
