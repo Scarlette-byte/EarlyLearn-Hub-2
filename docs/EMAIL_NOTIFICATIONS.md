@@ -123,3 +123,26 @@ To avoid breaking fallback options prematurely, the existing **Resend** and **SM
 
 ### What Could Not Be Checked in Sandbox
 - Live Brevo API calls, template rendering in real email clients, webhook delivery, and `npm run build` (blocked by Vite config `EPERM` in Windows sandbox).
+
+---
+
+## 8. Migration 043 & Resend Free-Tier Quick Setup
+
+- **Why Migration 043 Was Added ([043_restore_email_enqueue_in_triggers.sql](file:///C:/earlyLearningHub/EarlyLearn-Hub-2/supabase/migrations/043_restore_email_enqueue_in_triggers.sql)):**
+  - Migration 026 replaced several notification triggers (`trg_notify_assignment_created`, `trg_notify_material_created`, `trg_notify_announcement_created`) without calling `enqueue_notification_email`.
+  - Migration 043 restores best-effort `enqueue_notification_email` calls across assignments, materials, announcements, child link confirmation/rejection (`trg_notify_student_link_decision`), and teacher applications (`trg_notify_teacher_application`), and wraps `enqueue_notification_email` in `EXCEPTION WHEN OTHERS` so email queue errors never block in-app notifications or primary actions.
+
+- **Using Resend (Free Tier — 3,000 emails/month, 100/day):**
+  1. Create a free account at `resend.com`, add & verify your sending domain (or use Resend's onboarding sender for testing to your own verified address), and generate an API key (`re_...`).
+  2. Set Supabase Edge Function secrets:
+     ```powershell
+     supabase secrets set `
+       EMAIL_NOTIFICATIONS_ENABLED=true `
+       EMAIL_PROVIDER=resend `
+       RESEND_API_KEY="re_REPLACE_ME" `
+       EMAIL_FROM="EarlyLearn Hub <noreply@YOUR_VERIFIED_DOMAIN>" `
+       EMAIL_SIGNING_SECRET="REPLACE_WITH_32_CHAR_RANDOM_SECRET" `
+       EMAIL_WEBHOOK_SECRET="REPLACE_WITH_DB_WEBHOOK_SECRET" `
+       APP_ORIGIN="https://your-app-url.vercel.app"
+     ```
+  3. Deploy `send-notification-emails` and `notification-email-preferences` (`supabase functions deploy send-notification-emails notification-email-preferences teacher-approval`), and ensure the `email_outbox` `INSERT` Database Webhook points to `send-notification-emails`.
