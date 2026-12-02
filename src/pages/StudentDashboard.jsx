@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
+import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
 import { CategoryBadge } from '../components/Category3DBadges.jsx';
 import Icon, { resolveCategoryIconKey } from '../components/Icons.jsx';
@@ -51,18 +52,72 @@ export default function StudentDashboard({ profile }) {
   const [emailSettingsOpen, setEmailSettingsOpen] = useState(false);
   const [dbStudentSummary, setDbStudentSummary] = useState(null);
   const [studentSummaryLoading, setStudentSummaryLoading] = useState(true);
+  const [linkedChildren, setLinkedChildren] = useState([]);
+  const [childrenLoading, setChildrenLoading] = useState(true);
 
   useEffect(() => {
-    if (!currentUserId) {
+    let active = true;
+    if (!currentUserId || currentUserId === 'demo-student') {
+      setLinkedChildren([]);
+      setChildrenLoading(false);
+      return;
+    }
+    setChildrenLoading(true);
+    fetchLinkedChildrenForParent(currentUserId)
+      .then((rows) => {
+        if (active) setLinkedChildren(rows);
+      })
+      .catch(() => {
+        if (active) setLinkedChildren([]);
+      })
+      .finally(() => {
+        if (active) setChildrenLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUserId]);
+
+  const selectedChildIdFromUrl = useMemo(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('child') || '';
+  }, [location.search]);
+
+  const selectedChild = useMemo(() => {
+    if (linkedChildren.length === 0) return null;
+    if (selectedChildIdFromUrl) {
+      const found = linkedChildren.find((c) => c.id === selectedChildIdFromUrl);
+      if (found) return found;
+    }
+    return linkedChildren.find((c) => c.is_primary_contact) || linkedChildren[0];
+  }, [linkedChildren, selectedChildIdFromUrl]);
+
+  const handleSelectChild = useCallback(
+    (childId) => {
+      const params = new URLSearchParams(location.search);
+      if (childId) {
+        params.set('child', childId);
+      } else {
+        params.delete('child');
+      }
+      const qs = params.toString();
+      navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
+    },
+    [location.pathname, location.search, navigate]
+  );
+
+  useEffect(() => {
+    const targetStudentId = selectedChild?.id || currentUserId;
+    if (!targetStudentId) {
       setStudentSummaryLoading(false);
       return;
     }
     setStudentSummaryLoading(true);
-    fetchStudentDashboardSummary(currentUserId)
+    fetchStudentDashboardSummary(targetStudentId)
       .then((data) => setDbStudentSummary(data))
       .catch(() => {})
       .finally(() => setStudentSummaryLoading(false));
-  }, [currentUserId]);
+  }, [selectedChild?.id, currentUserId]);
   const [backTarget, setBackTarget] = useState('home');
   const navTab = routeInfo.tabKey;
   const setNavTab = useCallback(
@@ -110,9 +165,8 @@ export default function StudentDashboard({ profile }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const greetingName = useMemo(() => {
-    if (!profile?.full_name) return 'Student Test';
-    return cleanStudentName(profile.full_name) || 'Student Test';
-  }, [profile?.full_name]);
+    return getChildDisplayName(selectedChild, 'Your child');
+  }, [selectedChild]);
 
   const studentBarangay = profile?.barangay || profile?.user_metadata?.barangay || '';
 
@@ -1681,6 +1735,30 @@ export default function StudentDashboard({ profile }) {
       {/* MAIN DASHBOARD CONTENT AREA                              */}
       {/* -------------------------------------------------------- */}
       <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 max-w-[1440px] mx-auto w-full relative z-10">
+        {linkedChildren.length > 1 && (
+          <div className="mb-4 flex items-center justify-end gap-2">
+            <label htmlFor="parent-child-switcher" className="text-xs font-semibold text-[#5B5478]">
+              Viewing child:
+            </label>
+            <select
+              id="parent-child-switcher"
+              value={selectedChild?.id || ''}
+              onChange={(e) => handleSelectChild(e.target.value)}
+              className="rounded-lg border border-[#DCD6E8] bg-white px-3 py-1.5 text-sm font-semibold text-[#231F4A] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
+            >
+              {linkedChildren.map((child) => (
+                <option key={child.id} value={child.id}>
+                  {getChildDisplayName(child, 'Your child')}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {!childrenLoading && linkedChildren.length === 0 && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your child&apos;s record isn&apos;t linked yet. Please contact your teacher or MSWDO.
+          </div>
+        )}
         {/* ======================================================== */}
         {/* VIEW 1: HOME VIEW & PARENT TABS                          */}
         {/* ======================================================== */}
