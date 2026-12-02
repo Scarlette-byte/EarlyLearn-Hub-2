@@ -5,6 +5,7 @@ import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
 import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
+import ParentOnboarding from '../components/ParentOnboarding.jsx';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
 import { CategoryBadge } from '../components/Category3DBadges.jsx';
 import Icon, { resolveCategoryIconKey } from '../components/Icons.jsx';
@@ -55,28 +56,31 @@ export default function StudentDashboard({ profile }) {
   const [linkedChildren, setLinkedChildren] = useState([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
 
-  useEffect(() => {
-    let active = true;
+  const refreshChildren = useCallback(async () => {
     if (!currentUserId || currentUserId === 'demo-student') {
       setLinkedChildren([]);
       setChildrenLoading(false);
       return;
     }
     setChildrenLoading(true);
-    fetchLinkedChildrenForParent(currentUserId)
-      .then((rows) => {
-        if (active) setLinkedChildren(rows);
-      })
-      .catch(() => {
-        if (active) setLinkedChildren([]);
-      })
-      .finally(() => {
-        if (active) setChildrenLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    try {
+      const rows = await fetchLinkedChildrenForParent(currentUserId);
+      setLinkedChildren(rows);
+    } catch {
+      setLinkedChildren([]);
+    } finally {
+      setChildrenLoading(false);
+    }
   }, [currentUserId]);
+
+  useEffect(() => {
+    refreshChildren();
+  }, [refreshChildren]);
+
+  const approvedChildren = useMemo(
+    () => linkedChildren.filter((c) => c.approval_status === 'approved'),
+    [linkedChildren]
+  );
 
   const selectedChildIdFromUrl = useMemo(() => {
     const params = new URLSearchParams(location.search);
@@ -1735,30 +1739,29 @@ export default function StudentDashboard({ profile }) {
       {/* MAIN DASHBOARD CONTENT AREA                              */}
       {/* -------------------------------------------------------- */}
       <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 max-w-[1440px] mx-auto w-full relative z-10">
-        {linkedChildren.length > 1 && (
-          <div className="mb-4 flex items-center justify-end gap-2">
-            <label htmlFor="parent-child-switcher" className="text-xs font-semibold text-[#5B5478]">
-              Viewing child:
-            </label>
-            <select
-              id="parent-child-switcher"
-              value={selectedChild?.id || ''}
-              onChange={(e) => handleSelectChild(e.target.value)}
-              className="rounded-lg border border-[#DCD6E8] bg-white px-3 py-1.5 text-sm font-semibold text-[#231F4A] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
-            >
-              {linkedChildren.map((child) => (
-                <option key={child.id} value={child.id}>
-                  {getChildDisplayName(child, 'Your child')}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {!childrenLoading && linkedChildren.length === 0 && (
-          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Your child&apos;s record isn&apos;t linked yet. Please contact your teacher or MSWDO.
-          </div>
-        )}
+        {!childrenLoading && approvedChildren.length === 0 ? (
+          <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
+        ) : (
+          <>
+            {approvedChildren.length > 1 && (
+              <div className="mb-4 flex items-center justify-end gap-2">
+                <label htmlFor="parent-child-switcher" className="text-xs font-semibold text-[#5B5478]">
+                  Viewing child:
+                </label>
+                <select
+                  id="parent-child-switcher"
+                  value={selectedChild?.id || ''}
+                  onChange={(e) => handleSelectChild(e.target.value)}
+                  className="rounded-lg border border-[#DCD6E8] bg-white px-3 py-1.5 text-sm font-semibold text-[#231F4A] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
+                >
+                  {approvedChildren.map((child) => (
+                    <option key={child.id} value={child.id}>
+                      {getChildDisplayName(child, 'Your child')}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
         {/* ======================================================== */}
         {/* VIEW 1: HOME VIEW & PARENT TABS                          */}
         {/* ======================================================== */}
@@ -4373,6 +4376,8 @@ export default function StudentDashboard({ profile }) {
             </div>
           );
         })()}
+          </>
+        )}
       </main>
     </div>
   );
