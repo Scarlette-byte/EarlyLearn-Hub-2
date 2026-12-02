@@ -62,12 +62,23 @@ export default function Loader({ size = 'md', label, className = '' }) {
 
   // Pause animation when browser tab is hidden, resume when visible
   useEffect(() => {
+    let playPromise = null;
     function onVisibilityChange() {
       const player = playerRef.current;
       if (!player) return;
       try {
-        if (document.hidden) player.pause?.();
-        else if (!reducedMotion) player.play?.();
+        if (document.hidden) {
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise.then(() => player.pause?.()).catch(() => {});
+          } else {
+            player.pause?.();
+          }
+        } else if (!reducedMotion) {
+          const res = player.play?.();
+          if (res && typeof res.catch === 'function') {
+            playPromise = res.catch(() => {});
+          }
+        }
       } catch {}
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
