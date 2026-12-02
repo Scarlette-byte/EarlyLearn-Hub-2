@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   downloadOfficialTemplate,
   exportFormattedReportPdf,
@@ -21,13 +22,32 @@ export default function Reports({
     [userRole]
   );
 
-  const [selectedReportId, setSelectedReportId] = useState(scopedReports[0]?.id || 'class_enrollment');
-  const [schoolYear, setSchoolYear] = useState('2026-2027');
-  const [barangay, setBarangay] = useState('');
-  const [cdcId, setCdcId] = useState('');
-  const [classId, setClassId] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedReportId = searchParams.get('type') || scopedReports[0]?.id || 'class_enrollment';
+  const schoolYear = searchParams.get('sy') || '2026-2027';
+  const barangay = searchParams.get('barangay') || '';
+  const cdcId = searchParams.get('cdc') || '';
+  const classId = searchParams.get('class') || '';
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+
+  const updateReportParams = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (!v || (k === 'sy' && v === '2026-2027')) next.delete(k);
+        else next.set(k, String(v));
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setSelectedReportId = (v) => updateReportParams({ type: v });
+  const setSchoolYear = (v) => updateReportParams({ sy: v });
+  const setBarangay = (v) => updateReportParams({ barangay: v });
+  const setCdcId = (v) => updateReportParams({ cdc: v });
+  const setClassId = (v) => updateReportParams({ class: v });
 
   const activeReport = useMemo(
     () => scopedReports.find((r) => r.id === selectedReportId) || scopedReports[0],
