@@ -2997,7 +2997,7 @@ const handleFileSelected = async (file) => {
     }
     const ok = await feedback.confirm({
       title: 'Generate New Registration Code?',
-      message: 'Your old code will stop working for new parent sign-ups. Already linked parents are not affected.',
+      message: 'Your old code will stop working for new parent sign-ups only. Your existing class roster and already linked parents are not affected.',
       confirmLabel: 'Generate New Code',
     });
     if (!ok) {
@@ -4189,9 +4189,11 @@ const handleFileSelected = async (file) => {
               </div>
             </div>
 
-            {learnersLoading && <p className="text-[13px] text-dash-ink-soft">Loading learners from Supabase...</p>}
+            {learnersLoading && myLearners.length === 0 && (
+              <p className="text-[13px] text-dash-ink-soft">Loading learners from Supabase...</p>
+            )}
 
-            {!learnersLoading && (
+            {(myLearners.length > 0 || !learnersLoading) && (
               <>
                 <div className="overflow-x-auto">
                   <table className={table}>
