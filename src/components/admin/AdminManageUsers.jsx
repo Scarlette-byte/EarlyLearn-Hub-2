@@ -101,11 +101,11 @@ export default function AdminManageUsers({
       const [profRes, tchRes, cdcRes, clsRes, spRes, invRes] = await Promise.all([
         supabase.from('profiles').select('*').order('created_at', { ascending: false }),
         supabase.from('teachers').select('*'),
-        supabase.from('cdcs').select('id, name, center_type, status, barangay_id, barangays(name)').is('deleted_at', null).order('name'),
-        supabase.from('classes').select('id, name, teacher_id, cdc_id, cdcs(id, name, barangays(name))'),
+        supabase.from('child_development_centers').select('id, name, center_type, status, barangay_id, barangays(name)').is('deleted_at', null).order('name'),
+        supabase.from('classes').select('id, name, teacher_id, cdc_id, child_development_centers(id, name, barangays(name))'),
         supabase
           .from('student_parents')
-          .select('parent_id, student:students(id, first_name, middle_name, last_name, cdc_id, cdcs(name), enrollments(status, class:classes(id, name, teacher_id)))'),
+          .select('parent_id, student:students(id, first_name, middle_name, last_name, cdc_id, child_development_centers(name), enrollments(status, class:classes(id, name, teacher_id)))'),
         supabase
           .from('admin_invites')
           .select('id, email, expires_at, used_at, revoked_at, created_at')
