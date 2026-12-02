@@ -3118,6 +3118,9 @@ const handleFileSelected = async (file) => {
     function handleLearnerSync(e) {
       if (
         e.type === 'earlylearn_learners_updated' ||
+        e.type === 'focus' ||
+        (e.type === 'earlylearn_realtime_sync' &&
+          ['students', 'enrollments', 'student_parents'].includes(e?.detail?.table)) ||
         (e.type === 'storage' && e.key === 'earlylearn_registered_learners')
       ) {
         loadMyLearners();
@@ -3126,9 +3129,17 @@ const handleFileSelected = async (file) => {
 
     window.addEventListener('storage', handleLearnerSync);
     window.addEventListener('earlylearn_learners_updated', handleLearnerSync);
+    window.addEventListener('earlylearn_realtime_sync', handleLearnerSync);
+    window.addEventListener('focus', handleLearnerSync);
+    const intervalId = setInterval(() => {
+      if (!document.hidden) loadMyLearners();
+    }, 30000);
     return () => {
+      clearInterval(intervalId);
       window.removeEventListener('storage', handleLearnerSync);
       window.removeEventListener('earlylearn_learners_updated', handleLearnerSync);
+      window.removeEventListener('earlylearn_realtime_sync', handleLearnerSync);
+      window.removeEventListener('focus', handleLearnerSync);
     };
   }, [loadMyLearners]);
 
@@ -4249,8 +4260,8 @@ const handleFileSelected = async (file) => {
                                 </span>
                               )}
                             </td>
-                            <td className={td}>
-                              <div className="flex flex-wrap items-center gap-1.5">
+                            <td className={`${td} whitespace-nowrap`}>
+                              <div className="flex items-center gap-1.5 flex-nowrap">
                                 {isPending && (
                                   <>
                                     <button
@@ -4318,16 +4329,16 @@ const handleFileSelected = async (file) => {
                                     >
                                       Withdraw
                                     </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveTab('child_development')}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                    >
+                                      <Icon name="seedling" size={12} />
+                                      <span>Assess ECCD</span>
+                                    </button>
                                   </>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('child_development')}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1"
-                                >
-                                  <Icon name="seedling" size={12} />
-                                  <span>Assess ECCD</span>
-                                </button>
                               </div>
                             </td>
                           </tr>
