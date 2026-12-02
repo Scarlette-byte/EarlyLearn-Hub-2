@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { LogOut } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import PineappleLogo from './PineappleLogo.jsx';
 import Icon from './Icons.jsx';
 import { feedback } from './ui/index.js';
@@ -35,6 +36,7 @@ export default function DashboardLayout({
   children,
 }) {
   const navigate = useNavigate();
+  useRealtimeSync(true);
   const location = useLocation();
   const navigationType = useNavigationType();
   const prefersReducedMotion = useReducedMotion();
