@@ -752,7 +752,7 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
   if (supabaseClient) {
     try {
       const { data: cdcRows } = await supabaseClient
-        .from('cdcs')
+        .from('child_development_centers')
         .select('id, name, barangay');
       if (Array.isArray(cdcRows) && cdcRows.length > 0) {
         const targetCdcNorm = effectiveCdcName.trim().toLowerCase();
@@ -877,7 +877,7 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
     if (resolvedCdcUuid && cleanName) {
       try {
         await supabaseClient
-          .from('cdcs')
+          .from('child_development_centers')
           .update({ official_teacher_name: cleanName })
           .eq('id', resolvedCdcUuid);
       } catch {
@@ -1076,7 +1076,7 @@ export async function fetchSyncedTeachersList(supabaseClient) {
     try {
       const { data: teachersData } = await supabaseClient
         .from('teachers')
-        .select('id, full_name, barangay, contact_number, email, cdc_id, cdcs(id, name, barangay)')
+        .select('id, full_name, barangay, contact_number, email, cdc_id, child_development_centers(id, name, barangay)')
         .order('full_name');
       if (Array.isArray(teachersData)) {
         teachersData.forEach((t) => {

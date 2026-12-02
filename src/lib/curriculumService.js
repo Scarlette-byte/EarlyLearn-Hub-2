@@ -8,7 +8,7 @@ export async function fetchCurriculaFromDb({ level = null, schoolYear = null } =
   let query = supabase
     .from('curricula')
     .select(
-      'id, title, level, school_year, description, file_path, deleted_at, created_at, topics(id, title, quarter, sort_order), curriculum_guide_assignments(id, curriculum_id, teacher_id, cdc_id, class_id, notes, created_at, teacher:teachers(id, profiles(full_name)), cdc:cdcs(id, name), cls:classes(id, name))'
+      'id, title, level, school_year, description, file_path, deleted_at, created_at, topics(id, title, quarter, sort_order), curriculum_guide_assignments(id, curriculum_id, teacher_id, cdc_id, class_id, notes, created_at, teacher:teachers(id, profiles(full_name)), cdc:child_development_centers(id, name), cls:classes(id, name))'
     )
     .is('deleted_at', null)
     .order('created_at', { ascending: false });
@@ -29,7 +29,7 @@ export async function fetchCurriculumAssignmentTargets() {
       .eq('status', 'approved')
       .order('created_at', { ascending: false }),
     supabase
-      .from('cdcs')
+      .from('child_development_centers')
       .select('id, name, status')
       .is('deleted_at', null)
       .order('name'),

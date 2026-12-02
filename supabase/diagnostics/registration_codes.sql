@@ -46,5 +46,5 @@ SELECT
   ) AS would_pass_verify
 FROM public.teachers t
 JOIN public.profiles p ON p.id = t.id
-LEFT JOIN public.cdcs c ON c.id = t.cdc_id
+LEFT JOIN public.child_development_centers c ON c.id = t.cdc_id
 ORDER BY would_pass_verify ASC, t.status ASC, p.full_name ASC;

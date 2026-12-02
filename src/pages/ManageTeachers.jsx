@@ -124,7 +124,7 @@ export default function ManageTeachers() {
 
   const loadCdcs = useCallback(async () => {
     try {
-      const { data, error } = await supabase.from('cdcs').select('*').order('barangay, name');
+      const { data, error } = await supabase.from('child_development_centers').select('*').order('barangay, name');
       if (!error && data && data.length > 0) {
         const existingNames = new Set(data.map((c) => (c.name || '').toLowerCase()));
         const nonDuplicateBaseline = realCdcsList.filter(
@@ -424,7 +424,7 @@ export default function ManageTeachers() {
     }
 
     setCdcSaving(true);
-    const { error } = await supabase.from('cdcs').insert({
+    const { error } = await supabase.from('child_development_centers').insert({
       name: newCdcName.trim(),
       barangay: newCdcBarangay,
     });

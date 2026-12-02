@@ -124,14 +124,14 @@ Deno.serve(async (req: Request) => {
     if (prof?.role === 'teacher') {
       const { data: tRow } = await supabaseAdmin
         .from('teachers')
-        .select('cdcs(name)')
+        .select('child_development_centers(name)')
         .eq('id', row.user_id)
         .maybeSingle();
       classOrCdcName = (tRow?.cdcs as { name?: string } | null)?.name || '';
     } else if (prof?.role === 'parent') {
       const { data: spRow } = await supabaseAdmin
         .from('student_parents')
-        .select('student:students(cdcs(name))')
+        .select('student:students(child_development_centers(name))')
         .eq('parent_id', row.user_id)
         .limit(1)
         .maybeSingle();

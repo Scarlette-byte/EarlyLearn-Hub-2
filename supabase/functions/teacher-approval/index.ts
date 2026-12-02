@@ -116,7 +116,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: cdcRow } = await supabaseAdmin
-      .from('cdcs')
+      .from('child_development_centers')
       .select('id, name, barangay_id')
       .eq('id', confirmedCdcId)
       .maybeSingle();

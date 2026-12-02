@@ -66,7 +66,7 @@ async def export_cdc_monitoring(
     auth: dict = Depends(verify_supabase_jwt),
 ):
     check_rate_limit(request)
-    cdcs = await fetch_supabase_rows("cdcs", auth["token"])
+    cdcs = await fetch_supabase_rows("child_development_centers", auth["token"])
     learners = await fetch_supabase_rows("students", auth["token"])
 
     selected_cdc = next(
