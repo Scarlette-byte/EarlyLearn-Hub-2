@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { Eye, EyeOff } from 'lucide-react';
 import { supabase, barangays, normalizeAuthIdentifier } from '../lib/supabaseClient';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import {
@@ -15,7 +16,7 @@ import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js'
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import Icon from '../components/Icons.jsx';
 import { PlayfulIcon } from '../components/KidIllustrations.jsx';
-import { feedback } from '../components/ui/index.js';
+import { feedback, Modal } from '../components/ui/index.js';
 import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 
 export default function SignUp() {
@@ -41,6 +42,9 @@ export default function SignUp() {
   const [msg, setMsg] = useState({ text: '', type: '' });
   const [loading, setLoading] = useState(false);
   const [submittedPendingInfo, setSubmittedPendingInfo] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [consentError, setConsentError] = useState(false);
 
   // Load teachers for helper dropdown when barangay is chosen
   useEffect(() => {
@@ -150,7 +154,7 @@ export default function SignUp() {
           password,
           options: {
             data: {
-              full_name: cleanChild,
+              full_name: cleanParent,
               barangay: assignedBarangay,
               contact_number: display,
               email_or_phone: display,
@@ -172,7 +176,11 @@ export default function SignUp() {
     );
 
     if (error) {
-      feedback.error({ title: 'Registration Failed', message: error.message });
+      const rawMsg = String(error.message || '');
+      const friendly = /already registered|already exists/i.test(rawMsg)
+        ? 'This phone number or email is already registered. Please sign in instead or ask your teacher for help.'
+        : rawMsg;
+      feedback.error({ title: 'Registration Failed', message: friendly });
       setLoading(false);
       return;
     }
@@ -192,7 +200,7 @@ export default function SignUp() {
       try {
         await supabase.from('profiles').upsert({
           id: createdUserId,
-          full_name: cleanChild,
+          full_name: cleanParent,
           role: 'student',
           barangay: assignedBarangay,
           cdc_name: assignedCdcName,
@@ -214,6 +222,7 @@ export default function SignUp() {
           p_child_age: childAge,
           p_cdc_id: isValidUuid(assignedCdcId) ? assignedCdcId : null,
           p_class_id: isValidUuid(matchedTeacher.classId) ? matchedTeacher.classId : null,
+          p_registration_code: matchedTeacher.code,
         });
       } catch (normErr) {
         console.warn('Normalized student signup sync note:', normErr);
@@ -589,33 +598,69 @@ export default function SignUp() {
                         >
                           Create Your Password <span className="text-coral">*</span>
                         </label>
-                        <input
-                          id="password"
-                          type="password"
-                          required
-                          minLength={PASSWORD_MIN_LENGTH}
-                          placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-2xl border-2 border-[#E6E6E6] font-nunito text-sm bg-white outline-none transition-colors focus:border-sky-deep"
-                        />
+                        <div className="relative">
+                          <input
+                            id="password"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            minLength={PASSWORD_MIN_LENGTH}
+                            placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            className="w-full px-3.5 py-2.5 pr-11 rounded-2xl border-2 border-[#E6E6E6] font-nunito text-sm bg-white outline-none transition-colors focus:border-sky-deep"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                            className="absolute inset-y-0 right-0 px-3 flex items-center justify-center text-ink-soft hover:text-ink bg-transparent border-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-deep rounded-r-2xl"
+                          >
+                            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                          </button>
+                        </div>
                         <PasswordStrengthMeter
                           password={password}
                           identifiers={[identifier, parentName, childName]}
                         />
 
-                        <label className="mt-3 flex items-start gap-2 text-[11px] text-[#5C4E3C] cursor-pointer select-none">
+                        <label
+                          className={`mt-3 min-h-[44px] p-2.5 rounded-xl border flex items-start gap-3 text-xs text-[#5C4E3C] cursor-pointer select-none transition-colors ${
+                            consentError && !consentAccepted
+                              ? 'border-rose-400 bg-rose-50/70'
+                              : 'border-transparent hover:bg-slate-50'
+                          }`}
+                        >
                           <input
                             type="checkbox"
                             required
                             checked={consentAccepted}
-                            onChange={(e) => setConsentAccepted(e.target.checked)}
-                            className="mt-0.5"
+                            onChange={(e) => {
+                              setConsentAccepted(e.target.checked);
+                              if (e.target.checked) setConsentError(false);
+                            }}
+                            className="w-6 h-6 shrink-0 mt-0.5 rounded border-2 border-[#C8B9A6] accent-brand-forest focus-visible:ring-2 focus-visible:ring-sky-deep cursor-pointer"
                           />
-                          <span>
-                            I accept the <strong>Data Privacy Notice</strong> and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year, and (if I add and verify a notification email) to sharing my email address, first name, role, and class name with Brevo solely to deliver class alerts (unsubscribe anytime).
+                          <span className="leading-relaxed">
+                            I accept the{' '}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setPrivacyModalOpen(true);
+                              }}
+                              className="font-bold text-brand-forest underline bg-transparent border-none p-0 cursor-pointer"
+                            >
+                              Data Privacy Notice
+                            </button>{' '}
+                            and consent to the collection and processing of my child&apos;s enrollment and ECCD records for the current school year.
                           </span>
                         </label>
+                        {consentError && !consentAccepted && (
+                          <p className="text-[11px] font-semibold text-rose-700 m-0 mt-1">
+                            Please accept the Data Privacy Notice to continue.
+                          </p>
+                        )}
 
                         <div className="mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-1.5">
                           <Icon name="lock" size={14} className="mt-0.5 shrink-0 text-amber-700" />
@@ -665,6 +710,25 @@ export default function SignUp() {
                     </div>
                   </main>
                   </div>
+          <Modal
+            open={privacyModalOpen}
+            onClose={() => setPrivacyModalOpen(false)}
+            title="Data Privacy Notice"
+            subtitle="Municipality of Manolo Fortich • MSWDO ECCD"
+            maxWidth="max-w-lg"
+          >
+            <div className="space-y-3 text-xs text-ui-ink leading-relaxed">
+              <p className="m-0">
+                In accordance with the <strong>Data Privacy Act of 2012 (RA 10173)</strong>, the Municipal Social Welfare and Development Office (MSWDO) of Manolo Fortich collects your name, contact number, and your child&apos;s enrollment and ECCD developmental records solely for daycare center enrollment, attendance, and early childhood progress monitoring.
+              </p>
+              <p className="m-0">
+                Your records are protected by role-based access controls and are only visible to you, your child&apos;s assigned Day Care Teacher, and authorized MSWDO administrators.
+              </p>
+              <p className="m-0">
+                If you optionally add and verify a notification email in your profile, your email address, first name, role, and class name are shared with <strong>Brevo</strong> solely to deliver class alerts (you can unsubscribe anytime).
+              </p>
+            </div>
+          </Modal>
                 </div>
                   );
 }
