@@ -8,7 +8,7 @@ const TABLE_TO_KEYS = {
   students: [QUERY_KEYS.students, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
   enrollments: [QUERY_KEYS.enrollments, QUERY_KEYS.students, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary],
   classes: [QUERY_KEYS.classes, QUERY_KEYS.students, QUERY_KEYS.teachers],
-  cdcs: [QUERY_KEYS.cdcs, QUERY_KEYS.adminSummary],
+  child_development_centers: [QUERY_KEYS.cdcs, QUERY_KEYS.adminSummary],
   curricula: [QUERY_KEYS.curricula],
   curriculum_guide_assignments: [QUERY_KEYS.curricula],
   assignments: [QUERY_KEYS.assignments, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
