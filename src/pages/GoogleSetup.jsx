@@ -19,11 +19,21 @@ export default function GoogleSetup() {
   const [loadingCdcs, setLoadingCdcs] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [savedIntent, setSavedIntent] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [teacherSubmitted, setTeacherSubmitted] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
+    let parsedIntent = null;
+    try {
+      const raw = sessionStorage.getItem('earlylearn_signup_intent');
+      if (raw) {
+        parsedIntent = JSON.parse(raw);
+        sessionStorage.removeItem('earlylearn_signup_intent');
+      }
+    } catch {}
+
+    supabase.auth.getUser().then(async ({ data }) => {
       const u = data?.user;
       if (!u) {
         navigate('/login', { replace: true });
@@ -34,8 +44,40 @@ export default function GoogleSetup() {
         navigate(getRoleDashboardPath(role), { replace: true });
         return;
       }
+
+      const googleName = u.user_metadata?.full_name || u.user_metadata?.name || '';
       setUser(u);
-      setFullName(u.user_metadata?.full_name || u.user_metadata?.name || '');
+      setFullName(googleName);
+
+      if (parsedIntent?.account_type === 'parent' && parsedIntent?.privacy_accepted_at && googleName.trim()) {
+        try {
+          await feedback.withLoader(async () => {
+            const { error } = await supabase.rpc('complete_google_signup', {
+              p_account_type: 'parent',
+              p_full_name: googleName.trim(),
+              p_privacy_accepted_at: parsedIntent.privacy_accepted_at,
+            });
+            if (error) throw error;
+            await supabase.auth.refreshSession();
+          }, 'Setting up your account...');
+          navigate('/parent/onboarding', { replace: true });
+          return;
+        } catch (err) {
+          console.error('Auto parent Google setup error:', err);
+          feedback.error({
+            title: 'Setup Interrupted',
+            message: 'We could not finish setting up your account automatically. Please review and try again.',
+          });
+        }
+      }
+
+      if (parsedIntent?.account_type) {
+        setSavedIntent(parsedIntent);
+        setAccountType(parsedIntent.account_type === 'teacher' ? 'teacher' : 'parent');
+        if (parsedIntent.privacy_accepted_at) {
+          setPrivacyAccepted(true);
+        }
+      }
     });
   }, [navigate]);
 
@@ -99,9 +141,10 @@ export default function GoogleSetup() {
         }
       }, 'Setting up your account...');
     } catch (err) {
+      console.error('Google setup error:', err);
       feedback.error({
-        title: 'Setup Failed',
-        message: err?.message || 'Could not finish setting up your account right now. Please try again.',
+        title: 'Setup Interrupted',
+        message: 'Could not finish setting up your account right now. Please try again.',
       });
     } finally {
       setSubmitting(false);
@@ -154,28 +197,30 @@ export default function GoogleSetup() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setAccountType('parent')}
-              className={`p-3.5 rounded-xl border text-left transition ${
-                accountType === 'parent' ? 'border-[#123B29] bg-[#123B29]/5' : 'border-ui-border bg-white'
-              }`}
-            >
-              <Users className="w-4 h-4 text-[#123B29] mb-1" />
-              <div className="font-bold text-xs text-ui-ink">I&apos;m a parent or guardian</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAccountType('teacher')}
-              className={`p-3.5 rounded-xl border text-left transition ${
-                accountType === 'teacher' ? 'border-[#123B29] bg-[#123B29]/5' : 'border-ui-border bg-white'
-              }`}
-            >
-              <UserCheck className="w-4 h-4 text-[#123B29] mb-1" />
-              <div className="font-bold text-xs text-ui-ink">I&apos;m a teacher / CDW</div>
-            </button>
-          </div>
+          {!savedIntent?.account_type && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setAccountType('parent')}
+                className={`p-3.5 rounded-xl border text-left transition ${
+                  accountType === 'parent' ? 'border-[#123B29] bg-[#123B29]/5' : 'border-ui-border bg-white'
+                }`}
+              >
+                <Users className="w-4 h-4 text-[#123B29] mb-1" />
+                <div className="font-bold text-xs text-ui-ink">I&apos;m a parent or guardian</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountType('teacher')}
+                className={`p-3.5 rounded-xl border text-left transition ${
+                  accountType === 'teacher' ? 'border-[#123B29] bg-[#123B29]/5' : 'border-ui-border bg-white'
+                }`}
+              >
+                <UserCheck className="w-4 h-4 text-[#123B29] mb-1" />
+                <div className="font-bold text-xs text-ui-ink">I&apos;m a teacher / CDW</div>
+              </button>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-ui-ink mb-1">Full Name</label>
@@ -247,28 +292,30 @@ export default function GoogleSetup() {
             </div>
           )}
 
-          <label className="flex items-center gap-3 p-3 rounded-xl border border-ui-border bg-ui-bg cursor-pointer min-h-[44px]">
-            <input
-              type="checkbox"
-              checked={privacyAccepted}
-              onChange={(e) => setPrivacyAccepted(e.target.checked)}
-              className="w-6 h-6 rounded border-ui-border text-[#123B29] focus:ring-[#123B29] shrink-0"
-            />
-            <span className="text-xs text-ui-ink">
-              I agree to the{' '}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setPrivacyModalOpen(true);
-                }}
-                className="font-bold text-[#123B29] underline"
-              >
-                Data Privacy Notice
-              </button>
-              .
-            </span>
-          </label>
+          {!savedIntent?.privacy_accepted_at && (
+            <label className="flex items-center gap-3 p-3 rounded-xl border border-ui-border bg-ui-bg cursor-pointer min-h-[44px]">
+              <input
+                type="checkbox"
+                checked={privacyAccepted}
+                onChange={(e) => setPrivacyAccepted(e.target.checked)}
+                className="w-6 h-6 rounded border-ui-border text-[#123B29] focus:ring-[#123B29] shrink-0"
+              />
+              <span className="text-xs text-ui-ink">
+                I agree to the{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setPrivacyModalOpen(true);
+                  }}
+                  className="font-bold text-[#123B29] underline"
+                >
+                  Data Privacy Notice
+                </button>
+                .
+              </span>
+            </label>
+          )}
 
           <button
             type="submit"
