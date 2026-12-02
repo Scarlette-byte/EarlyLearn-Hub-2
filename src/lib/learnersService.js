@@ -697,7 +697,32 @@ export async function updateParentApprovalStatus(learner, newStatus = 'approved'
     console.warn('Error updating learner approval in Supabase learners:', err);
   }
 
-  // 2. Also update `profiles.contact_number` if `unpacked.id` is a user UUID
+  // 2. Update in normalized `students` table
+  const targetStudentId = isValidUuid(unpacked.student_id)
+    ? unpacked.student_id
+    : isValidUuid(unpacked.id)
+      ? unpacked.id
+      : null;
+  if (targetStudentId) {
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const { error: stuErr } = await supabase
+        .from('students')
+        .update({
+          approval_status: newStatus,
+          approved_by: authData?.user?.id || null,
+          approved_at: newStatus === 'approved' ? new Date().toISOString() : null,
+        })
+        .eq('id', targetStudentId);
+      if (stuErr) {
+        console.warn('Error updating student approval_status:', stuErr);
+      }
+    } catch (err) {
+      console.warn('Error updating student approval_status:', err);
+    }
+  }
+
+  // 3. Also update `profiles.contact_number` if `unpacked.id` is a user UUID
   try {
     if (isValidUuid(unpacked.id)) {
       await supabase
@@ -906,6 +931,103 @@ export async function getLearnersForTeacher({ teacherId, teacherName, barangay, 
   const normCdcName = (cdcName || '').trim().toLowerCase();
   const strTeacherId = teacherId ? String(teacherId).trim() : '';
 
+  // 0. Gather from normalized `students` + `student_parents` (no profiles embed on student_parents, no !inner on enrollments)
+  let normalizedStudents = [];
+  if (strTeacherId && isValidUuid(strTeacherId)) {
+    try {
+      let stuQuery = supabase
+        .from('students')
+        .select(
+          `
+          id,
+          first_name,
+          middle_name,
+          last_name,
+          birthdate,
+          cdc_id,
+          approval_status,
+          created_at,
+          barangays(name),
+          child_development_centers(name),
+          enrollments(
+            id,
+            status,
+            classes(id, teacher_id)
+          ),
+          student_parents(
+            parent_id,
+            is_primary_contact
+          )
+        `
+        )
+        .order('created_at', { ascending: false });
+
+      if (cdcId && isValidUuid(cdcId)) {
+        stuQuery = stuQuery.eq('cdc_id', cdcId);
+      }
+
+      const { data: normRows, error: normErr } = await stuQuery;
+
+      if (!normErr && Array.isArray(normRows)) {
+        const parentIds = Array.from(
+          new Set(
+            normRows
+              .flatMap((s) => (s.student_parents || []).map((sp) => sp.parent_id))
+              .filter(Boolean)
+          )
+        );
+        const parentMap = new Map();
+        if (parentIds.length > 0) {
+          const { data: pRows } = await supabase
+            .from('profiles')
+            .select('id, full_name, contact_number')
+            .in('id', parentIds);
+          (pRows || []).forEach((p) => parentMap.set(p.id, p));
+        }
+
+        normalizedStudents = normRows
+          .filter((s) => {
+            const enrolledWithMe = (s.enrollments || []).some(
+              (e) => e?.classes?.teacher_id === strTeacherId
+            );
+            const sameCdc = cdcId && s.cdc_id && String(s.cdc_id) === String(cdcId);
+            return enrolledWithMe || sameCdc;
+          })
+          .map((s) => {
+            const fullName = [s.first_name, s.middle_name, s.last_name]
+              .map((p) => String(p || '').trim())
+              .filter(Boolean)
+              .join(' ');
+            const primaryLink =
+              (s.student_parents || []).find((sp) => sp.is_primary_contact) ||
+              (s.student_parents || [])[0] ||
+              null;
+            const parentProf = primaryLink?.parent_id
+              ? parentMap.get(primaryLink.parent_id)
+              : null;
+            return {
+              id: s.id,
+              student_id: s.id,
+              parent_id: primaryLink?.parent_id || null,
+              full_name: fullName || 'Learner',
+              birthdate: s.birthdate || '',
+              barangay: s.barangays?.name || barangay || '',
+              cdc_id: s.cdc_id || cdcId || null,
+              cdc_name: s.child_development_centers?.name || cdcName || '',
+              parent_name: parentProf?.full_name || '',
+              parent_contact: parentProf?.contact_number || '',
+              teacher_id: strTeacherId,
+              adviser_name: teacherName || '',
+              approval_status: s.approval_status || 'pending',
+              created_at: s.created_at,
+            };
+          });
+      }
+    } catch (err) {
+      console.warn('Error loading normalized students for teacher:', err);
+    }
+  }
+
   // 1. Gather from Supabase `learners` table (Scoped to teacher's CDC / barangay)
   let dbLearners = [];
   try {
@@ -979,9 +1101,10 @@ export async function getLearnersForTeacher({ teacherId, teacherName, barangay, 
   }
 
   // Combine strictly from Supabase sources (never localStorage) for cross-device consistency
-  const combined = [...dbLearners, ...profileLearners];
+  const combined = [...normalizedStudents, ...dbLearners, ...profileLearners];
 
   const seenKeys = new Set();
+  const seenIds = new Set();
   const results = [];
 
   for (const learner of combined) {
@@ -1019,8 +1142,10 @@ export async function getLearnersForTeacher({ teacherId, teacherName, barangay, 
 
     if (matchesTeacherId || matchesAdviser || matchesBarangay || matchesCdc) {
       const dedupKey = lName;
-      if (!seenKeys.has(dedupKey)) {
+      const dedupId = learner.id ? String(learner.id) : null;
+      if (!seenKeys.has(dedupKey) && (!dedupId || !seenIds.has(dedupId))) {
         seenKeys.add(dedupKey);
+        if (dedupId) seenIds.add(dedupId);
         results.push({
           ...learner,
           full_name: cleanedName,
