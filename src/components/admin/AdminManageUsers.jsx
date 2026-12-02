@@ -105,7 +105,7 @@ export default function AdminManageUsers({
         supabase.from('classes').select('id, name, teacher_id, cdc_id, cdcs(id, name, barangays(name))'),
         supabase
           .from('student_parents')
-          .select('parent_id, student:students(id, full_name, cdc_id, enrollments(status, class:classes(id, name, teacher_id)))'),
+          .select('parent_id, student:students(id, first_name, middle_name, last_name, cdc_id, cdcs(name), enrollments(status, class:classes(id, name, teacher_id)))'),
         supabase
           .from('admin_invites')
           .select('id, email, expires_at, used_at, revoked_at, created_at')
@@ -179,9 +179,11 @@ export default function AdminManageUsers({
       const st = row.student;
       const enr = Array.isArray(st?.enrollments) ? st.enrollments[0] : null;
       const teacherId = enr?.class?.teacher_id || null;
+      const childFullName = [st?.first_name, st?.middle_name, st?.last_name].filter(Boolean).join(' ').trim();
       map[row.parent_id] = {
-        childName: st?.full_name || '',
+        childName: childFullName,
         className: enr?.class?.name || '',
+        cdcName: st?.cdcs?.name || '',
         teacherName: teacherId ? profilesById[teacherId]?.full_name || 'Assigned Teacher' : '',
       };
     });

@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Navigate, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
+import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
@@ -39,6 +40,7 @@ const PALETTES = [
 
 export default function StudentDashboard({ profile }) {
   const navigate = useNavigate();
+  useRealtimeSync(true);
   const location = useLocation();
   const navigationType = useNavigationType();
   const invalidRouteNotifiedRef = useRef('');
