@@ -14,7 +14,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
   const [searchParams] = useSearchParams();
   const typeParam = searchParams.get('type');
 
-  const [accountType, setAccountType] = useState(typeParam === 'teacher' ? 'teacher' : 'parent');
+  const [accountType, setAccountType] = useState(typeParam === 'teacher' ? 'teacher' : '');
   const [fullName, setFullName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -89,6 +89,14 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
       feedback.error({
         title: 'Data Privacy Notice',
         message: 'Please accept the Data Privacy Notice to create your account.',
+      });
+      return;
+    }
+
+    if (!accountType) {
+      feedback.error({
+        title: 'Choose Account Type',
+        message: 'Please select whether you are signing up as a Parent or Guardian, or as a Teacher / CDW.',
       });
       return;
     }
@@ -411,10 +419,14 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
             <GoogleAuthButton
               mode="signup"
               disabled={submitting || isFlipping}
-              intent={{
-                account_type: accountType,
-                privacy_accepted_at: privacyAccepted ? new Date().toISOString() : null,
-              }}
+              intent={
+                accountType
+                  ? {
+                      account_type: accountType,
+                      privacy_accepted_at: privacyAccepted ? new Date().toISOString() : null,
+                    }
+                  : null
+              }
             />
           </div>
 
