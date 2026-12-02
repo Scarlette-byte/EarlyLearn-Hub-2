@@ -362,7 +362,7 @@ export async function getTeachersForBarangay(barangay) {
   try {
     const { data: dbTeachers, error } = await supabase
       .from('teachers')
-      .select('id, full_name, barangay, contact_number, email, cdc_id, cdcs(id, name, barangay)')
+      .select('id, full_name, barangay, contact_number, email, cdc_id, child_development_centers(id, name, barangay)')
       .ilike('barangay', barangay);
 
     if (!error && dbTeachers && dbTeachers.length > 0) {
