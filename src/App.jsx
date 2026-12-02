@@ -8,6 +8,7 @@ import TeacherSignUp from './pages/TeacherSignUp.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import EmailAction from './pages/EmailAction.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
+import AuthBookShell from './components/AuthBookShell.jsx';
 import { FeedbackProvider, feedback } from './components/ui/index.js';
 import { LoaderOverlay } from './components/ui/Loader.jsx';
 import { DashboardTabSkeleton } from './components/ui/Skeleton.jsx';
@@ -67,8 +68,8 @@ export default function App() {
       <Suspense fallback={<div className="min-h-screen bg-ui-bg p-6"><DashboardTabSkeleton /></div>}>
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/signup" element={<SignUp />} />
+          <Route path="/login" element={<AuthBookShell mode="login" />} />
+          <Route path="/signup" element={<AuthBookShell mode="signup" />} />
           <Route path="/teacher-signup" element={<Navigate to="/signup?type=teacher" replace />} />
           <Route path="/admin-invite" element={<AdminInviteAccept />} />
           <Route path="/email-action" element={<EmailAction />} />
