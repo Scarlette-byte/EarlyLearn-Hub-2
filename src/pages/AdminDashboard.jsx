@@ -522,6 +522,7 @@ export default function AdminDashboard({ profile }) {
       }
     }
     window.addEventListener('storage', handleSync);
+    window.addEventListener('earlylearn_realtime_sync', handleSync);
     window.addEventListener('earlylearn_learners_updated', handleSync);
     window.addEventListener('earlylearn_assessments_updated', handleSync);
     window.addEventListener('earlylearn_teachers_updated', handleSync);
