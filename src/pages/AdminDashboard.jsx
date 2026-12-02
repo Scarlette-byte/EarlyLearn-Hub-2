@@ -270,15 +270,7 @@ export default function AdminDashboard({ profile }) {
         setUsersMsg({ text: error?.message || 'Failed to load users', type: 'error' });
         return;
       }
-      const cleanData = data.filter((u) => {
-        if (isDummyTeacherAccount(u)) {
-          if (u.id) {
-            supabase.from('profiles').delete().eq('id', u.id).then(() => { }).catch(() => { });
-          }
-          return false;
-        }
-        return true;
-      });
+      const cleanData = data.filter((u) => !isDummyTeacherAccount(u));
       setProfiles(cleanData);
     } catch {
       setProfiles([]);
