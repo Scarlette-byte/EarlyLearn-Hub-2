@@ -101,7 +101,7 @@ Deno.serve(async (req: Request) => {
 
   // Verify CDC exists
   const { data: cdcRow, error: cdcErr } = await supabaseAdmin
-    .from('cdcs')
+    .from('child_development_centers')
     .select('id, name, barangay_id')
     .eq('id', cdcId)
     .maybeSingle();
