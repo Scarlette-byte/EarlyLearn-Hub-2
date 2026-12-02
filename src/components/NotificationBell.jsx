@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient.js';
 import { translateLegacyRoute } from '../lib/routes.js';
@@ -7,7 +7,10 @@ import Icon from './Icons.jsx';
 function resolveNotificationLink(n) {
   const raw = String(n?.link || '').trim();
   const type = String(n?.type || '').toLowerCase();
-  if (type === 'assignment_created' || type.startsWith('submission_')) {
+  if (type === 'topic_posted' || type === 'activity_posted' || type === 'assignment_created') {
+    return '/parent/activities';
+  }
+  if (type.startsWith('submission_')) {
     if (type === 'submission_received') return '/teacher/submissions';
     return '/parent/activities';
   }
@@ -17,8 +20,11 @@ function resolveNotificationLink(n) {
   }
   if (type === 'curriculum_assigned') return '/teacher/assigned-topics';
   if (type === 'parent_pending_approval') return '/teacher/learners';
-  if (type === 'eccd_published') return '/parent/my-child';
+  if (type === 'eccd_published' || type === 'learner_added' || type === 'learner_removed' || type.startsWith('enrollment_')) {
+    return '/parent/my-child';
+  }
   if (type === 'teacher_application') return '/admin/users/teachers';
+  if (type === 'report_generated') return '/admin/reports';
   if (type.startsWith('admin_invite') || type === 'admin_created') return '/admin/users/admins';
 
   if (!raw) return null;
@@ -26,27 +32,81 @@ function resolveNotificationLink(n) {
   return translateLegacyRoute(pathname, search ? `?${search}` : '') || raw;
 }
 
+function getNotificationIcon(type) {
+  const t = String(type || '').toLowerCase();
+  if (t === 'topic_posted' || t === 'activity_posted' || t === 'assignment_created' || t === 'curriculum_assigned') {
+    return { name: 'clipboard', color: 'text-sky-600 bg-sky-50' };
+  }
+  if (t === 'material_uploaded') return { name: 'book', color: 'text-indigo-600 bg-indigo-50' };
+  if (t === 'announcement_posted') return { name: 'megaphone', color: 'text-amber-600 bg-amber-50' };
+  if (t.startsWith('submission_')) return { name: 'clipboard-check', color: 'text-emerald-600 bg-emerald-50' };
+  if (t === 'parent_pending_approval' || t === 'teacher_application') return { name: 'user-plus', color: 'text-amber-600 bg-amber-50' };
+  if (t === 'account_approved' || t === 'enrollment_approved' || t === 'learner_added') return { name: 'check-circle', color: 'text-emerald-600 bg-emerald-50' };
+  if (t === 'account_rejected' || t === 'account_suspended' || t === 'enrollment_rejected' || t === 'learner_removed') {
+    return { name: 'x-circle', color: 'text-rose-600 bg-rose-50' };
+  }
+  if (t === 'report_generated' || t === 'eccd_published') return { name: 'bar-chart', color: 'text-violet-600 bg-violet-50' };
+  return { name: 'bell', color: 'text-slate-600 bg-slate-100' };
+}
+
+function formatRelativeTime(iso) {
+  if (!iso) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} ${hrs === 1 ? 'hour' : 'hours'} ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function isToday(iso) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
 /**
- * NotificationBell: displays unread count badge, dropdown panel,
- * mark-read / mark-all-read actions, and Realtime updates filtered by user_id.
+ * NotificationBell: displays live unread count badge, Today/Earlier grouped panel,
+ * loading skeleton, mark-read / mark-all-read actions, and unobtrusive toast when closed.
  */
 export default function NotificationBell({ userId }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [items, setItems] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [toast, setToast] = useState(null);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (!userId) return;
     let active = true;
 
     async function load() {
-      const { data } = await supabase
-        .from('notifications')
-        .select('id, type, title, body, link, read_at, created_at')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(20);
-      if (active && Array.isArray(data)) setItems(data);
+      setLoading(true);
+      const [{ data }, { count }] = await Promise.all([
+        supabase
+          .from('notifications')
+          .select('id, type, title, body, link, read_at, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(30),
+        supabase
+          .from('notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .is('read_at', null),
+      ]);
+      if (!active) return;
+      if (Array.isArray(data)) setItems(data);
+      if (typeof count === 'number') setUnreadCount(count);
+      setLoading(false);
     }
 
     load();
@@ -57,9 +117,25 @@ export default function NotificationBell({ userId }) {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
         (payload) => {
-          if (payload.new) {
-            setItems((prev) => [payload.new, ...prev].slice(0, 20));
+          if (!payload.new) return;
+          setItems((prev) => {
+            if (prev.some((x) => x.id === payload.new.id)) return prev;
+            return [payload.new, ...prev].slice(0, 30);
+          });
+          if (!payload.new.read_at) {
+            setUnreadCount((c) => c + 1);
           }
+          if (!openRef.current) {
+            setToast(payload.new);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          if (!payload.new) return;
+          setItems((prev) => prev.map((item) => (item.id === payload.new.id ? payload.new : item)));
         }
       )
       .subscribe();
@@ -70,12 +146,27 @@ export default function NotificationBell({ userId }) {
     };
   }, [userId]);
 
-  const unreadCount = items.filter((n) => !n.read_at).length;
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const grouped = useMemo(() => {
+    const today = [];
+    const earlier = [];
+    for (const n of items) {
+      if (isToday(n.created_at)) today.push(n);
+      else earlier.push(n);
+    }
+    return { today, earlier };
+  }, [items]);
 
   async function markRead(n) {
     if (!n.read_at) {
       const now = new Date().toISOString();
       setItems((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: now } : item)));
+      setUnreadCount((c) => Math.max(0, c - 1));
       await supabase.from('notifications').update({ read_at: now }).eq('id', n.id);
     }
     const dest = resolveNotificationLink(n);
@@ -89,6 +180,7 @@ export default function NotificationBell({ userId }) {
     if (!userId || unreadCount === 0) return;
     const now = new Date().toISOString();
     setItems((prev) => prev.map((item) => (item.read_at ? item : { ...item, read_at: now })));
+    setUnreadCount(0);
     await supabase
       .from('notifications')
       .update({ read_at: now })
@@ -96,11 +188,40 @@ export default function NotificationBell({ userId }) {
       .is('read_at', null);
   }
 
+  function renderItem(n) {
+    const iconMeta = getNotificationIcon(n.type);
+    return (
+      <li key={n.id}>
+        <button
+          type="button"
+          onClick={() => markRead(n)}
+          className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer flex items-start gap-2.5 ${
+            n.read_at
+              ? 'bg-white border-transparent hover:bg-slate-50'
+              : 'bg-amber-50/70 border-amber-200 hover:bg-amber-50'
+          }`}
+        >
+          <span className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center ${iconMeta.color}`}>
+            <Icon name={iconMeta.name} size={15} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-bold text-xs text-slate-800 truncate">{n.title}</span>
+            {n.body && <span className="block text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.body}</span>}
+            <span className="block text-[10px] text-slate-400 mt-1">{formatRelativeTime(n.created_at)}</span>
+          </span>
+        </button>
+      </li>
+    );
+  }
+
   return (
     <div className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => !v);
+          setToast(null);
+        }}
         aria-label="Notifications"
         className="relative p-2 rounded-xl bg-white/80 hover:bg-white border border-[#E5DCC9] text-slate-700 cursor-pointer"
       >
@@ -112,8 +233,28 @@ export default function NotificationBell({ userId }) {
         )}
       </button>
 
+      {toast && !open && (
+        <button
+          type="button"
+          onClick={() => {
+            const item = toast;
+            setToast(null);
+            markRead(item);
+          }}
+          className="fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] sm:max-w-xs text-left p-3 rounded-2xl bg-white border border-[#E5DCC9] shadow-lg flex items-start gap-2.5 cursor-pointer"
+        >
+          <span className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center ${getNotificationIcon(toast.type).color}`}>
+            <Icon name={getNotificationIcon(toast.type).name} size={14} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-xs font-bold text-slate-800 truncate">{toast.title}</span>
+            {toast.body && <span className="block text-[11px] text-slate-600 line-clamp-1">{toast.body}</span>}
+          </span>
+        </button>
+      )}
+
       {open && (
-        <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl bg-white border border-[#E5DCC9] shadow-xl z-50 p-3">
+        <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-1.5rem))] max-h-[75vh] overflow-y-auto rounded-2xl bg-white border border-[#E5DCC9] shadow-xl z-50 p-3">
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#F0EBE0]">
             <span className="font-bold text-xs text-slate-800">Notifications</span>
             {unreadCount > 0 && (
@@ -122,32 +263,34 @@ export default function NotificationBell({ userId }) {
                 onClick={markAllRead}
                 className="text-[11px] font-semibold text-sky-700 hover:underline bg-transparent border-none cursor-pointer"
               >
-                Mark all read
+                Mark all as read
               </button>
             )}
           </div>
 
-          {items.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center m-0">No notifications yet.</p>
-          ) : (
-            <ul className="space-y-1.5 m-0 p-0 list-none">
-              {items.map((n) => (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    onClick={() => markRead(n)}
-                    className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
-                      n.read_at
-                        ? 'bg-white border-transparent hover:bg-slate-50'
-                        : 'bg-amber-50/70 border-amber-200 hover:bg-amber-50'
-                    }`}
-                  >
-                    <div className="font-bold text-xs text-slate-800">{n.title}</div>
-                    {n.body && <div className="text-[11px] text-slate-600 mt-0.5">{n.body}</div>}
-                  </button>
-                </li>
+          {loading ? (
+            <div className="space-y-2 py-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 rounded-xl bg-slate-100 animate-pulse" />
               ))}
-            </ul>
+            </div>
+          ) : items.length === 0 ? (
+            <p className="text-xs text-slate-500 py-6 text-center m-0">No notifications yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {grouped.today.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 mb-1">Today</div>
+                  <ul className="space-y-1.5 m-0 p-0 list-none">{grouped.today.map(renderItem)}</ul>
+                </div>
+              )}
+              {grouped.earlier.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1 mb-1">Earlier</div>
+                  <ul className="space-y-1.5 m-0 p-0 list-none">{grouped.earlier.map(renderItem)}</ul>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}
