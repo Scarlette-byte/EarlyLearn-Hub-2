@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, ShieldCheck, Upload, UserCheck, Users } from 'lucide-react';
 import { supabase, normalizeAuthIdentifier } from '../lib/supabaseClient.js';
+import { getEffectiveRole } from '../lib/roles.js';
 import { validatePassword } from '../lib/passwordPolicy.js';
 import { feedback } from '../components/ui/FeedbackProvider.jsx';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
@@ -104,6 +105,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
     try {
       await feedback.withLoader(async () => {
         if (accountType === 'parent') {
+          let sessionData = null;
           const { data, error } = await supabase.auth.signUp({
             email: authEmail,
             password,
@@ -118,11 +120,33 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
           if (error) {
             const msg = String(error.message || '').toLowerCase();
             if (msg.includes('already') || msg.includes('registered')) {
-              throw new Error('An account with this email or mobile number already exists. Please sign in instead.');
+              const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+                email: authEmail,
+                password,
+              });
+              if (!signInErr && signInData?.session && !getEffectiveRole({ user: signInData.user, app_metadata: signInData.user?.app_metadata })) {
+                sessionData = signInData.session;
+              } else {
+                throw new Error('An account with this email or mobile number already exists. Please sign in instead.');
+              }
+            } else {
+              throw error;
             }
-            throw error;
+          } else {
+            sessionData = data?.session || null;
           }
-          if (data?.session) {
+          if (sessionData) {
+            const { error: setupErr } = await supabase.rpc('complete_google_signup', {
+              p_account_type: 'parent',
+              p_full_name: cleanName,
+              p_contact_number: display,
+              p_privacy_accepted_at: new Date().toISOString(),
+            });
+            if (setupErr) {
+              console.error('Parent account setup error:', setupErr);
+              throw new Error('Your login was created, but we could not finish setting up your profile right now. Please try again.');
+            }
+            await supabase.auth.refreshSession();
             navigate('/parent/onboarding', { replace: true });
           } else {
             feedback.info({
@@ -384,7 +408,14 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
           </form>
 
           <div className="mt-4">
-            <GoogleAuthButton mode="signup" disabled={submitting || isFlipping} />
+            <GoogleAuthButton
+              mode="signup"
+              disabled={submitting || isFlipping}
+              intent={{
+                account_type: accountType,
+                privacy_accepted_at: privacyAccepted ? new Date().toISOString() : null,
+              }}
+            />
           </div>
 
           <p className="text-center text-xs text-ui-muted mt-5">
