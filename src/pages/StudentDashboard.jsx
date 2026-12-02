@@ -1646,11 +1646,21 @@ export default function StudentDashboard({ profile }) {
       logoSubtitle="Parent"
       tabs={NAV_ITEMS}
       title={`Hi, ${parentFirstName}!`}
-      subtitle={`Learning with ${childFirstName}`}
+      subtitle="Choose what you'd like to do today"
       avatar={parentInitials}
       roleBadge="Parent"
       userName={cleanStudentName(profile?.full_name || '') || 'Parent'}
       notificationSlot={<NotificationBell userId={currentUserId} />}
+      headerActions={
+        <button
+          type="button"
+          onClick={() => setEmailSettingsOpen(true)}
+          className="min-h-[44px] px-3.5 py-2 rounded-full bg-white hover:bg-[#FAF5EC] text-[#1E3F2B] font-extrabold text-xs border border-[#DCE6DB] shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+        >
+          <Icon name="mail" size={14} />
+          <span className="hidden sm:inline">Email Notifications</span>
+        </button>
+      }
       activeTab={navTab}
       onTabChange={(k) => {
         setView('home');
@@ -1687,39 +1697,7 @@ export default function StudentDashboard({ profile }) {
         {/* VIEW 1: HOME VIEW & PARENT TABS                          */}
         {/* ======================================================== */}
         {view === 'home' && (
-          <div className="space-y-6">
-            {/* 2. WELCOME GREETING SECTION */}
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#FFE0EC] to-[#FFD1DF] border-2 border-white shadow-xs flex items-center justify-center shrink-0">
-                  <PlayfulIcon name="avatar-parent" size={26} blob={false} label="Parent profile" />
-                </div>
-                <div className="text-left">
-                  <h1 className="font-baloo text-xl sm:text-2xl font-black text-[#1E1B4B] m-0 flex items-center gap-1.5">
-                    <span>Hi, {parentFirstName}!</span>
-                    <PlayfulIcon name="sparkles" size={20} blob={false} />
-                  </h1>
-                  <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#F3EEFF] px-3 py-0.5 text-xs font-bold text-[#5B21B6]">
-                    <span>Learning with {childFirstName}</span>
-                  </div>
-                  <p className="text-xs sm:text-[13px] text-[#6B658A] font-semibold m-0 mt-0.5 flex items-center gap-1">
-                    <span>Choose what you&apos;d like to do today</span>
-                    <PlayfulIcon name="hearts" size={16} blob={false} />
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setEmailSettingsOpen(true)}
-                  className="px-3.5 py-2 rounded-full bg-white hover:bg-[#FAF5EC] text-[#1E3F2B] font-extrabold text-xs border border-[#DCE6DB] shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Icon name="mail" size={14} />
-                  <span>Email Notifications</span>
-                </button>
-              </div>
-            </div>
+          <div className="space-y-5">
             <Modal
               open={emailSettingsOpen}
               onClose={() => setEmailSettingsOpen(false)}
@@ -1791,15 +1769,15 @@ export default function StudentDashboard({ profile }) {
                           <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0 truncate">
                             Teacher Announcements ({studentSummaryLoading ? '…' : (dbStudentSummary?.announcements_count ?? announcements.length)})
                           </h3>
-                          <span className="text-xs font-bold text-[#4A594C]">
-                            {announcements[0]?.created_at
-                              ? new Date(announcements[0].created_at).toLocaleDateString('en-US', {
+                          {announcements[0]?.created_at && (
+                            <span className="text-xs font-bold text-[#4A594C]">
+                              {new Date(announcements[0].created_at).toLocaleDateString('en-US', {
                                 month: 'short',
                                 day: 'numeric',
                                 year: 'numeric',
-                              })
-                              : 'Recent Updates'}
-                          </span>
+                              })}
+                            </span>
+                          )}
                         </div>
                       </div>
 
