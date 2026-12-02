@@ -213,8 +213,9 @@ export default function SignUp() {
 
     // 4. Save learner to normalized `students` + `student_parents` + `enrollments` via RPC (plus legacy fallback)
     if (createdUserId) {
+      let syncFailure = null;
       try {
-        await supabase.rpc('sync_parent_signup_to_normalized', {
+        const { error: syncErr } = await supabase.rpc('sync_parent_signup_to_normalized', {
           p_parent_id: createdUserId,
           p_parent_name: cleanParent,
           p_parent_phone: display,
@@ -224,8 +225,37 @@ export default function SignUp() {
           p_class_id: isValidUuid(matchedTeacher.classId) ? matchedTeacher.classId : null,
           p_registration_code: matchedTeacher.code,
         });
+        if (syncErr) syncFailure = syncErr;
       } catch (normErr) {
-        console.warn('Normalized student signup sync note:', normErr);
+        syncFailure = normErr;
+      }
+
+      if (syncFailure) {
+        console.error('Normalized student signup sync failed:', syncFailure);
+        try {
+          await supabase.rpc('log_event', {
+            p_action: 'signup_sync_failed',
+            p_entity_type: 'auth_user',
+            p_entity_id: createdUserId,
+            p_details: {
+              error: syncFailure?.message || String(syncFailure),
+              registration_code: matchedTeacher.code,
+            },
+          });
+        } catch {
+          // Best-effort admin audit log
+        }
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // Ensure no partial session remains active
+        }
+        setLoading(false);
+        setMsg({
+          text: 'Your login was created, but we could not finish linking your child to the teacher/class right now. Please contact MSWDO so an administrator can complete your registration.',
+          type: 'error',
+        });
+        return;
       }
     }
     try {
