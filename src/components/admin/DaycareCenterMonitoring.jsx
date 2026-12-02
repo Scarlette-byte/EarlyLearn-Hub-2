@@ -62,7 +62,7 @@ export default function DaycareCenterMonitoring({
     try {
       const [cdcRes, monRes] = await Promise.all([
         supabase
-          .from('cdcs')
+          .from('child_development_centers')
           .select('id, name, center_type, status, permit_number, recognition_status, capacity, address, deleted_at, barangay_id, barangays(id, name)')
           .is('deleted_at', null)
           .order('name', { ascending: true }),
@@ -175,14 +175,14 @@ export default function DaycareCenterMonitoring({
       };
 
       if (cdcModal.id) {
-        const { error } = await supabase.from('cdcs').update(payload).eq('id', cdcModal.id);
+        const { error } = await supabase.from('child_development_centers').update(payload).eq('id', cdcModal.id);
         if (error) throw error;
         await supabase.rpc('log_event', {
           p_event_type: 'cdc_updated',
           p_metadata: { cdc_id: cdcModal.id, name: payload.name },
         });
       } else {
-        const { error } = await supabase.from('cdcs').insert(payload);
+        const { error } = await supabase.from('child_development_centers').insert(payload);
         if (error) throw error;
         await supabase.rpc('log_event', {
           p_event_type: 'cdc_created',
@@ -211,7 +211,7 @@ export default function DaycareCenterMonitoring({
     setDeleteCdcModal((p) => ({ ...p, loading: true, error: '' }));
     try {
       const { error } = await supabase
-        .from('cdcs')
+        .from('child_development_centers')
         .update({ deleted_at: new Date().toISOString(), status: 'inactive' })
         .eq('id', target.id);
       if (error) throw error;
