@@ -95,7 +95,7 @@ export default function ManageUsers({ currentUser }) {
     try {
       const { data: teachs } = await supabase
         .from('teachers')
-        .select('id, email, contact_number, cdcs(name)');
+        .select('id, email, contact_number, child_development_centers(name)');
       const tMap = {};
       (teachs || []).forEach((t) => {
         tMap[t.id] = t;
