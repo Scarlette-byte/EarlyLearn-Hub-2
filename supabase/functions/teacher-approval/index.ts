@@ -164,6 +164,7 @@ Deno.serve(async (req: Request) => {
         cdc_id: cdcRow.id,
         teacher_id: teacherId,
         name: String(payload.className || `${cdcRow.name} — Class A`).trim(),
+        level: 'Pre-K1',
         school_year: '2026-2027',
         is_active: true,
       });
