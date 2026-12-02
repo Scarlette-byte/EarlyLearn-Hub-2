@@ -16,7 +16,7 @@ export async function fetchBarangaysFromDb() {
 
 export async function fetchCdcsFromDb({ barangayId = null, status = null } = {}) {
   let query = supabase
-    .from('cdcs')
+    .from('child_development_centers')
     .select('id, name, center_type, status, permit_number, permit_issued_at, permit_expires_at, barangay_id, barangays(id, name)')
     .order('name', { ascending: true });
 
@@ -40,7 +40,7 @@ export async function createCdcInDb({
   address = null,
 }) {
   const { data, error } = await supabase
-    .from('cdcs')
+    .from('child_development_centers')
     .insert({
       barangay_id: barangayId,
       barangay: barangayName,
@@ -61,7 +61,7 @@ export async function createCdcInDb({
 
 export async function updateCdcInDb(id, updates) {
   const { data, error } = await supabase
-    .from('cdcs')
+    .from('child_development_centers')
     .update({ ...updates, updated_at: new Date().toISOString() })
     .eq('id', id)
     .select()
