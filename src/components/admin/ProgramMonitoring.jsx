@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase, barangays } from '../../lib/supabaseClient';
 import { feedback } from '../ui/index.js';
 import {
@@ -32,12 +33,35 @@ export default function ProgramMonitoring({
   cdcs = [],
   onVerifyReport,
 }) {
-  const [activeTab, setActiveTab] = useState('all_posts'); // 'all_posts' | 'activities' | 'files' | 'videos' | 'trash' | 'compliance'
-  const [viewLayout, setViewLayout] = useState('table'); // 'table' | 'cards'
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedBarangay, setSelectedBarangay] = useState('');
-  const [selectedLevel, setSelectedLevel] = useState('all');
-  const [selectedStatus, setSelectedStatus] = useState('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'all_posts';
+  const viewLayout = searchParams.get('layout') === 'cards' ? 'cards' : 'table';
+  const searchTerm = searchParams.get('q') || '';
+  const selectedBarangay = searchParams.get('barangay') || '';
+  const selectedLevel = searchParams.get('level') || 'all';
+  const selectedStatus = searchParams.get('status') || 'all';
+
+  const updateMonitoringParams = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (!v || v === 'all' || (k === 'tab' && v === 'all_posts') || (k === 'layout' && v === 'table')) {
+          next.delete(k);
+        } else {
+          next.set(k, String(v));
+        }
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setActiveTab = (v) => updateMonitoringParams({ tab: v });
+  const setViewLayout = (v) => updateMonitoringParams({ layout: v });
+  const setSearchTerm = (v) => updateMonitoringParams({ q: v });
+  const setSelectedBarangay = (v) => updateMonitoringParams({ barangay: v });
+  const setSelectedLevel = (v) => updateMonitoringParams({ level: v });
+  const setSelectedStatus = (v) => updateMonitoringParams({ status: v });
   const [inspectingModule, setInspectingModule] = useState(null);
   const [inspectingMediaUrl, setInspectingMediaUrl] = useState(null);
   const [inspectingMediaLoading, setInspectingMediaLoading] = useState(false);
