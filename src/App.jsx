@@ -69,7 +69,7 @@ export default function App() {
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<SignUp />} />
-          <Route path="/teacher-signup" element={<TeacherSignUp />} />
+          <Route path="/teacher-signup" element={<Navigate to="/signup?type=teacher" replace />} />
           <Route path="/admin-invite" element={<AdminInviteAccept />} />
           <Route path="/email-action" element={<EmailAction />} />
 
