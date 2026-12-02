@@ -18,6 +18,7 @@ export default function ParentOnboarding({ linkedChildren = [], onRefreshChildre
   const [editingName, setEditingName] = useState('');
 
   const pendingChildren = linkedChildren.filter((c) => c.approval_status === 'pending');
+  const rejectedChildren = linkedChildren.filter((c) => c.approval_status === 'rejected');
 
   async function handleVerifyCode(e) {
     e.preventDefault();
@@ -210,9 +211,20 @@ export default function ParentOnboarding({ linkedChildren = [], onRefreshChildre
       {/* Pending Requests */}
       {pendingChildren.length > 0 && (
         <div className="bg-white rounded-2xl border border-amber-200 p-6 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 text-amber-800">
-            <Clock className="w-5 h-5" />
-            <h3 className="font-baloo text-lg font-bold">Waiting for your teacher&apos;s approval</h3>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-amber-800">
+              <Clock className="w-5 h-5" />
+              <h3 className="font-baloo text-lg font-bold">Waiting for your teacher to confirm</h3>
+            </div>
+            {onRefreshChildren && (
+              <button
+                type="button"
+                onClick={onRefreshChildren}
+                className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                Refresh Status
+              </button>
+            )}
           </div>
           <div className="space-y-3">
             {pendingChildren.map((child) => (
@@ -239,7 +251,9 @@ export default function ParentOnboarding({ linkedChildren = [], onRefreshChildre
                 ) : (
                   <div>
                     <div className="font-bold text-sm text-[#1E1B4B]">{getChildDisplayName(child)}</div>
-                    <div className="text-xs text-amber-700 font-semibold">Pending teacher approval</div>
+                    <div className="text-xs text-amber-700 font-semibold">
+                      Waiting for your teacher to confirm {getChildDisplayName(child)}
+                    </div>
                   </div>
                 )}
 
@@ -268,6 +282,19 @@ export default function ParentOnboarding({ linkedChildren = [], onRefreshChildre
           <p className="text-xs text-[#5B5478]">
             Need help? Contact your Day Care Teacher or the Manolo Fortich MSWDO office.
           </p>
+        </div>
+      )}
+
+      {/* Rejected Requests */}
+      {rejectedChildren.length > 0 && (
+        <div className="bg-white rounded-2xl border border-rose-200 p-6 shadow-sm space-y-3">
+          <h3 className="font-baloo text-lg font-bold text-rose-800">Link Request Not Confirmed</h3>
+          {rejectedChildren.map((child) => (
+            <div key={child.id} className="p-3 rounded-xl border border-rose-100 bg-rose-50 text-xs text-rose-900">
+              <span className="font-bold">{getChildDisplayName(child)}:</span>{' '}
+              {child.rejection_reason || 'Your teacher did not confirm this request. Please verify the code and submit again above.'}
+            </div>
+          ))}
         </div>
       )}
     </div>
