@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
 import { cardBox, table, th, td } from '../../lib/ui.js';
 import { feedback } from '../ui/index.js';
@@ -23,7 +24,14 @@ export default function AdminEmailLog() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [rows, setRows] = useState([]);
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const statusFilter = searchParams.get('status') || 'all';
+  const setStatusFilter = (val) => {
+    const next = new URLSearchParams(searchParams);
+    if (!val || val === 'all') next.delete('status');
+    else next.set('status', val);
+    setSearchParams(next, { replace: true });
+  };
   const [bounceUnsubCounts, setBounceUnsubCounts] = useState({ unsubscribed: 0, bouncedOrBlocked: 0 });
   const dailyCap = 250;
 
