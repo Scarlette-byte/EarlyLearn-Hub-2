@@ -604,22 +604,38 @@ export default function StudentDashboard({ profile }) {
     setAnnouncements(merged.slice(0, 6));
   }, [adviserInfo, studentBarangay, profile, currentUserId, greetingName]);
 
-  // --- Load Supabase Materials ---
+  const selectedChildTeacherId = useMemo(() => {
+    const enr = (selectedChild?.enrollments || []).find((e) => e?.status === 'active' && e?.classes?.teacher_id)
+      || (selectedChild?.enrollments || [])[0];
+    return enr?.classes?.teacher_id || profile?.teacher_id || profile?.assigned_teacher_id || null;
+  }, [selectedChild, profile?.teacher_id, profile?.assigned_teacher_id]);
+
+  // --- Load Supabase Materials (Scoped strictly to linked teacher) ---
   const loadDbMaterials = useCallback(async () => {
+    if (!childrenLoading && approvedChildren.length === 0) {
+      setDbMaterials([]);
+      return;
+    }
     try {
-      const { data, error } = await supabase
+      let q = supabase
         .from('materials')
         .select('*, categories(id, name, icon)')
         .eq('status', 'approved')
         .not('title', 'like', '[MSWD_ASSIGNMENT]%')
         .order('created_at', { ascending: false });
+
+      if (selectedChildTeacherId) {
+        q = q.or(`teacher_id.eq.${selectedChildTeacherId},created_by.eq.${selectedChildTeacherId}`);
+      }
+
+      const { data, error } = await q;
       if (!error && data) {
         setDbMaterials(data.filter((m) => isAuthenticSupabaseMaterial(m)));
       }
     } catch {
       // fallback
     }
-  }, []);
+  }, [approvedChildren.length, childrenLoading, selectedChildTeacherId]);
 
   // --- Load Student Submissions from Supabase (Cross-Device Sync) ---
   const loadStudentSubmissions = useCallback(async () => {
@@ -906,23 +922,27 @@ export default function StudentDashboard({ profile }) {
   // 3) Teacher posted it to this specific Student Dashboard (or their CDC class)
   // -------------------------------------------------------------------------
   const teacherActivities = useMemo(() => {
+    if (approvedChildren.length === 0) return [];
     const list = [];
     const seenByTitle = new Map();
 
     const studentTeacherName = (adviserInfo?.adviserName || '').trim().toLowerCase();
     const studentBarangayLower = (studentBarangay || profile?.barangay || '').trim().toLowerCase();
     const studentCdcLower = (adviserInfo?.cdcName || profile?.cdc_name || '').trim().toLowerCase();
-    const studentTeacherId = profile?.teacher_id || profile?.assigned_teacher_id || null;
+    const studentTeacherId = selectedChildTeacherId;
     const studentNameLower = (greetingName || '').trim().toLowerCase();
 
-    // Helper: checks whether an activity belongs to THIS student's teacher/CDC/barangay
+    // Helper: checks whether an activity belongs strictly to THIS student's linked teacher/CDC
     const isActivityForMyTeacher = (mTeacherId, mTeacherName, mCdcName, mBarangay) => {
-      if (!studentTeacherName && !studentBarangayLower && !studentCdcLower && !studentTeacherId) {
-        return true;
+      if (studentTeacherId) {
+        if (mTeacherId && String(studentTeacherId).trim() === String(mTeacherId).trim()) {
+          return true;
+        }
+        return false;
       }
 
-      if (studentTeacherId && mTeacherId && String(studentTeacherId).trim() === String(mTeacherId).trim()) {
-        return true;
+      if (!studentTeacherName && !studentBarangayLower && !studentCdcLower) {
+        return false;
       }
 
       const normModTeacher = (mTeacherName || '').toLowerCase().trim();

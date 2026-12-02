@@ -41,7 +41,12 @@ export async function fetchLinkedChildrenForParent(parentId) {
         enrollments (
           id,
           class_id,
-          status
+          status,
+          classes (
+            id,
+            teacher_id,
+            name
+          )
         )
       )
     `
