@@ -267,7 +267,7 @@ export async function saveCurriculumGuideAssignments({
         p_type: 'curriculum_assigned',
         p_title: 'New Curriculum Guide Assigned',
         p_body: `MSWDO assigned the curriculum guide "${curriculum.title}" (${curriculum.level}) to you.`,
-        p_link: '/teacher-dashboard',
+        p_link: '/teacher/assigned-topics',
       }).catch(() => {})
     )
   );
