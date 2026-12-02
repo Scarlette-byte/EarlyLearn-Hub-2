@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import {
   getTrustedAppMetadata,
@@ -8,7 +8,8 @@ import {
 } from '../lib/roles.js';
 import { getStudentApprovalStatus } from '../lib/learnersService.js';
 import Icon from './Icons.jsx';
-import Loader from './ui/Loader.jsx';
+import { LoaderOverlay } from './ui/Loader.jsx';
+import { feedback } from './ui/index.js';
 
 /**
  * Wraps a dashboard page and guarantees:
@@ -22,6 +23,8 @@ import Loader from './ui/Loader.jsx';
  */
 export default function ProtectedRoute({ allowedRoles, children }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const wrongRoleNotifiedRef = useRef(false);
   const [status, setStatus] = useState('checking'); // checking | ok | must_change_password | wrong_role | pending_approval | rejected_approval | denied | anon
   const [redirectPath, setRedirectPath] = useState('/login');
   const [profile, setProfile] = useState(null);
@@ -179,15 +182,34 @@ export default function ProtectedRoute({ allowedRoles, children }) {
     checkAccess();
   }, [checkAccess]);
 
+  useEffect(() => {
+    if (status === 'wrong_role' && !wrongRoleNotifiedRef.current) {
+      wrongRoleNotifiedRef.current = true;
+      feedback.info({
+        title: 'Redirected to Your Dashboard',
+        message: "You don't have access to that section, so we brought you to your dashboard.",
+      });
+    }
+  }, [status]);
+
   if (status === 'checking') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-ui-bg font-nunito px-4">
-        <Loader size="lg" label="Loading dashboard..." />
+      <div className="min-h-screen bg-ui-bg font-nunito">
+        <LoaderOverlay open />
       </div>
     );
   }
 
-  if (status === 'anon' || status === 'must_change_password' || status === 'denied') {
+  if (status === 'anon') {
+    const requested = `${location.pathname}${location.search || ''}`;
+    const loginUrl =
+      requested && requested !== '/' && requested !== '/login'
+        ? `/login?next=${encodeURIComponent(requested)}`
+        : '/login';
+    return <Navigate to={loginUrl} replace state={{ from: requested }} />;
+  }
+
+  if (status === 'must_change_password' || status === 'denied') {
     return <Navigate to="/login" replace />;
   }
 
