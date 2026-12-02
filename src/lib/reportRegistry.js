@@ -305,15 +305,33 @@ export function exportReportToCsv(filename, columns, rows) {
   URL.revokeObjectURL(url);
 }
 
-export async function logReportExport(supabase, { reportId, format, filters }) {
+export async function logReportExport(supabase, { reportId, title = '', format, filters, rowCount = 0 }) {
   try {
     await supabase.rpc('log_event', {
-      p_action: 'report_export',
-      p_entity_type: 'report',
-      p_entity_id: reportId,
-      p_metadata: { format, filters },
+      p_event_type: 'report_export',
+      p_metadata: { report_id: reportId, format, filters, row_count: rowCount },
     });
   } catch {
     // Non-blocking audit log
+  }
+
+  try {
+    const { data: userData } = await supabase.auth.getUser();
+    const uid = userData?.user?.id;
+    if (!uid) return;
+    await supabase.from('generated_reports').insert({
+      report_type: reportId,
+      title: title || reportId,
+      format,
+      cdc_id: filters?.cdcId || null,
+      class_id: filters?.classId || null,
+      school_year: filters?.schoolYear || null,
+      filters: filters || {},
+      row_count: rowCount,
+      status: 'completed',
+      generated_by: uid,
+    });
+  } catch {
+    // Non-blocking until 025_cross_dashboard_sync_and_reports.sql is applied
   }
 }
