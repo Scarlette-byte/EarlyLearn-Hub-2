@@ -236,27 +236,8 @@ export default function DashboardLayout({
           })}
         </nav>
 
-        {/* Bottom User Card + Sign Out */}
-        <div className="mt-auto p-2.5 border-t border-[#1E3F2B]/15 space-y-2 shrink-0">
-          {/* User Info Row */}
-          <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-2xl bg-white/35">
-            <div className="w-8 h-8 rounded-full bg-[#1E3F2B] text-white flex items-center justify-center text-xs font-extrabold shrink-0">
-              {displayInitials}
-            </div>
-            <div
-              className={`min-w-0 flex-1 transition-opacity duration-150 ${
-                isExpanded || mobileNavOpen ? 'opacity-100' : 'md:opacity-0 md:w-0 md:hidden'
-              }`}
-            >
-              <div className="text-xs font-bold text-[#1E3F2B] truncate">
-                {userName || roleBadge || 'Account'}
-              </div>
-              {userEmail && (
-                <div className="text-[10px] text-[#1E3F2B]/70 truncate">{userEmail}</div>
-              )}
-            </div>
-          </div>
-
+        {/* Bottom Sign Out */}
+        <div className="mt-auto p-2.5 border-t border-[#1E3F2B]/15 shrink-0">
           {/* Sign Out */}
           <button
             type="button"
@@ -299,9 +280,9 @@ export default function DashboardLayout({
           <div className="flex items-center gap-3 shrink-0">
             {headerActions}
             <div className="hidden md:flex items-center">{notificationSlot}</div>
-            <div className="text-right hidden sm:block">
-              <div className="text-xs font-bold text-ui-ink">MSWDO Manolo Fortich</div>
-              <div className="text-[11px] text-ui-ink-muted">Bukidnon, Region X</div>
+            <div className="text-right hidden sm:block min-w-0">
+              <div className="text-xs font-bold text-ui-ink truncate">{userName || 'MSWDO Manolo Fortich'}</div>
+              <div className="text-[11px] text-ui-ink-muted truncate">{userEmail || 'Manolo Fortich, Bukidnon'}</div>
             </div>
             <div className="w-9 h-9 rounded-full bg-[#1E3F2B] text-white flex items-center justify-center text-xs font-extrabold shrink-0">
               {displayInitials}
