@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   downloadOfficialTemplate,
@@ -113,7 +113,14 @@ export default function Reports({
             filters,
           });
         }
-        await logReportExport(supabase, { reportId: activeReport.id, format: 'pdf', filters });
+        await logReportExport(supabase, {
+          reportId: activeReport.id,
+          title: activeReport.title,
+          format: 'pdf',
+          filters,
+          rowCount: rows.length,
+        });
+        loadReportHistory();
       });
     } catch (err) {
       setExportErr(err?.message || 'Unable to generate PDF.');
@@ -125,10 +132,38 @@ export default function Reports({
   const handleExportCsv = async () => {
     if (!activeReport) return;
     await feedback.withLoader(async () => {
-      await logReportExport(supabase, { reportId: activeReport.id, format: 'csv', filters });
+      await logReportExport(supabase, {
+        reportId: activeReport.id,
+        title: activeReport.title,
+        format: 'csv',
+        filters,
+        rowCount: rows.length,
+      });
       exportReportToCsv(`${activeReport.id}_${schoolYear}.csv`, activeReport.columns, rows);
+      loadReportHistory();
     });
   };
+
+  const [reportHistory, setReportHistory] = useState([]);
+  const loadReportHistory = useCallback(async () => {
+    try {
+      const { data } = await supabase
+        .from('generated_reports')
+        .select('id, report_type, title, format, school_year, filters, row_count, status, created_at, generator:profiles(full_name)')
+        .order('created_at', { ascending: false })
+        .limit(25);
+      if (Array.isArray(data)) setReportHistory(data);
+    } catch {
+      // Optional until 025 is applied
+    }
+  }, []);
+
+  useEffect(() => {
+    loadReportHistory();
+    const onSync = () => loadReportHistory();
+    window.addEventListener('earlylearn_realtime_sync', onSync);
+    return () => window.removeEventListener('earlylearn_realtime_sync', onSync);
+  }, [loadReportHistory]);
 
   return (
     <div className="space-y-5 min-w-0">
@@ -295,6 +330,66 @@ export default function Reports({
               keyField={activeReport.columns[0]?.key || 'id'}
             />
           )}
+        </div>
+      )}
+
+      {reportHistory.length > 0 && (
+        <div className="bg-white rounded-2xl border border-[#ece6da] p-5 space-y-3">
+          <div>
+            <h4 className="text-sm font-bold text-[#2b261c] m-0">
+              Generated Report History ({reportHistory.length})
+            </h4>
+            <p className="text-xs text-[#7c725e] m-0 mt-0.5">
+              {userRole === 'admin'
+                ? 'All reports generated across MSWD admins and Day Care Teachers.'
+                : 'Reports you have generated.'}
+            </p>
+          </div>
+          <div className="space-y-2">
+            {reportHistory.map((h) => (
+              <div
+                key={h.id}
+                className="p-3 rounded-xl border border-[#ece6da] bg-[#FAF5EC]/50 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <div className="font-bold text-[#2b261c]">
+                    {h.title} <span className="uppercase font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#ece6da] ml-1">{h.format}</span>
+                  </div>
+                  <div className="text-[11px] text-[#7c725e]">
+                    {new Date(h.created_at).toLocaleString()} • {h.row_count} row(s)
+                    {h.generator?.full_name ? ` • By ${h.generator.full_name}` : ''}
+                    {h.school_year ? ` • SY ${h.school_year}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tpl = scopedReports.find((r) => r.id === h.report_type);
+                    if (!tpl) return;
+                    const histRows = tpl.buildRows(
+                      { learners, cdcs, teachers, assessments, activityReports, classes },
+                      h.filters || {}
+                    );
+                    if (h.format === 'csv') {
+                      exportReportToCsv(`${h.report_type}_${h.school_year || 'report'}.csv`, tpl.columns, histRows);
+                    } else {
+                      exportFormattedReportPdf({
+                        reportTitle: tpl.title,
+                        description: tpl.description,
+                        columns: tpl.columns,
+                        rows: histRows,
+                        filenamePrefix: h.report_type,
+                        filters: h.filters || {},
+                      });
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-brand-forest text-white font-bold border-none cursor-pointer"
+                >
+                  Download Again
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
