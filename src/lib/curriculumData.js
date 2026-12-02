@@ -1106,9 +1106,6 @@ export async function fetchSyncedTeachersList(supabaseClient) {
       if (Array.isArray(profilesData)) {
         profilesData.forEach((prof) => {
           if (isDummyTeacherAccount(prof)) {
-            if (prof.id) {
-              supabaseClient.from('profiles').delete().eq('id', prof.id).then(() => {}).catch(() => {});
-            }
             return;
           }
           applyUpdateToRoster(prof);
