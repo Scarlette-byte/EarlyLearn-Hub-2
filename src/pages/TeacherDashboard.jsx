@@ -3368,10 +3368,7 @@ const handleFileSelected = async (file) => {
       {activeTab === 'overview' && (
         <div className="space-y-5">
           <div className={cardBox}>
-            <h3 className={cardBoxTitle}>
-              Welcome, Teacher {cleanTeacherDisplayName(myFullName || profile?.full_name || '')}!
-            </h3>
-            <p className="text-sm text-[#5c5342]">
+            <p className="text-sm text-[#5c5342] m-0">
               Comply with the topics assigned by MSWD, wait for MSWD approval, and then post approved activities directly to your Student Dashboard.
             </p>
 
@@ -4244,17 +4241,17 @@ const handleFileSelected = async (file) => {
                             <td className={td}>{l.parent_contact || '-'}</td>
                             <td className={td}>
                               {isPending ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">
                                   <Icon name="clock" size={11} />
-                                  <span>Pending Approval</span>
+                                  <span>Pending</span>
                                 </span>
                               ) : isRejected ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
                                   <Icon name="close" size={11} />
                                   <span>Declined</span>
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
                                   <Icon name="check" size={11} />
                                   <span>Approved</span>
                                 </span>
