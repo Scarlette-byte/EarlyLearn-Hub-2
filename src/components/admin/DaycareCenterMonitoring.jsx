@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase, barangays } from '../../lib/supabaseClient';
 import { cleanTeacherDisplayName } from '../../lib/curriculumData.js';
 import { checkReportServiceHealth } from '../../lib/templateExport.js';
@@ -14,14 +15,36 @@ export default function DaycareCenterMonitoring({
   const [dbCdcs, setDbCdcs] = useState([]);
   const [monitoringRows, setMonitoringRows] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  // Filters
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedBarangay, setSelectedBarangay] = useState('ALL');
-  const [selectedStatus, setSelectedStatus] = useState('ALL');
+  // URL-synced Filters & Selected Center
+  const searchTerm = searchParams.get('q') || '';
+  const selectedBarangay = searchParams.get('barangay') || 'ALL';
+  const selectedStatus = searchParams.get('status') || 'ALL';
+  const selectedCdcParam = searchParams.get('cdc') || '';
 
-  // Detail modal (CDC Monitoring Report template)
-  const [selectedCdc, setSelectedCdc] = useState(null);
+  const updateParams = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (!v || v === 'ALL') next.delete(k);
+        else next.set(k, String(v));
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setSearchTerm = (v) => updateParams({ q: v });
+  const setSelectedBarangay = (v) => updateParams({ barangay: v });
+  const setSelectedStatus = (v) => updateParams({ status: v });
+
+  // Detail modal / view (CDC Monitoring Report template)
+  const [selectedCdcState, setSelectedCdcState] = useState(null);
+  const setSelectedCdc = (cdcObj) => {
+    setSelectedCdcState(cdcObj);
+    updateParams({ cdc: cdcObj?.id || '' });
+  };
   const [reportForm, setReportForm] = useState(null); // { id?, monitoring_date, teacher_name, observations, areas_for_improvement, recommendations, saving }
   const [downloadingId, setDownloadingId] = useState(null);
   const [reportServiceStatus, setReportServiceStatus] = useState({
@@ -94,6 +117,14 @@ export default function DaycareCenterMonitoring({
         };
       });
   }, [dbCdcs, cdcs, teachers, learners, monitoringRows]);
+
+  const selectedCdc = useMemo(() => {
+    if (selectedCdcState) return selectedCdcState;
+    if (selectedCdcParam) {
+      return effectiveCdcs.find((c) => String(c.id) === selectedCdcParam) || null;
+    }
+    return null;
+  }, [selectedCdcState, selectedCdcParam, effectiveCdcs]);
 
   const filteredCdcs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
