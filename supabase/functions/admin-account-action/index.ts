@@ -148,7 +148,7 @@ Deno.serve(async (req: Request) => {
         p_type: eventType,
         p_title: nextActive ? 'Administrator Reactivated' : 'Administrator Deactivated',
         p_body: `${targetProfile.full_name} was ${nextActive ? 'reactivated' : 'deactivated'} by ${callerProfile.full_name}. Reason: ${reason}`,
-        p_link: '/admin-dashboard',
+        p_link: '/admin/users/admins',
       });
     }
   }
