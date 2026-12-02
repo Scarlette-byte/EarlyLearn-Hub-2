@@ -3,7 +3,7 @@ import { CheckCircle2, Clock, Plus, Trash2, Edit3, XCircle } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient.js';
 import { verifyTeacherRegistrationCode, normalizeRegistrationCode } from '../lib/learnersService.js';
 import { getChildDisplayName } from '../lib/childNameHelper.js';
-import { feedback } from '../lib/feedback.js';
+import { feedback } from './ui/FeedbackProvider.jsx';
 
 export default function ParentOnboarding({ linkedChildren = [], onRefreshChildren }) {
   const [code, setCode] = useState('');
