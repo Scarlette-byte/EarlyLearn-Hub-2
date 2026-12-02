@@ -200,22 +200,19 @@ export async function verifyTeacherRegistrationCode(codeInput) {
 
   // 1. Narrow RPC lookup (anon-safe, rate-limited, no teacher list exposed)
   try {
-    let { data: rpcRows, error: rpcErr } = await supabase.rpc('verify_teacher_registration_code', {
+    const { data: rpcRows, error: rpcErr } = await supabase.rpc('verify_teacher_registration_code', {
       p_code: cleanInput,
       p_client_key: getVerificationClientKey(),
     });
     if (rpcErr) {
-      console.warn('verify_teacher_registration_code (2-arg) error:', rpcErr.message);
-      const fallbackRes = await supabase.rpc('verify_teacher_registration_code', {
-        p_code: cleanInput,
-      });
-      rpcRows = fallbackRes.data;
-      rpcErr = fallbackRes.error;
+      console.error('verify_teacher_registration_code RPC error:', rpcErr.message || rpcErr);
+      return {
+        valid: false,
+        reason: 'server_error',
+        message: "We couldn't verify the code right now. Please try again in a few minutes or contact MSWDO.",
+      };
     }
-    if (rpcErr) {
-      console.warn('verify_teacher_registration_code RPC error:', rpcErr.message);
-    }
-    if (!rpcErr && Array.isArray(rpcRows) && rpcRows[0]) {
+    if (Array.isArray(rpcRows) && rpcRows[0]) {
       const t = rpcRows[0];
       if (t.valid === false) {
         return {
@@ -240,13 +237,13 @@ export async function verifyTeacherRegistrationCode(codeInput) {
       };
     }
   } catch (err) {
-    console.warn('Supabase teacher code lookup warning:', err);
+    console.error('Supabase teacher code lookup error:', err);
   }
 
   return {
     valid: false,
-    reason: 'invalid',
-    message: "This code isn't active. Please ask your teacher for the current code, or contact MSWDO.",
+    reason: 'server_error',
+    message: "We couldn't verify the code right now. Please try again in a few minutes or contact MSWDO.",
   };
 }
 
