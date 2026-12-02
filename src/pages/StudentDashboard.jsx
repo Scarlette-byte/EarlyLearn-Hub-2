@@ -6,6 +6,7 @@ import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
 import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
 import ParentOnboarding from '../components/ParentOnboarding.jsx';
+import DashboardLayout from '../components/DashboardLayout.jsx';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
 import { CategoryBadge } from '../components/Category3DBadges.jsx';
 import Icon, { resolveCategoryIconKey } from '../components/Icons.jsx';
@@ -42,7 +43,6 @@ const PALETTES = [
 
 export default function StudentDashboard({ profile }) {
   const navigate = useNavigate();
-  useRealtimeSync(true);
   const location = useLocation();
   const navigationType = useNavigationType();
   const invalidRouteNotifiedRef = useRef('');
@@ -1521,17 +1521,17 @@ export default function StudentDashboard({ profile }) {
   }
 
   const NAV_ITEMS = [
-    { key: 'home', label: 'Home', icon: 'home' },
-    { key: 'my_child', label: 'My Child', icon: 'child' },
-    { key: 'activities', label: 'Activities', icon: 'activities' },
-    { key: 'resources', label: 'Resources', icon: 'resources' },
+    { key: 'home', label: 'Home', icon: <Icon name="home" size={16} /> },
+    { key: 'my_child', label: 'My Child', icon: <Icon name="child" size={16} /> },
+    { key: 'activities', label: 'Activities', icon: <Icon name="clipboard-check" size={16} /> },
+    { key: 'resources', label: 'Resources', icon: <Icon name="book" size={16} /> },
     {
       key: 'messages',
       label: 'Announcements',
-      icon: 'messages',
+      icon: <Icon name="megaphone" size={16} />,
       badge: announcements.length > 0 ? announcements.length : null,
     },
-    { key: 'settings', label: 'Settings', icon: 'settings' },
+    { key: 'settings', label: 'Settings', icon: <Icon name="settings" size={16} /> },
   ];
 
   function renderNavIcon(type, isActive) {
@@ -1613,143 +1613,31 @@ export default function StudentDashboard({ profile }) {
     return <Navigate to={`${routeInfo.redirectTo || '/parent/home'}${location.search || ''}`} replace />;
   }
 
+  const parentInitials = useMemo(() => {
+    const clean = cleanStudentName(profile?.full_name || '');
+    const parts = clean ? clean.split(/\s+/).filter(Boolean) : [];
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return 'PA';
+  }, [profile?.full_name]);
+
   return (
-    <div className="min-h-screen font-nunito bg-[#FAF8FE] text-[#231F4A] flex flex-col md:flex-row relative overflow-x-hidden">
-      {/* Soft background pastel glow accents */}
-      <div className="absolute -top-24 -right-24 w-96 h-96 bg-purple-200/30 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-24 -left-24 w-80 h-80 bg-emerald-100/35 rounded-full blur-3xl pointer-events-none" />
-
-      {/* -------------------------------------------------------- */}
-      {/* 1. LEFT SIDEBAR NAVIGATION (Desktop & Laptop)            */}
-      {/* -------------------------------------------------------- */}
-      <aside className="hidden md:flex md:w-56 lg:w-60 xl:w-64 shrink-0 bg-white border-r border-[#ECE7F4] flex-col justify-between p-5 h-[100dvh] sticky top-0 z-30 shadow-xs overflow-hidden">
-        <div className="w-full min-w-0">
-          {/* Logo: EarlyLearn Hub Official Pineapple Brand Identity */}
-          <div
-            onClick={() => {
-              setNavTab('home');
-              if (view !== 'home') setView('home');
-            }}
-            className="flex flex-col items-center justify-center p-2 cursor-pointer hover:opacity-90 transition-opacity w-full overflow-hidden"
-          >
-            <PineappleLogo variant="vertical" size={54} subtitle="LGU Manolo Fortich" />
-          </div>
-
-          {/* Navigation Menu Links */}
-          <nav className="mt-8 space-y-1.5">
-            {NAV_ITEMS.map((item) => {
-              const isActive = view === 'home' && navTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => {
-                    setNavTab(item.key);
-                    if (view !== 'home') setView('home');
-                  }}
-                  className={`w-full py-3 px-4 rounded-2xl font-baloo font-bold text-sm flex items-center justify-between transition-all cursor-pointer ${isActive
-                      ? 'bg-[#7C5CE9] text-white shadow-xs font-black'
-                      : 'text-[#5C5874] hover:bg-[#F3EFFC] hover:text-[#231F4A]'
-                    }`}
-                >
-                  <div className="flex items-center gap-3.5">
-                    {renderNavIcon(item.icon, isActive)}
-                    <span>{item.label}</span>
-                  </div>
-                  {item.badge ? (
-                    <span
-                      className={`text-[10.5px] font-black px-2 py-0.5 rounded-full ${isActive ? 'bg-white text-[#7C5CE9]' : 'bg-[#FFE4E6] text-[#E11D48]'
-                        }`}
-                    >
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Sidebar Bottom Doodles: Paper Plane & Pastel Green Hill */}
-        <div className="relative pt-6 overflow-hidden">
-          <div className="relative flex items-center justify-end pr-3 pb-2 text-[#9A93B5]">
-            <svg className="w-16 h-8 overflow-visible" viewBox="0 0 70 30" fill="none">
-              <path d="M5 25 C 20 20, 35 10, 55 15" stroke="#B8B2D1" strokeWidth="1.5" strokeDasharray="3 3" />
-            </svg>
-            <span className="-rotate-12 transform">
-              <PlayfulIcon name="paper-plane" size={18} blob={false} />
-            </span>
-          </div>
-          <div className="h-10 bg-gradient-to-r from-[#D7F5DF] to-[#E8F8EC] rounded-t-3xl border-t border-[#C7ECD1]/60 w-full" />
-        </div>
-      </aside>
-
-      {/* -------------------------------------------------------- */}
-      {/* MOBILE TOP NAVIGATION BAR (< md)                         */}
-      {/* -------------------------------------------------------- */}
-      <header className="md:hidden bg-white/95 backdrop-blur-xs border-b border-[#ECE7F4] px-4 py-3 sticky top-0 z-40 flex items-center justify-between gap-2 shadow-2xs min-w-0">
-        <div
-          onClick={() => {
-            setNavTab('home');
-            if (view !== 'home') setView('home');
-          }}
-          className="flex items-center gap-2 cursor-pointer min-w-0 flex-1 overflow-hidden"
-        >
-          <PineappleLogo variant="horizontal" size={30} subtitle="LGU Manolo Fortich" />
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => setMobileNavOpen(!mobileNavOpen)}
-            className="p-2 rounded-xl bg-[#F3EFFC] text-[#7C5CE9] font-bold text-xs flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <span>{NAV_ITEMS.find((n) => n.key === navTab)?.label || 'Menu'}</span>
-            <Icon name="chevron-right" className={`w-3.5 h-3.5 transition-transform ${mobileNavOpen ? '-rotate-90' : 'rotate-90'}`} />
-          </button>
-          <button
-            onClick={handleLogout}
-            className="p-2 rounded-xl border border-purple-100 text-rose-600 hover:bg-rose-50 text-xs font-bold shrink-0 flex items-center justify-center"
-            title="Log Out"
-            aria-label="Log Out"
-          >
-            <PlayfulIcon name="logout" size={16} blob={false} />
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile Dropdown Nav Menu */}
-      {mobileNavOpen && (
-        <div className="md:hidden bg-white border-b border-[#ECE7F4] p-3 space-y-1 shadow-soft sticky top-[57px] z-40">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.key}
-              onClick={() => {
-                setNavTab(item.key);
-                if (view !== 'home') setView('home');
-                setMobileNavOpen(false);
-              }}
-              className={`w-full py-2.5 px-3 rounded-xl font-baloo font-bold text-xs flex items-center justify-between cursor-pointer ${navTab === item.key
-                  ? 'bg-[#7C5CE9] text-white font-black'
-                  : 'text-[#5C5874] hover:bg-[#F3EFFC]'
-                }`}
-            >
-              <div className="flex items-center gap-2.5">
-                {renderNavIcon(item.icon, navTab === item.key)}
-                <span>{item.label}</span>
-              </div>
-              {item.badge ? (
-                <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                  {item.badge}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* -------------------------------------------------------- */}
-      {/* MAIN DASHBOARD CONTENT AREA                              */}
-      {/* -------------------------------------------------------- */}
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 pb-24 md:pb-7 max-w-[1440px] mx-auto w-full relative z-10">
+    <DashboardLayout
+      logoSubtitle="Parent"
+      tabs={NAV_ITEMS}
+      title={`Hi, ${parentFirstName}!`}
+      subtitle={`Learning with ${childFirstName}`}
+      avatar={parentInitials}
+      roleBadge="Parent"
+      userName={cleanStudentName(profile?.full_name || '') || 'Parent'}
+      notificationSlot={<NotificationBell userId={currentUserId} />}
+      activeTab={navTab}
+      onTabChange={(k) => {
+        setView('home');
+        setNavTab(k);
+      }}
+    >
+      <div className="pb-20 md:pb-0">
         {!childrenLoading && approvedChildren.length === 0 ? (
           <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
         ) : (
@@ -1800,23 +1688,13 @@ export default function StudentDashboard({ profile }) {
               </div>
 
               <div className="flex items-center gap-2 ml-auto">
-                <NotificationBell userId={currentUserId} />
                 <button
                   type="button"
                   onClick={() => setEmailSettingsOpen(true)}
-                  className="px-3.5 py-2 rounded-full bg-white hover:bg-purple-50 text-[#473E85] font-extrabold text-xs border border-purple-100 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 rounded-full bg-white hover:bg-[#FAF5EC] text-[#1E3F2B] font-extrabold text-xs border border-[#DCE6DB] shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Icon name="mail" size={14} />
-                  <span>Email Alerts</span>
-                </button>
-                <button
-                  onClick={handleLogout}
-                  className="px-4 py-2 rounded-full bg-white hover:bg-rose-50 text-[#473E85] hover:text-rose-600 font-extrabold text-xs border border-purple-100 shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
-                  </svg>
-                  <span>Log Out</span>
+                  <span>Email Notifications</span>
                 </button>
               </div>
             </div>
@@ -1864,24 +1742,34 @@ export default function StudentDashboard({ profile }) {
                       </div>
                     </div>
 
-                    {/* Cute floating hearts doodle */}
-                    <div className="select-none opacity-80 hidden sm:block shrink-0 animate-pulse pl-2">
-                      <PlayfulIcon name="heart" size={28} blob={false} />
+                    {/* Child Link Status Badge */}
+                    <div className="shrink-0">
+                      <span
+                        className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${
+                          selectedChild?.approval_status === 'approved'
+                            ? 'bg-[#DCEBDD] text-[#1E3F2B]'
+                            : 'bg-[#FFF6DD] text-[#7A5600]'
+                        }`}
+                      >
+                        {selectedChild?.approval_status === 'approved'
+                          ? 'Approved'
+                          : 'Waiting for teacher approval'}
+                      </span>
                     </div>
                   </div>
 
                   {/* 2. TEACHER ANNOUNCEMENTS CARD */}
-                  <div className="bg-[#EEF5FF] rounded-[26px] p-5 border border-[#DCE9FA] shadow-2xs relative space-y-3">
+                  <div className="bg-[#FAF5EC] rounded-[26px] p-5 border border-[#E5DCC9] shadow-2xs relative space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-2xl bg-[#D6E6FF] flex items-center justify-center shrink-0 shadow-xs">
+                        <div className="w-11 h-11 rounded-2xl bg-[#E8F1E7] flex items-center justify-center shrink-0 shadow-xs">
                           <PlayfulIcon name="megaphone" size={24} blob={false} label="Teacher announcements" />
                         </div>
                         <div className="min-w-0">
-                          <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E293B] m-0 truncate">
+                          <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0 truncate">
                             Teacher Announcements ({studentSummaryLoading ? '…' : (dbStudentSummary?.announcements_count ?? announcements.length)})
                           </h3>
-                          <span className="text-xs font-bold text-[#64748B]">
+                          <span className="text-xs font-bold text-[#4A594C]">
                             {announcements[0]?.created_at
                               ? new Date(announcements[0].created_at).toLocaleDateString('en-US', {
                                 month: 'short',
@@ -1893,14 +1781,16 @@ export default function StudentDashboard({ profile }) {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setNavTab('messages')}
-                        className="px-3.5 py-1.5 rounded-full bg-white hover:bg-blue-50 text-[#3B82F6] font-extrabold text-xs border border-blue-100 shadow-2xs transition-colors cursor-pointer flex items-center gap-1 shrink-0"
-                      >
-                        <span>View All</span>
-                        <span>&rarr;</span>
-                      </button>
+                      {announcements.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setNavTab('messages')}
+                          className="min-h-[44px] px-3.5 py-1.5 rounded-full bg-white hover:bg-[#E8F1E7] text-[#1E3F2B] font-extrabold text-xs border border-[#DCE6DB] shadow-2xs transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                        >
+                          <span>View All</span>
+                          <span>&rarr;</span>
+                        </button>
+                      )}
                     </div>
 
                     {announcements.length > 0 ? (
@@ -1932,13 +1822,13 @@ export default function StudentDashboard({ profile }) {
                     </div>
 
                     {/* Segmented Capsule Sub-Tabs */}
-                    <div className="flex items-center gap-1.5 p-1 bg-[#F1EEF9] rounded-full">
+                    <div className="flex items-center gap-1.5 p-1 bg-[#F2EDE2] rounded-full">
                       <button
                         type="button"
                         onClick={() => setActivityTab('teacher')}
-                        className={`flex-1 py-1.5 px-3 sm:px-4 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${activityTab === 'teacher'
-                            ? 'bg-[#5B3EBD] text-white shadow-xs'
-                            : 'text-[#6B658A] hover:text-[#2D2A3E]'
+                        className={`flex-1 min-h-[44px] py-1.5 px-3 sm:px-4 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${activityTab === 'teacher'
+                            ? 'bg-[#1E3F2B] text-white shadow-xs'
+                            : 'text-[#4A594C] hover:text-[#1E3F2B]'
                           }`}
                       >
                         <Icon name="cloud" className="w-3.5 h-3.5 shrink-0" />
@@ -1947,9 +1837,9 @@ export default function StudentDashboard({ profile }) {
                       <button
                         type="button"
                         onClick={() => setActivityTab('student_uploads')}
-                        className={`flex-1 py-1.5 px-3 sm:px-4 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${activityTab === 'student_uploads'
-                            ? 'bg-[#5B3EBD] text-white shadow-xs'
-                            : 'text-[#6B658A] hover:text-[#2D2A3E]'
+                        className={`flex-1 min-h-[44px] py-1.5 px-3 sm:px-4 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${activityTab === 'student_uploads'
+                            ? 'bg-[#1E3F2B] text-white shadow-xs'
+                            : 'text-[#4A594C] hover:text-[#1E3F2B]'
                           }`}
                       >
                         <Icon name="check-circle" className="w-3.5 h-3.5 shrink-0" />
@@ -1961,15 +1851,15 @@ export default function StudentDashboard({ profile }) {
                     {activityTab === 'teacher' && (
                       <div>
                         {teacherActivities.length === 0 ? (
-                          <div className="p-7 rounded-[22px] bg-[#FAF8FE] border border-[#EDE8F5] text-center space-y-2">
+                          <div className="p-6 rounded-[22px] bg-[#FAF5EC] border border-[#E5DCC9] text-center space-y-2">
                             <div className="flex justify-center">
                               <PlayfulIcon name="balloon" size={28} label="No activities yet" />
                             </div>
-                            <div className="font-baloo font-bold text-base text-[#2D2A3E]">
-                              No Teacher Activities at the Moment
+                            <div className="font-baloo font-bold text-base text-[#1E3F2B]">
+                              No Teacher Activities Yet
                             </div>
-                            <p className="text-xs text-[#7A748A] max-w-sm mx-auto m-0">
-                              Your teacher hasn&apos;t uploaded any activities yet. You can submit your own drawings or practice worksheets using the button above!
+                            <p className="text-sm text-[#4A594C] max-w-sm mx-auto m-0">
+                              Your teacher hasn&apos;t posted any activities yet. Notifications will let you know when new work is ready.
                             </p>
                           </div>
                         ) : (
@@ -2200,49 +2090,59 @@ export default function StudentDashboard({ profile }) {
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <PlayfulIcon name="star" size={20} />
-                        <h3 className="font-baloo text-base sm:text-lg font-black text-[#2D2A3E] m-0">
+                        <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0">
                           My Child&apos;s Progress
                         </h3>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setNavTab('my_child')}
-                        className="text-xs font-bold text-[#7C5CE9] hover:bg-[#F3EEFF] px-3 py-1 rounded-full border border-purple-100 transition-colors cursor-pointer flex items-center gap-1 shrink-0"
-                      >
-                        <span>View Details</span>
-                        <span>&rarr;</span>
-                      </button>
+                      {totalTasksCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setNavTab('my_child')}
+                          className="min-h-[44px] text-xs font-bold text-[#1E3F2B] hover:bg-[#E8F1E7] px-3 py-1 rounded-full border border-[#DCE6DB] transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                        >
+                          <span>View Details</span>
+                          <span>&rarr;</span>
+                        </button>
+                      )}
                     </div>
 
-                    {/* Progress Bar & Percentage */}
-                    <div className="flex items-center gap-3">
-                      <div className="flex-1 h-3.5 bg-[#EDE8F5] rounded-full overflow-hidden p-0.5">
-                        <div
-                          className="h-full bg-gradient-to-r from-[#8B6DF7] to-[#7C5CE9] rounded-full transition-all duration-500"
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                      <span className="font-baloo font-black text-xl text-[#2D2A3E] shrink-0">
-                        {progressPct}%
-                      </span>
-                    </div>
+                    {totalTasksCount === 0 ? (
+                      <p className="text-sm text-[#4A594C] m-0 py-2">
+                        No activities yet. We&apos;ll let you know when your teacher posts one.
+                      </p>
+                    ) : (
+                      <>
+                        {/* Progress Bar & Percentage */}
+                        <div className="flex items-center gap-3">
+                          <div className="flex-1 h-3.5 bg-[#E5DCC9] rounded-full overflow-hidden p-0.5">
+                            <div
+                              className="h-full bg-[#1E3F2B] rounded-full transition-all duration-500"
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                          <span className="font-baloo font-black text-xl text-[#1E3F2B] shrink-0">
+                            {progressPct}%
+                          </span>
+                        </div>
 
-                    {/* Completion count */}
-                    <div className="flex items-center gap-2 text-xs sm:text-[13px] font-bold text-[#554D69]">
-                      <PlayfulIcon name="trophy" size={18} blob={false} />
-                      <span>
-                        {totalCompletedCount} of {totalTasksCount} activities completed!
-                      </span>
-                    </div>
+                        {/* Completion count */}
+                        <div className="flex items-center gap-2 text-sm font-bold text-[#4A594C]">
+                          <PlayfulIcon name="trophy" size={18} blob={false} />
+                          <span>
+                            {totalCompletedCount} of {totalTasksCount} activities completed!
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
-                  {/* 2. EXPLORE & LEARN (2x2 PASTEL GRID) */}
-                  <div className="bg-[#FFFDF9] rounded-[26px] p-5 sm:p-6 border border-[#F5EEDD] shadow-2xs space-y-4">
+                  {/* 2. EXPLORE & LEARN (2x2 TOKENIZED GRID) */}
+                  <div className="bg-[#FFFDF9] rounded-[26px] p-5 sm:p-6 border border-[#E5DCC9] shadow-2xs space-y-4">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <PlayfulIcon name="book-open" size={20} />
-                        <h3 className="font-baloo text-base sm:text-lg font-black text-[#2D2A3E] m-0">
+                        <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0">
                           Explore &amp; Learn
                         </h3>
                       </div>
@@ -2250,29 +2150,29 @@ export default function StudentDashboard({ profile }) {
                       <button
                         type="button"
                         onClick={() => setNavTab('resources')}
-                        className="text-xs font-extrabold text-[#E11D48] bg-[#FFF0F4] hover:bg-rose-100 px-3 py-1 rounded-full border border-pink-100 transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                        className="min-h-[44px] text-xs font-extrabold text-[#1E3F2B] bg-[#E8F1E7] hover:bg-[#DCEBDD] px-3 py-1 rounded-full border border-[#C8DBC6] transition-colors cursor-pointer flex items-center gap-1 shrink-0"
                       >
-                        <span>6 Topics</span>
+                        <span>Browse all 6 topics</span>
                         <span>&rarr;</span>
                       </button>
                     </div>
 
-                    {/* 2x2 Grid matching reference design */}
-                    <div className="grid grid-cols-2 gap-3.5">
+                    {/* 2x2 Grid with unified tokenized treatment */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       {/* Topic 1: Alphabet */}
                       <button
                         type="button"
                         onClick={() => openCategory(categories.find((c) => c.id === 'cat-alphabet') || categories[0])}
-                        className="bg-[#FFF0F4] border border-[#FFE0EA] hover:border-[#FBCFD8] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.02] shadow-2xs group cursor-pointer"
+                        className="min-h-[44px] bg-[#FDECE2] border border-[#F5D0BC] hover:border-[#D96B27] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3F2B] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.01] shadow-2xs group cursor-pointer"
                       >
-                        <div className="font-baloo font-black text-3xl sm:text-4xl bg-gradient-to-br from-[#FF4D6D] to-[#C9184A] bg-clip-text text-transparent">
+                        <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center font-baloo font-black text-xl text-[#B54B0D]">
                           Aa
                         </div>
                         <div className="mt-3">
-                          <h5 className="font-baloo font-black text-base text-[#2D2A3E] m-0">Alphabet</h5>
-                          <p className="text-[11px] text-[#7A748A] font-bold m-0 mt-0.5">Let&apos;s learn letters!</p>
+                          <h5 className="font-baloo font-black text-base text-[#1E3F2B] m-0">Alphabet</h5>
+                          <p className="text-sm text-[#4A594C] font-semibold m-0 mt-0.5">Let&apos;s learn letters!</p>
                         </div>
-                        <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#2D2A3E] group-hover:bg-[#7C5CE9] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
+                        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#1E3F2B] group-hover:bg-[#1E3F2B] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
                           &rarr;
                         </div>
                       </button>
@@ -2281,18 +2181,16 @@ export default function StudentDashboard({ profile }) {
                       <button
                         type="button"
                         onClick={() => openCategory(categories.find((c) => c.id === 'cat-numbers') || categories[1])}
-                        className="bg-[#EFF6FF] border border-[#DBEAFE] hover:border-[#BFDBFE] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.02] shadow-2xs group cursor-pointer"
+                        className="min-h-[44px] bg-[#FAF5EC] border border-[#E5DCC9] hover:border-[#1E3F2B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3F2B] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.01] shadow-2xs group cursor-pointer"
                       >
-                        <div className="font-baloo font-black text-2xl sm:text-3xl flex items-center gap-1 tracking-tight">
-                          <span className="text-[#F97316]">1</span>
-                          <span className="text-[#EAB308]">2</span>
-                          <span className="text-[#22C55E]">3</span>
+                        <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center font-baloo font-black text-lg text-[#1E3F2B]">
+                          123
                         </div>
                         <div className="mt-3">
-                          <h5 className="font-baloo font-black text-base text-[#2D2A3E] m-0">Numbers</h5>
-                          <p className="text-[11px] text-[#7A748A] font-bold m-0 mt-0.5">Count and learn!</p>
+                          <h5 className="font-baloo font-black text-base text-[#1E3F2B] m-0">Numbers</h5>
+                          <p className="text-sm text-[#4A594C] font-semibold m-0 mt-0.5">Count and learn!</p>
                         </div>
-                        <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#2D2A3E] group-hover:bg-[#7C5CE9] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
+                        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#1E3F2B] group-hover:bg-[#1E3F2B] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
                           &rarr;
                         </div>
                       </button>
@@ -2301,16 +2199,16 @@ export default function StudentDashboard({ profile }) {
                       <button
                         type="button"
                         onClick={() => openCategory(categories.find((c) => c.id === 'cat-colors') || categories[2])}
-                        className="bg-[#F0FDF4] border border-[#DCFCE7] hover:border-[#BBF7D0] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.02] shadow-2xs group cursor-pointer"
+                        className="min-h-[44px] bg-[#E8F1E7] border border-[#C8DBC6] hover:border-[#1E3F2B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3F2B] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.01] shadow-2xs group cursor-pointer"
                       >
-                        <div>
-                          <PlayfulIcon name="palette" size={32} blob={false} label="Colors" />
+                        <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center">
+                          <PlayfulIcon name="palette" size={24} blob={false} label="Colors" />
                         </div>
                         <div className="mt-3">
-                          <h5 className="font-baloo font-black text-base text-[#2D2A3E] m-0">Colors</h5>
-                          <p className="text-[11px] text-[#7A748A] font-bold m-0 mt-0.5">Discover colors!</p>
+                          <h5 className="font-baloo font-black text-base text-[#1E3F2B] m-0">Colors</h5>
+                          <p className="text-sm text-[#4A594C] font-semibold m-0 mt-0.5">Discover colors!</p>
                         </div>
-                        <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#2D2A3E] group-hover:bg-[#7C5CE9] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
+                        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#1E3F2B] group-hover:bg-[#1E3F2B] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
                           &rarr;
                         </div>
                       </button>
@@ -2319,18 +2217,16 @@ export default function StudentDashboard({ profile }) {
                       <button
                         type="button"
                         onClick={() => openCategory(categories.find((c) => c.id === 'cat-shapes') || categories[3])}
-                        className="bg-[#F5F3FF] border border-[#EDE9FE] hover:border-[#DDD6FE] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.02] shadow-2xs group cursor-pointer"
+                        className="min-h-[44px] bg-[#FFF6DD] border border-[#EFE0B5] hover:border-[#D96B27] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3F2B] rounded-[22px] p-4 flex flex-col justify-between text-left transition-all hover:scale-[1.01] shadow-2xs group cursor-pointer"
                       >
-                        <div className="flex items-center gap-1">
-                          <KidIllustration name="shape-triangle" className="w-7 h-7" />
-                          <KidIllustration name="shape-circle" className="w-7 h-7" />
-                          <KidIllustration name="shape-square" className="w-7 h-7" />
+                        <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center">
+                          <KidIllustration name="shape-triangle" className="w-6 h-6" />
                         </div>
                         <div className="mt-3">
-                          <h5 className="font-baloo font-black text-base text-[#2D2A3E] m-0">Shapes</h5>
-                          <p className="text-[11px] text-[#7A748A] font-bold m-0 mt-0.5">Find the shapes!</p>
+                          <h5 className="font-baloo font-black text-base text-[#1E3F2B] m-0">Shapes</h5>
+                          <p className="text-sm text-[#4A594C] font-semibold m-0 mt-0.5">Find the shapes!</p>
                         </div>
-                        <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#2D2A3E] group-hover:bg-[#7C5CE9] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
+                        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-xs font-bold text-[#1E3F2B] group-hover:bg-[#1E3F2B] group-hover:text-white transition-colors self-end mt-2 shadow-2xs">
                           &rarr;
                         </div>
                       </button>
@@ -4392,20 +4288,20 @@ export default function StudentDashboard({ profile }) {
         })()}
           </>
         )}
-      </main>
+      </div>
 
       {/* Mobile Bottom Navigation Bar (44px+ tap targets, safe-area respected) */}
       <nav
         aria-label="Parent mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#ECE7F4] pb-[env(safe-area-inset-bottom)] shadow-lg"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#DCE6DB] pb-[env(safe-area-inset-bottom)] shadow-lg"
       >
         <div className="grid grid-cols-5">
           {[
             { key: 'home', label: 'Home' },
             { key: 'activities', label: 'Activities' },
-            { key: 'announcements', label: 'Updates' },
-            { key: 'progress', label: 'Progress' },
-            { key: 'profile', label: 'Profile' },
+            { key: 'messages', label: 'Updates' },
+            { key: 'resources', label: 'Resources' },
+            { key: 'settings', label: 'Settings' },
           ].map((item) => {
             const active = navTab === item.key;
             return (
@@ -4417,7 +4313,7 @@ export default function StudentDashboard({ profile }) {
                   setNavTab(item.key);
                 }}
                 className={`min-h-[48px] flex flex-col items-center justify-center text-[11px] font-bold transition ${
-                  active ? 'text-[#7C3AED] bg-[#F5F0FF]' : 'text-[#5B5478]'
+                  active ? 'text-[#1E3F2B] bg-[#E8F1E7]' : 'text-[#5C6B5E]'
                 }`}
               >
                 <span>{item.label}</span>
@@ -4426,6 +4322,6 @@ export default function StudentDashboard({ profile }) {
           })}
         </div>
       </nav>
-    </div>
+    </DashboardLayout>
   );
 }
