@@ -119,7 +119,7 @@ export default function GoogleSetup() {
         if (accountType === 'teacher' && proofFile && user?.id) {
           const ext = proofFile.name.split('.').pop() || 'pdf';
           const path = `pending/${user.id}_${Date.now()}.${ext}`;
-          await supabase.storage.from('teacher-appointments').upload(path, proofFile, { upsert: false });
+          await supabase.storage.from('teacher-proofs').upload(path, proofFile, { upsert: false });
         }
 
         const { error } = await supabase.rpc('complete_google_signup', {
@@ -144,7 +144,7 @@ export default function GoogleSetup() {
       console.error('Google setup error:', err);
       feedback.error({
         title: 'Setup Interrupted',
-        message: 'Could not finish setting up your account right now. Please try again.',
+        message: err?.message || 'Could not finish setting up your account right now. Please try again.',
       });
     } finally {
       setSubmitting(false);
