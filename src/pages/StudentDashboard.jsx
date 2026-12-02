@@ -168,9 +168,18 @@ export default function StudentDashboard({ profile }) {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
+  const parentFirstName = useMemo(() => {
+    const clean = cleanStudentName(profile?.full_name || '');
+    return clean ? clean.split(/\s+/)[0] : 'Parent';
+  }, [profile?.full_name]);
+
   const greetingName = useMemo(() => {
     return getChildDisplayName(selectedChild, 'Your child');
   }, [selectedChild]);
+
+  const childFirstName = useMemo(() => {
+    return greetingName === 'Your child' ? 'Your child' : greetingName.split(/\s+/)[0];
+  }, [greetingName]);
 
   const studentBarangay = profile?.barangay || profile?.user_metadata?.barangay || '';
 
@@ -421,8 +430,10 @@ export default function StudentDashboard({ profile }) {
   const [dbMaterials, setDbMaterials] = useState([]);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    navigate('/login');
+    await feedback.withLoader(async () => {
+      await supabase.auth.signOut();
+      navigate('/login', { replace: true });
+    }, 'Signing out...');
   }
 
   // --- Load Announcements from Supabase & LocalStorage (Filtered for this Student / Class) ---
@@ -1611,7 +1622,7 @@ export default function StudentDashboard({ profile }) {
       {/* -------------------------------------------------------- */}
       {/* 1. LEFT SIDEBAR NAVIGATION (Desktop & Laptop)            */}
       {/* -------------------------------------------------------- */}
-      <aside className="hidden md:flex md:w-56 lg:w-60 xl:w-64 shrink-0 bg-white border-r border-[#ECE7F4] flex-col justify-between p-5 min-h-screen sticky top-0 z-30 shadow-xs overflow-x-hidden">
+      <aside className="hidden md:flex md:w-56 lg:w-60 xl:w-64 shrink-0 bg-white border-r border-[#ECE7F4] flex-col justify-between p-5 h-[100dvh] sticky top-0 z-30 shadow-xs overflow-hidden">
         <div className="w-full min-w-0">
           {/* Logo: EarlyLearn Hub Official Pineapple Brand Identity */}
           <div
@@ -1738,7 +1749,7 @@ export default function StudentDashboard({ profile }) {
       {/* -------------------------------------------------------- */}
       {/* MAIN DASHBOARD CONTENT AREA                              */}
       {/* -------------------------------------------------------- */}
-      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 max-w-[1440px] mx-auto w-full relative z-10">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-7 pb-24 md:pb-7 max-w-[1440px] mx-auto w-full relative z-10">
         {!childrenLoading && approvedChildren.length === 0 ? (
           <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
         ) : (
@@ -1775,9 +1786,12 @@ export default function StudentDashboard({ profile }) {
                 </div>
                 <div className="text-left">
                   <h1 className="font-baloo text-xl sm:text-2xl font-black text-[#1E1B4B] m-0 flex items-center gap-1.5">
-                    <span>Hi, {greetingName}!</span>
+                    <span>Hi, {parentFirstName}!</span>
                     <PlayfulIcon name="sparkles" size={20} blob={false} />
                   </h1>
+                  <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#F3EEFF] px-3 py-0.5 text-xs font-bold text-[#5B21B6]">
+                    <span>Learning with {childFirstName}</span>
+                  </div>
                   <p className="text-xs sm:text-[13px] text-[#6B658A] font-semibold m-0 mt-0.5 flex items-center gap-1">
                     <span>Choose what you&apos;d like to do today</span>
                     <PlayfulIcon name="hearts" size={16} blob={false} />
@@ -4379,6 +4393,39 @@ export default function StudentDashboard({ profile }) {
           </>
         )}
       </main>
+
+      {/* Mobile Bottom Navigation Bar (44px+ tap targets, safe-area respected) */}
+      <nav
+        aria-label="Parent mobile navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#ECE7F4] pb-[env(safe-area-inset-bottom)] shadow-lg"
+      >
+        <div className="grid grid-cols-5">
+          {[
+            { key: 'home', label: 'Home' },
+            { key: 'activities', label: 'Activities' },
+            { key: 'announcements', label: 'Updates' },
+            { key: 'progress', label: 'Progress' },
+            { key: 'profile', label: 'Profile' },
+          ].map((item) => {
+            const active = navTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  setView('home');
+                  setNavTab(item.key);
+                }}
+                className={`min-h-[48px] flex flex-col items-center justify-center text-[11px] font-bold transition ${
+                  active ? 'text-[#7C3AED] bg-[#F5F0FF]' : 'text-[#5B5478]'
+                }`}
+              >
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 }
