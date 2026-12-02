@@ -21,6 +21,7 @@ import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
 import Loader from '../components/ui/Loader.jsx';
+import GoogleAuthButton from '../components/GoogleAuthButton.jsx';
 
 async function checkMustChangePassword(user, effectiveRole) {
   if (!user) return false;
@@ -1151,6 +1152,10 @@ export default function Login({ embedded = false, isFlipping = false }) {
                     </motion.div>
 
                   </form>
+
+                  <div className="mt-4">
+                    <GoogleAuthButton mode="login" disabled={loading || isFlipping} />
+                  </div>
 
                   {/* Don't have an account? Sign Up */}
                   <motion.div
