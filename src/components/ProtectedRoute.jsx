@@ -59,7 +59,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
     const effectiveRole = getEffectiveRole(authSubject);
 
     if (!effectiveRole) {
-      setStatus('denied');
+      setStatus('needs_setup');
       return;
     }
 
@@ -207,6 +207,10 @@ export default function ProtectedRoute({ allowedRoles, children }) {
         ? `/login?next=${encodeURIComponent(requested)}`
         : '/login';
     return <Navigate to={loginUrl} replace state={{ from: requested }} />;
+  }
+
+  if (status === 'needs_setup') {
+    return <Navigate to="/auth/setup" replace />;
   }
 
   if (status === 'must_change_password' || status === 'denied') {

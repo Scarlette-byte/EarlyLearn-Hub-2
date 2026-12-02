@@ -9,6 +9,8 @@ import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import EmailAction from './pages/EmailAction.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import AuthBookShell from './components/AuthBookShell.jsx';
+import AuthCallback from './pages/AuthCallback.jsx';
+import GoogleSetup from './pages/GoogleSetup.jsx';
 import { FeedbackProvider, feedback } from './components/ui/index.js';
 import { LoaderOverlay } from './components/ui/Loader.jsx';
 import { DashboardTabSkeleton } from './components/ui/Skeleton.jsx';
@@ -70,6 +72,8 @@ export default function App() {
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<AuthBookShell mode="login" />} />
           <Route path="/signup" element={<AuthBookShell mode="signup" />} />
+          <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/auth/setup" element={<GoogleSetup />} />
           <Route path="/teacher-signup" element={<Navigate to="/signup?type=teacher" replace />} />
           <Route path="/admin-invite" element={<AdminInviteAccept />} />
           <Route path="/email-action" element={<EmailAction />} />
