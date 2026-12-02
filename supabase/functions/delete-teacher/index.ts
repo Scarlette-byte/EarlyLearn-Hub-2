@@ -286,7 +286,7 @@ Deno.serve(async (req: Request) => {
         p_body: reassignToTeacherId
           ? 'Your child’s class has been reassigned to another Day Care Teacher.'
           : 'Your child’s class was closed by the MSWD Administrator.',
-        p_link: '/student-dashboard',
+        p_link: '/parent/home',
       });
     }
 
