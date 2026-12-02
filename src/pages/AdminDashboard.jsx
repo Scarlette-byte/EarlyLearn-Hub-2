@@ -174,7 +174,7 @@ export default function AdminDashboard({ profile }) {
       const { data, error } = await supabase
         .from('students')
         .select(
-          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year))'
+          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year))'
         )
         .order('last_name', { ascending: true });
 
