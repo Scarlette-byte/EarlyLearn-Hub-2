@@ -233,7 +233,9 @@ export function FeedbackProvider({ children }) {
 
   const isPlayful =
     current?.playful ||
-    (typeof window !== 'undefined' && window.location.pathname.includes('student-dashboard'));
+    (typeof window !== 'undefined' &&
+      (window.location.pathname.startsWith('/parent') ||
+        window.location.pathname.includes('student-dashboard')));
 
   const meta = current ? TYPE_META[current.type] || TYPE_META.info : null;
   const displayTitle = current?.title || meta?.title || 'Notice';
