@@ -162,11 +162,6 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       if (check.cdc_name) resolvedProfile.cdc_name = check.cdc_name;
       if (check.barangay) resolvedProfile.barangay = check.barangay;
 
-      if (check.approval_status === 'pending') {
-        setProfile(resolvedProfile);
-        setStatus('pending_approval');
-        return;
-      }
       if (check.approval_status === 'rejected') {
         setProfile(resolvedProfile);
         setStatus('rejected_approval');
