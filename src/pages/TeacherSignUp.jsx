@@ -30,12 +30,22 @@ export default function TeacherSignUp() {
     let active = true;
     async function fetchCdcs() {
       try {
-        const { data } = await supabase.rpc('list_public_cdcs');
+        const { data, error: cdcErr } = await supabase.rpc('list_public_cdcs');
+        if (cdcErr) {
+          console.error('list_public_cdcs RPC error:', cdcErr.message || cdcErr);
+          if (active) {
+            setError('Unable to load Child Development Centers right now. Please try again in a few minutes or contact MSWDO.');
+          }
+          return;
+        }
         if (active && Array.isArray(data)) {
           setCdcs(data);
         }
-      } catch {
-        // Fallback handled gracefully
+      } catch (err) {
+        console.error('list_public_cdcs error:', err);
+        if (active) {
+          setError('Unable to load Child Development Centers right now. Please try again in a few minutes or contact MSWDO.');
+        }
       } finally {
         if (active) setLoadingCdcs(false);
       }
