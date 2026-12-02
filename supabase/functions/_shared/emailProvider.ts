@@ -120,6 +120,9 @@ export async function sendTransactionalEmail(input: EmailSendInput): Promise<Ema
   }
 
   if (provider === 'resend') {
+    if (!resendKey) {
+      return { ok: false, provider: 'resend', error: 'RESEND_API_KEY is not configured.' };
+    }
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
