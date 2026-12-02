@@ -6,6 +6,7 @@ import { validatePassword } from '../lib/passwordPolicy.js';
 import { feedback } from '../components/ui/FeedbackProvider.jsx';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
+import GoogleAuthButton from '../components/GoogleAuthButton.jsx';
 
 export default function SignUp({ embedded = false, isFlipping = false }) {
   const navigate = useNavigate();
@@ -381,6 +382,10 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
               {accountType === 'teacher' ? 'Submit Teacher Application' : 'Create Account'}
             </button>
           </form>
+
+          <div className="mt-4">
+            <GoogleAuthButton mode="signup" disabled={submitting || isFlipping} />
+          </div>
 
           <p className="text-center text-xs text-ui-muted mt-5">
             Already have an account?{' '}
