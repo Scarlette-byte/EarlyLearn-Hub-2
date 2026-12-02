@@ -216,7 +216,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
     const { authEmail } = normalizeAuthIdentifier(trimmedInput);
     if (!authEmail && !trimmedInput) {
       triggerAlert({
-        text: 'Please enter your Teacher ID, mobile phone number, or email address.',
+        text: 'Enter your email or mobile number.',
         type: 'error',
       });
       return;
@@ -224,7 +224,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
 
     if (!password) {
       triggerAlert({
-        text: 'Please enter your password to sign in.',
+        text: 'Enter your password.',
         type: 'error',
       });
       return;
@@ -280,7 +280,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
     if (!authSuccessData) {
       return {
         status: 'error',
-        message: lastError?.message || 'Invalid login credentials. Please check your username/ID and password.',
+        message: 'Incorrect email, mobile number or password.',
       };
     }
 
@@ -848,7 +848,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
                       Sign in
                     </h1>
                     <p className="text-xs sm:text-sm text-ui-ink-secondary m-0 mt-1 leading-relaxed">
-                      Enter your MSWDO, CDC Teacher, or Parent credentials.
+                      Enter your email or mobile number and password to continue.
                     </p>
                   </motion.div>
 
@@ -902,7 +902,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
                         htmlFor="identifier"
                         className="block font-bold text-xs sm:text-[13px] text-ui-ink mb-1.5"
                       >
-                        Teacher ID, Mobile Number, or Email
+                        Email or mobile number
                       </label>
                       <div className="relative">
                         <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-ui-ink-muted">
@@ -912,10 +912,11 @@ export default function Login({ embedded = false, isFlipping = false }) {
                           id="identifier"
                           name="identifier"
                           type="text"
+                          inputMode="text"
                           autoComplete="username"
                           required
                           disabled={loading || isSuccess}
-                          placeholder="e.g. TCH-01, 09171234567, or name@email.com"
+                          placeholder="Enter your email or mobile number"
                           value={identifier}
                           onChange={(e) => {
                             setIdentifier(e.target.value);
@@ -949,7 +950,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
                       >
                         <Icon name="info" size={13} className="text-brand-leaf-deep shrink-0 mt-0.5" />
                         <span>
-                          Teachers: enter your Teacher ID. Parents: enter your registered mobile number or email.
+                          Use the email address or mobile number registered to your account.
                         </span>
                       </p>
                     </motion.div>
@@ -1028,13 +1029,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
                           >
                             <Icon name="arrow-big-up" size={15} className="shrink-0" />
                             <span>Caps Lock is ON — passwords are case-sensitive.</span>
-                            <div className="pt-2 border-t border-ui-border/70">
-                            Applying as a Day Care Teacher?{' '}
-                            <Link to="/teacher-signup" className="font-bold text-brand-forest hover:underline">
-                              Submit a Teacher Application
-                            </Link>
-                          </div>
-                        </motion.div>
+                          </motion.div>
                         )}
                       </AnimatePresence>
                     </motion.div>
@@ -1068,15 +1063,11 @@ export default function Login({ embedded = false, isFlipping = false }) {
                           className="p-3.5 rounded-xl bg-ui-surface-subtle border border-ui-border text-xs text-ui-ink-secondary leading-relaxed space-y-2.5"
                         >
                           <p className="m-0">
-                            <span className="font-bold text-ui-ink">Parents:</span> Request a one-time reset code from your assigned{' '}
-                            <span className="font-bold text-ui-ink">Day Care Teacher</span>.
-                            <br />
-                            <span className="font-bold text-ui-ink">Teachers:</span> Request a one-time reset code from an{' '}
-                            <span className="font-bold text-ui-ink">MSWDO Administrator</span>.
+                            Enter your registered email below to receive a password reset link, or contact your local center or MSWDO administrator for a one-time reset code.
                           </p>
                           <div className="pt-2 border-t border-ui-border/70 space-y-1.5">
                             <div className="font-bold text-ui-ink">
-                              Administrators &amp; users with a real email:
+                              Email password reset:
                             </div>
                             <div className="flex gap-1.5">
                               <input
@@ -1113,12 +1104,6 @@ export default function Login({ embedded = false, isFlipping = false }) {
                                 {resetEmailMsg}
                               </p>
                             )}
-                          </div>
-                          <div className="pt-2 border-t border-ui-border/70">
-                            Applying as a Day Care Teacher?{' '}
-                            <Link to="/teacher-signup" className="font-bold text-brand-forest hover:underline">
-                              Submit a Teacher Application
-                            </Link>
                           </div>
                         </motion.div>
                       )}
