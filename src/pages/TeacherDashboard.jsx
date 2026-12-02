@@ -2621,7 +2621,7 @@ const handleFileSelected = async (file) => {
 
       const { data: teachData } = await supabase
         .from('teachers')
-        .select('full_name, barangay, contact_number, email, cdc_id, cdcs(name)')
+        .select('full_name, barangay, contact_number, email, cdc_id, child_development_centers(name)')
         .eq('id', currentUserId)
         .single();
       if (teachData) {
@@ -2894,7 +2894,7 @@ const handleFileSelected = async (file) => {
     try {
       const { data } = await supabase
         .from('teachers')
-        .select('id, full_name, barangay, contact_number, cdc_id, cdcs(id, name, barangay)')
+        .select('id, full_name, barangay, contact_number, cdc_id, child_development_centers(id, name, barangay)')
         .eq('id', currentUserId)
         .single();
       dbTeacher = data;
