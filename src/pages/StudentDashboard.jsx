@@ -173,6 +173,14 @@ export default function StudentDashboard({ profile }) {
     return clean ? clean.split(/\s+/)[0] : 'Parent';
   }, [profile?.full_name]);
 
+  const parentInitials = useMemo(() => {
+    const clean = cleanStudentName(profile?.full_name || '');
+    const parts = clean ? clean.split(/\s+/).filter(Boolean) : [];
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return 'PA';
+  }, [profile?.full_name]);
+
   const greetingName = useMemo(() => {
     return getChildDisplayName(selectedChild, 'Your child');
   }, [selectedChild]);
@@ -1613,14 +1621,6 @@ export default function StudentDashboard({ profile }) {
     return <Navigate to={`${routeInfo.redirectTo || '/parent/home'}${location.search || ''}`} replace />;
   }
 
-  const parentInitials = useMemo(() => {
-    const clean = cleanStudentName(profile?.full_name || '');
-    const parts = clean ? clean.split(/\s+/).filter(Boolean) : [];
-    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return 'PA';
-  }, [profile?.full_name]);
-
   return (
     <DashboardLayout
       logoSubtitle="Parent"
@@ -1638,10 +1638,12 @@ export default function StudentDashboard({ profile }) {
       }}
     >
       <div className="pb-20 md:pb-0">
-        {!childrenLoading && approvedChildren.length === 0 ? (
-          <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
-        ) : (
-          <>
+        {!childrenLoading && approvedChildren.length === 0 && (navTab === 'home' || navTab === 'my_child') ? (
+          <div className="mb-6">
+            <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
+          </div>
+        ) : null}
+        <>
             {approvedChildren.length > 1 && (
               <div className="mb-4 flex items-center justify-end gap-2">
                 <label htmlFor="parent-child-switcher" className="text-xs font-semibold text-[#5B5478]">
@@ -4287,7 +4289,6 @@ export default function StudentDashboard({ profile }) {
           );
         })()}
           </>
-        )}
       </div>
 
       {/* Mobile Bottom Navigation Bar (44px+ tap targets, safe-area respected) */}
