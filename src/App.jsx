@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from './lib/queryClient.js';
 import Login from './pages/Login.jsx';
 import SignUp from './pages/SignUp.jsx';
 import TeacherSignUp from './pages/TeacherSignUp.jsx';
@@ -60,7 +62,8 @@ function NotFoundRedirect() {
 
 export default function App() {
   return (
-    <FeedbackProvider>
+    <QueryClientProvider client={queryClient}>
+      <FeedbackProvider>
       <Suspense fallback={<div className="min-h-screen bg-ui-bg p-6"><DashboardTabSkeleton /></div>}>
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
@@ -109,5 +112,6 @@ export default function App() {
         </Routes>
       </Suspense>
     </FeedbackProvider>
+    </QueryClientProvider>
   );
 }
