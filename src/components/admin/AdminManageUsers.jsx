@@ -299,7 +299,14 @@ export default function AdminManageUsers({
         },
       });
       if (error || data?.error) {
-        throw new Error(data?.error || error?.message || 'Action failed.');
+        let detail = data?.error || error?.message || 'Action failed.';
+        if (error?.context && typeof error.context.json === 'function') {
+          try {
+            const errBody = await error.context.json();
+            if (errBody?.error) detail = errBody.error;
+          } catch {}
+        }
+        throw new Error(detail);
       }
       await feedback.withLoader(async () => {});
       setApprovalModal(null);
