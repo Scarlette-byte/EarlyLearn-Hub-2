@@ -107,10 +107,10 @@ export default function Loader({ size = 'md', label, className = '' }) {
 }
 
 /**
- * Full-screen blocking LoaderOverlay: soft cream wash + light blur, centered DotLottie,
- * no card/box/text/buttons. Locks body scroll and makes background inert while active.
+ * Blocking LoaderOverlay: transparent by default so the page behind is never tinted or blurred,
+ * with optional `variant="fullscreen"` for a full-screen wash. Locks body scroll while active.
  */
-export function LoaderOverlay({ open }) {
+export function LoaderOverlay({ open, variant = 'transparent', label = 'Loading' }) {
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -122,15 +122,23 @@ export function LoaderOverlay({ open }) {
 
   if (!open) return null;
 
+  const backdropClass =
+    variant === 'fullscreen'
+      ? 'bg-ui-bg/90 backdrop-blur-xs'
+      : 'bg-transparent';
+
   return (
     <div
       role="status"
       aria-live="polite"
       aria-busy="true"
-      aria-label="Working"
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-ui-bg/90 backdrop-blur-xs select-none"
+      aria-label={label}
+      className={`fixed inset-0 z-[110] flex items-center justify-center select-none pointer-events-auto ${backdropClass}`}
     >
-      <Loader size="lg" />
+      <span className="sr-only">{label}</span>
+      <div className="scale-125 drop-shadow-[0_2px_10px_rgba(0,0,0,0.18)]">
+        <Loader size="lg" />
+      </div>
     </div>
   );
 }
