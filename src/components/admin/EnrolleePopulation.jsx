@@ -1,23 +1,51 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   barangayEnrolleesData,
   enrolleePopulationSummary,
   barangayGroupedData,
 } from '../../lib/enrolleePopulationData.js';
 import { barangays } from '../../lib/supabaseClient';
+import { computeAgeBracket } from '../../lib/ageBrackets.js';
 import Icon from '../Icons.jsx';
 import { feedback } from '../ui/index.js';
 
 export default function EnrolleePopulation({
   learners = [],
+  learnersLoading = false,
+  learnersError = '',
   cdcs = [],
+  routeSubView = null,
   onAddLearner,
   onUpdateLearner,
   onDeleteLearner,
 }) {
-  const [activeSubView, setActiveSubView] = useState('population'); // 'population' | 'roster'
-  const [selectedBarangay, setSelectedBarangay] = useState('ALL');
-  const [searchTerm, setSearchTerm] = useState('');
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSubView =
+    routeSubView || (searchParams.get('view') === 'roster' ? 'roster' : 'population');
+  const selectedBarangay = searchParams.get('barangay') || 'ALL';
+  const searchTerm = searchParams.get('q') || '';
+
+  const updateParams = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (!v || v === 'ALL') next.delete(k);
+        else next.set(k, String(v));
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setActiveSubView = (viewKey) => {
+    const qs = searchParams.toString();
+    const base = viewKey === 'roster' ? '/admin/enrollees/learners' : '/admin/enrollees/census';
+    navigate(`${base}${qs ? `?${qs}` : ''}`);
+  };
+  const setSelectedBarangay = (v) => updateParams({ barangay: v });
+  const setSearchTerm = (v) => updateParams({ q: v });
 
   // Learner modal state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -299,7 +327,10 @@ export default function EnrolleePopulation({
             }`}
           >
             <Icon name="child" size={14} />
-            <span>Enrolled Learners ({learners.length})</span>
+            <span>
+              Enrolled Learners (
+              {learnersLoading ? '…' : learnersError ? 'Unavailable' : learners.length})
+            </span>
           </button>
         </div>
 
@@ -492,7 +523,19 @@ export default function EnrolleePopulation({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE7D8]">
-                {filteredLearners.length === 0 ? (
+                {learnersLoading ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-dash-ink-soft">
+                      Loading live learner records from database...
+                    </td>
+                  </tr>
+                ) : learnersError ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-rose-700 font-semibold">
+                      Learner records are temporarily unavailable ({learnersError}).
+                    </td>
+                  </tr>
+                ) : filteredLearners.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-dash-ink-soft">
                       No student records found matching filter criteria.
@@ -510,7 +553,7 @@ export default function EnrolleePopulation({
                         </div>
                         <div className="text-[11px] text-dash-ink-soft flex items-center gap-2 mt-0.5">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
-                            {student.level || (student.age === 4 ? 'PRE-K 2 (4.11)' : 'PRE-K 1 (3.11)')}
+                            {student.age_bracket || computeAgeBracket(student.birthdate, student.level)}
                           </span>
                           <span>Age: {student.age} y/o</span>
                           <span>•</span>

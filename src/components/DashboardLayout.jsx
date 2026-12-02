@@ -1,5 +1,5 @@
 import { Suspense, useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { LogOut } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
@@ -35,6 +35,8 @@ export default function DashboardLayout({
   children,
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
   const prefersReducedMotion = useReducedMotion();
   const mainContentRef = useRef(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -75,10 +77,36 @@ export default function DashboardLayout({
   }, []);
 
   useEffect(() => {
-    if (mainContentRef.current) {
-      mainContentRef.current.scrollTop = 0;
+    const el = mainContentRef.current;
+    if (!el) return undefined;
+    const key = `earlylearn_scroll_${location.key || location.pathname}`;
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(key, String(el.scrollTop || window.scrollY || 0));
+      } catch {}
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [location.key, location.pathname]);
+
+  useEffect(() => {
+    const el = mainContentRef.current;
+    const key = `earlylearn_scroll_${location.key || location.pathname}`;
+    if (navigationType === 'POP') {
+      try {
+        const saved = Number(sessionStorage.getItem(key) || 0);
+        if (el) el.scrollTop = saved;
+        window.scrollTo(0, saved);
+        return;
+      } catch {}
     }
-  }, [activeTab]);
+    if (el) el.scrollTop = 0;
+    window.scrollTo(0, 0);
+  }, [location.pathname, location.key, navigationType]);
 
   async function handleLogout() {
     await feedback.withLoader(() => supabase.auth.signOut(), { minMs: AUTH_LOADER_MIN_MS });
@@ -290,9 +318,31 @@ export default function DashboardLayout({
                 <div className="text-xs font-bold text-ui-ink-muted uppercase tracking-wider truncate">
                   {s.label}
                 </div>
-                <div className="text-2xl sm:text-3xl font-extrabold text-ui-ink mt-1 truncate">
-                  {s.value}
-                </div>
+                {s.loading ? (
+                  <div
+                    role="status"
+                    aria-busy="true"
+                    aria-label={`Loading ${s.label}`}
+                    className="h-8 w-24 rounded-xl bg-ui-border/60 animate-pulse mt-1.5"
+                  />
+                ) : s.error ? (
+                  <div
+                    title={typeof s.error === 'string' ? s.error : 'Unable to load count from database'}
+                    className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-xl bg-status-warn-bg border border-status-warn-border text-status-warn text-xs font-bold"
+                  >
+                    <Icon name="warning" size={13} />
+                    <span>Unavailable</span>
+                  </div>
+                ) : (
+                  <div className="text-2xl sm:text-3xl font-extrabold text-ui-ink mt-1 truncate">
+                    {s.value}
+                  </div>
+                )}
+                {!s.loading && !s.error && s.subtext && (
+                  <div className="text-[11px] font-semibold text-ui-ink-muted mt-1 truncate">
+                    {s.subtext}
+                  </div>
+                )}
               </div>
             ))}
           </div>

@@ -1,6 +1,8 @@
-import { useEffect, useState, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
+import { ADMIN_TAB_TO_PATH, resolveAdminRoute } from '../lib/routes.js';
+import { computeAgeBracket, computeAgeYears, isPreK3To4Bracket } from '../lib/ageBrackets.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import MswdOverview from '../components/admin/MswdOverview.jsx';
 import EnrolleePopulation from '../components/admin/EnrolleePopulation.jsx';
@@ -70,19 +72,53 @@ const TABS = [
 ];
 
 export default function AdminDashboard({ profile }) {
-  const [searchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab') || 'overview';
-  const [activeTab, setActiveTab] = useState(
-    initialTab === 'teachers' ? 'users' : initialTab
+  const location = useLocation();
+  const navigate = useNavigate();
+  const invalidRouteNotifiedRef = useRef('');
+  const routeInfo = resolveAdminRoute(location.pathname);
+  const activeTab = routeInfo.tabKey;
+
+  const handleTabChange = useCallback(
+    (nextTabKey) => {
+      const key = nextTabKey === 'teachers' ? 'users' : nextTabKey;
+      const target = ADMIN_TAB_TO_PATH[key] || '/admin/overview';
+      if (location.pathname !== target) {
+        navigate(target);
+      }
+    },
+    [location.pathname, navigate]
   );
+
+  useEffect(() => {
+    if (!routeInfo.valid && invalidRouteNotifiedRef.current !== location.pathname) {
+      invalidRouteNotifiedRef.current = location.pathname;
+      feedback.info({
+        title: 'Section Not Found',
+        message: "That admin address doesn't exist, so we brought you to Overview.",
+      });
+    }
+  }, [routeInfo.valid, location.pathname]);
+
   const [pendingTeachersBadge, setPendingTeachersBadge] = useState(0);
   const [dbSummary, setDbSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState('');
 
-  // Core MSWD Datasets (Real Data from MSWDO Manolo Fortich)
-  const [cdcs, setCdcs] = useState(realCdcsList);
+  // Core MSWD Datasets + live DB count status
+  const [cdcs, setCdcs] = useState([]);
+  const [cdcsLoading, setCdcsLoading] = useState(true);
+  const [cdcsError, setCdcsError] = useState('');
+  const [liveCdcsCount, setLiveCdcsCount] = useState(null);
+
   const [learners, setLearners] = useState([]);
-  const [teachers, setTeachers] = useState(realTeachersList);
+  const [learnersLoading, setLearnersLoading] = useState(true);
+  const [learnersError, setLearnersError] = useState('');
+
+  const [teachers, setTeachers] = useState([]);
+  const [teachersLoading, setTeachersLoading] = useState(true);
+  const [teachersError, setTeachersError] = useState('');
+  const [liveTeachersCount, setLiveTeachersCount] = useState(null);
+
   const [assessments, setAssessments] = useState(getLocalCachedEccdAssessments);
   const [activityReports, setActivityReports] = useState(baselineActivityReports);
 
@@ -105,41 +141,44 @@ export default function AdminDashboard({ profile }) {
   // Approvals tab
   const [approvals, setApprovals] = useState([]);
 
-  // --- Load CDCs from Supabase, merging with realCdcsList ---
+  // --- Load CDCs from Supabase ---
   const loadCdcs = useCallback(async () => {
+    setCdcsLoading(true);
+    setCdcsError('');
     try {
-      const { data, error } = await supabase.from('cdcs').select('*').order('barangay, name');
-      if (!error && data && data.length > 0) {
-        const existingNames = new Set(data.map((c) => (c.name || '').toLowerCase()));
-        const filteredBaseline = realCdcsList.filter((b) => !existingNames.has((b.name || '').toLowerCase()));
-        setCdcs([...data, ...filteredBaseline]);
-      } else {
-        setCdcs(realCdcsList);
-      }
-    } catch {
+      const { data, error } = await supabase
+        .from('cdcs')
+        .select('*, barangays(id, name)')
+        .is('deleted_at', null)
+        .order('name');
+      if (error) throw error;
+      const rows = (data || []).map((c) => ({
+        ...c,
+        barangay: c.barangay || c.barangays?.name || '',
+      }));
+      setLiveCdcsCount(rows.length);
+      setCdcs(rows.length > 0 ? rows : realCdcsList);
+    } catch (err) {
+      setCdcsError(err?.message || 'Unable to load CDC count');
       setCdcs(realCdcsList);
+    } finally {
+      setCdcsLoading(false);
     }
   }, []);
 
-  // --- Load Learners from normalized Supabase tables (students + parents + enrollments) ---
+  // --- Load Learners from normalized Supabase tables (with shared ECCD age-bracket computation) ---
   const loadLearners = useCallback(async () => {
+    setLearnersLoading(true);
+    setLearnersError('');
     try {
       const { data, error } = await supabase
         .from('students')
         .select(
-          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), cdcs(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level))'
+          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), cdcs(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year))'
         )
         .order('last_name', { ascending: true });
 
       if (error) throw error;
-
-      const calcAge = (bd) => {
-        if (!bd) return 3;
-        const d = new Date(bd);
-        if (Number.isNaN(d.getTime())) return 3;
-        const diff = Date.now() - d.getTime();
-        return Math.max(0, Math.floor(diff / (365.25 * 24 * 3600 * 1000)));
-      };
 
       const formatted = (data || [])
         .map((s) => {
@@ -152,6 +191,8 @@ export default function AdminDashboard({ profile }) {
             (s.enrollments || []).find((e) => e.status === 'active') ||
             (s.enrollments || [])[0] ||
             null;
+          const classLevel = activeEnrollment?.class?.level || 'Pre-K1';
+          const ageBracket = computeAgeBracket(s.birthdate, classLevel);
           return {
             id: s.id,
             lrn: s.lrn || '',
@@ -162,8 +203,12 @@ export default function AdminDashboard({ profile }) {
             birthdate: s.birthdate || '',
             sex: s.sex || 'F',
             gender: s.sex === 'M' ? 'Male' : 'Female',
-            age: calcAge(s.birthdate),
-            level: activeEnrollment?.class?.level || 'Pre-K1',
+            age: computeAgeYears(s.birthdate, classLevel),
+            age_bracket: ageBracket,
+            age_level: ageBracket,
+            level: classLevel,
+            school_year: activeEnrollment?.class?.school_year || '2026-2027',
+            class_id: activeEnrollment?.class_id || null,
             barangay_id: s.barangay_id || '',
             barangay: s.barangays?.name || '',
             cdc_id: s.cdc_id || '',
@@ -183,16 +228,33 @@ export default function AdminDashboard({ profile }) {
       setLearners(formatted);
     } catch (err) {
       console.warn('Could not load normalized students:', err);
+      setLearnersError(err?.message || 'Unable to load registered children count');
+    } finally {
+      setLearnersLoading(false);
     }
   }, []);
 
-  // --- Load Teachers / CDWs merging with realTeachersList and real-time profile edits ---
+  // --- Load Teachers / CDWs with live DB count ---
   const loadTeachers = useCallback(async () => {
+    setTeachersLoading(true);
+    setTeachersError('');
     try {
-      const synced = await fetchSyncedTeachersList(supabase);
+      const [{ count, error: countErr }, synced] = await Promise.all([
+        supabase
+          .from('teachers')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'approved')
+          .eq('is_active', true),
+        fetchSyncedTeachersList(supabase),
+      ]);
+      if (countErr) throw countErr;
+      setLiveTeachersCount(count ?? 0);
       setTeachers(synced);
-    } catch {
+    } catch (err) {
+      setTeachersError(err?.message || 'Unable to load teachers count');
       setTeachers(realTeachersList);
+    } finally {
+      setTeachersLoading(false);
     }
   }, []);
 
@@ -497,9 +559,10 @@ export default function AdminDashboard({ profile }) {
 
   useEffect(() => {
     setSummaryLoading(true);
+    setSummaryError('');
     fetchAdminDashboardSummary()
       .then((data) => setDbSummary(data))
-      .catch(() => {})
+      .catch((err) => setSummaryError(err?.message || 'Summary view unavailable'))
       .finally(() => setSummaryLoading(false));
     loadCdcs();
     loadLearners();
@@ -520,9 +583,16 @@ export default function AdminDashboard({ profile }) {
     loadApprovals,
   ]);
 
-  const pendingVerificationCount = learners.filter(
-    (l) => l.enrollment_status === 'Pending Verification'
+  if (!routeInfo.valid || routeInfo.redirectTo) {
+    return <Navigate to={`${routeInfo.redirectTo || '/admin/overview'}${location.search || ''}`} replace />;
+  }
+
+  const nonRejectedLearners = learners.filter((l) => l.approval_status !== 'rejected');
+  const preK3To4Count = nonRejectedLearners.filter((l) =>
+    isPreK3To4Bracket(l.age_bracket || computeAgeBracket(l.birthdate, l.level))
   ).length;
+  const approvedLearnersCount = nonRejectedLearners.filter((l) => l.approval_status === 'approved').length;
+  const pendingLearnersCount = nonRejectedLearners.filter((l) => l.approval_status === 'pending').length;
 
   const statusPillKind = (s) =>
     ({ approved: 'teacher', pending: 'admin', rejected: 'student' }[s] || 'teacher');
@@ -543,33 +613,52 @@ export default function AdminDashboard({ profile }) {
       roleBadge="MSWD Administrator"
       notificationSlot={<NotificationBell userId={profile?.id} />}
       stats={[
-        { label: 'Registered Children (3.11 – 4.11 y/o)', value: learners.length },
-        { label: 'Daycare Centers (CDCs)', value: cdcs.length },
-        { label: 'Child Dev Workers / Teachers', value: teachers.length },
-
+        {
+          label: 'Registered Children (Pre-K 3–4.11 y/o)',
+          value: preK3To4Count,
+          loading: learnersLoading,
+          error: learnersError,
+          subtext:
+            nonRejectedLearners.length !== preK3To4Count
+              ? `${approvedLearnersCount} approved • ${pendingLearnersCount} pending (${nonRejectedLearners.length} total all ages)`
+              : `${approvedLearnersCount} approved • ${pendingLearnersCount} pending`,
+        },
+        {
+          label: 'Daycare Centers (CDCs)',
+          value: liveCdcsCount ?? dbSummary?.total_cdcs ?? 0,
+          loading: cdcsLoading,
+          error: cdcsError,
+          subtext: 'Active municipal centers in database',
+        },
+        {
+          label: 'Approved Teachers / CDWs',
+          value: liveTeachersCount ?? dbSummary?.total_teachers ?? 0,
+          loading: teachersLoading,
+          error: teachersError,
+          subtext: pendingTeachersBadge > 0 ? `${pendingTeachersBadge} pending approval` : 'Active approved educators',
+        },
       ]}
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={handleTabChange}
     >
       {/* ---------------------------------------------------- */}
       {/* OVERVIEW (EXECUTIVE SUMMARY)                        */}
       {/* ---------------------------------------------------- */}
       {activeTab === 'overview' && (
-        summaryLoading && !dbSummary ? (
-          <div className="p-8 text-center text-sm text-[#8a7f66] bg-white rounded-2xl border border-[#ece6da]">
-            Loading live dashboard metrics from database...
-          </div>
-        ) : (
-          <MswdOverview
-            profile={profile}
-            learnersCount={dbSummary?.total_students ?? 0}
-            cdcsCount={dbSummary?.total_cdcs ?? 0}
-            teachersCount={dbSummary?.total_teachers ?? 0}
-            pendingVerificationCount={dbSummary?.pending_materials ?? 0}
-            assessmentsCount={dbSummary?.total_assessments ?? 0}
-            onNavigateTab={setActiveTab}
-          />
-        )
+        <MswdOverview
+          profile={profile}
+          learnersCount={learnersError ? null : nonRejectedLearners.length}
+          preKCount={learnersError ? null : preK3To4Count}
+          learnersLoading={learnersLoading}
+          learnersError={learnersError}
+          cdcsCount={cdcsError ? null : (liveCdcsCount ?? dbSummary?.total_cdcs ?? 0)}
+          cdcsLoading={cdcsLoading}
+          cdcsError={cdcsError || (liveCdcsCount === null ? summaryError : '')}
+          teachersCount={teachersError ? null : (liveTeachersCount ?? dbSummary?.total_teachers ?? 0)}
+          pendingVerificationCount={dbSummary?.pending_materials ?? 0}
+          assessmentsCount={dbSummary?.total_assessments ?? 0}
+          onNavigateTab={handleTabChange}
+        />
       )}
 
       {/* ---------------------------------------------------- */}
@@ -578,7 +667,10 @@ export default function AdminDashboard({ profile }) {
       {(activeTab === 'enrollees' || activeTab === 'children') && (
         <EnrolleePopulation
           learners={learners}
+          learnersLoading={learnersLoading}
+          learnersError={learnersError}
           cdcs={cdcs}
+          routeSubView={routeInfo.subView}
           onAddLearner={handleAddLearner}
           onUpdateLearner={handleUpdateLearner}
           onDeleteLearner={handleDeleteLearner}
@@ -625,7 +717,8 @@ export default function AdminDashboard({ profile }) {
       {/* ---------------------------------------------------- */}
       {activeTab === 'curriculum' && (
         <CurriculumGuides
-          onNavigateToActivityMonitoring={() => setActiveTab('programs')}
+          routeSubView={routeInfo.subView}
+          onNavigateToActivityMonitoring={() => handleTabChange('programs')}
         />
       )}
 
@@ -635,6 +728,7 @@ export default function AdminDashboard({ profile }) {
       {activeTab === 'users' && (
         <AdminManageUsers
           currentUser={profile}
+          routeSegment={routeInfo.segment}
           onPendingCountChange={setPendingTeachersBadge}
         />
       )}

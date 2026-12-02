@@ -66,7 +66,7 @@ async function notifyAllOtherAdmins(
       p_type: type,
       p_title: title,
       p_body: body,
-      p_link: '/admin-dashboard',
+      p_link: '/admin/users/admins',
     });
   }
 }

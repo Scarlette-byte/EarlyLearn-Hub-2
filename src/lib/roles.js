@@ -77,9 +77,9 @@ export function getEffectiveRole(subject) {
  * Maps a server-trusted role to its canonical dashboard route, or `/login` when absent.
  */
 export function getRoleDashboardPath(role) {
-  if (role === ROLE_ADMIN) return '/admin-dashboard';
-  if (role === ROLE_TEACHER) return '/teacher-dashboard';
-  if (role === ROLE_STUDENT || role === 'parent') return '/student-dashboard';
+  if (role === ROLE_ADMIN) return '/admin/overview';
+  if (role === ROLE_TEACHER) return '/teacher/overview';
+  if (role === ROLE_STUDENT || role === 'parent') return '/parent/home';
   return '/login';
 }
 

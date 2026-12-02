@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { supabase, supabaseSecondaryAuth, normalizeAuthIdentifier } from '../lib/supabaseClient';
 import {
@@ -8,6 +8,7 @@ import {
   getRoleDashboardPath,
   formatRoleLabel,
 } from '../lib/roles.js';
+import { isPathAllowedForRole } from '../lib/routes.js';
 import { feedback } from '../components/ui/index.js';
 import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { syncStudentLogin, getStudentApprovalStatus } from '../lib/learnersService.js';
@@ -67,7 +68,13 @@ function detectAlertVariant(msg) {
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const prefersReducedMotion = useReducedMotion();
+
+  const requestedNext = searchParams.get('next') || location.state?.from || '';
+  const resolveDestination = (role) =>
+    isPathAllowedForRole(requestedNext, role) || getRoleDashboardPath(role);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -186,7 +193,7 @@ export default function Login() {
         }
 
         if (active) {
-          navigate(getRoleDashboardPath(effectiveRole), { replace: true });
+          navigate(resolveDestination(effectiveRole), { replace: true });
         }
       } catch {
         if (active) setCheckingSession(false);
@@ -395,7 +402,7 @@ export default function Login() {
     setLoading(false);
 
     if (outcome.status === 'ok') {
-      navigate(getRoleDashboardPath(outcome.effectiveRole), { replace: true });
+      navigate(resolveDestination(outcome.effectiveRole), { replace: true });
       return;
     }
 
@@ -476,7 +483,7 @@ export default function Login() {
         { minMs: AUTH_LOADER_MIN_MS }
       );
       setChangingPassword(false);
-      navigate(getRoleDashboardPath(passwordChangeState.effectiveRole), { replace: true });
+      navigate(resolveDestination(passwordChangeState.effectiveRole), { replace: true });
     } catch (err) {
       setChangingPassword(false);
       triggerAlert({ text: 'Failed to update password: ' + (err.message || 'Unknown error'), type: 'error' });

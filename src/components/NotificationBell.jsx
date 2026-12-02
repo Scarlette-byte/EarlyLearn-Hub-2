@@ -1,7 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient.js';
+import { translateLegacyRoute } from '../lib/routes.js';
 import Icon from './Icons.jsx';
+
+function resolveNotificationLink(n) {
+  const raw = String(n?.link || '').trim();
+  const type = String(n?.type || '').toLowerCase();
+  if (type === 'assignment_created' || type.startsWith('submission_')) {
+    if (type === 'submission_received') return '/teacher/submissions';
+    return '/parent/activities';
+  }
+  if (type === 'material_uploaded') return '/parent/resources';
+  if (type === 'announcement_posted') {
+    return raw.includes('teacher') ? '/teacher/announcements' : '/parent/messages';
+  }
+  if (type === 'curriculum_assigned') return '/teacher/assigned-topics';
+  if (type === 'parent_pending_approval') return '/teacher/learners';
+  if (type === 'eccd_published') return '/parent/my-child';
+  if (type === 'teacher_application') return '/admin/users/teachers';
+  if (type.startsWith('admin_invite') || type === 'admin_created') return '/admin/users/admins';
+
+  if (!raw) return null;
+  const [pathname, search = ''] = raw.split('?');
+  return translateLegacyRoute(pathname, search ? `?${search}` : '') || raw;
+}
 
 /**
  * NotificationBell: displays unread count badge, dropdown panel,
@@ -55,9 +78,10 @@ export default function NotificationBell({ userId }) {
       setItems((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: now } : item)));
       await supabase.from('notifications').update({ read_at: now }).eq('id', n.id);
     }
-    if (n.link) {
+    const dest = resolveNotificationLink(n);
+    if (dest) {
       setOpen(false);
-      navigate(n.link);
+      navigate(dest);
     }
   }
 

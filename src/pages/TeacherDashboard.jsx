@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
+import { TEACHER_TAB_TO_PATH, resolveTeacherRoute } from '../lib/routes.js';
 import { fetchTeacherDashboardSummary } from '../lib/dashboardService.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import {
@@ -90,7 +92,32 @@ const TABS = [
 
 export default function TeacherDashboard({ profile }) {
   const currentUserId = profile.id;
-  const [activeTab, setActiveTab] = useState('overview');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const invalidRouteNotifiedRef = useRef('');
+  const routeInfo = resolveTeacherRoute(location.pathname);
+  const activeTab = routeInfo.tabKey;
+
+  const setActiveTab = useCallback(
+    (nextTabKey) => {
+      const target = TEACHER_TAB_TO_PATH[nextTabKey] || '/teacher/overview';
+      if (location.pathname !== target) {
+        navigate(target);
+      }
+    },
+    [location.pathname, navigate]
+  );
+
+  useEffect(() => {
+    if (!routeInfo.valid && invalidRouteNotifiedRef.current !== location.pathname) {
+      invalidRouteNotifiedRef.current = location.pathname;
+      feedback.info({
+        title: 'Section Not Found',
+        message: "That teacher address doesn't exist, so we brought you to Overview.",
+      });
+    }
+  }, [routeInfo.valid, location.pathname]);
+
   const [dbTeacherSummary, setDbTeacherSummary] = useState(null);
   const [teacherSummaryLoading, setTeacherSummaryLoading] = useState(true);
 
@@ -3302,6 +3329,10 @@ const handleFileSelected = async (file) => {
     () => combinedUploadedMaterials.filter((m) => m.status === 'Approved' && !m.posted_to_students),
     [combinedUploadedMaterials]
   );
+
+  if (!routeInfo.valid || routeInfo.redirectTo) {
+    return <Navigate to={`${routeInfo.redirectTo || '/teacher/overview'}${location.search || ''}`} replace />;
+  }
 
   return (
     <DashboardLayout

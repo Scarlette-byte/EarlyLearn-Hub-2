@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   preK1Curriculum,
   preK2Curriculum,
@@ -50,13 +51,38 @@ import Icon, {
 } from '../Icons.jsx';
 
 export default function CurriculumGuides({
+  routeSubView = null,
   onNavigateToActivityMonitoring,
 }) {
-  const [selectedLevel, setSelectedLevel] = useState('PRE-K1'); // 'PRE-K1' or 'PRE-K2'
-  const [activeView, setActiveView] = useState('matrix'); // 'matrix' or 'assignments'
-  const [quarterFilter, setQuarterFilter] = useState('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedBarangayFilter, setSelectedBarangayFilter] = useState('all');
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeView = routeSubView || (searchParams.get('view') === 'assignments' ? 'assignments' : 'matrix');
+  const selectedLevel = searchParams.get('level') === 'PRE-K2' ? 'PRE-K2' : 'PRE-K1';
+  const quarterFilter = searchParams.get('quarter') || 'all';
+  const searchQuery = searchParams.get('q') || '';
+  const selectedBarangayFilter = searchParams.get('barangay') || 'all';
+
+  const updateParams = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (!v || v === 'all' || (k === 'level' && v === 'PRE-K1')) next.delete(k);
+        else next.set(k, String(v));
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const setActiveView = (viewKey) => {
+    const qs = searchParams.toString();
+    const base = viewKey === 'assignments' ? '/admin/curriculum/assignments' : '/admin/curriculum/matrix';
+    navigate(`${base}${qs ? `?${qs}` : ''}`);
+  };
+  const setSelectedLevel = (v) => updateParams({ level: v });
+  const setQuarterFilter = (v) => updateParams({ quarter: v });
+  const setSearchQuery = (v) => updateParams({ q: v });
+  const setSelectedBarangayFilter = (v) => updateParams({ barangay: v });
   const [teacherUpdateTick, setTeacherUpdateTick] = useState(0);
   const [dbTeachers, setDbTeachers] = useState([]);
   const [dbCurricula, setDbCurricula] = useState([]);

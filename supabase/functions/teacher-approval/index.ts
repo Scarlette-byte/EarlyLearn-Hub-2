@@ -184,7 +184,7 @@ Deno.serve(async (req: Request) => {
       p_type: eventType,
       p_title: action === 'approve' ? 'Teacher Account Approved' : 'Teacher Account Reactivated',
       p_body: `Your Day Care Teacher account for ${cdcRow.name} is now active. Registration code: ${regCode}.`,
-      p_link: '/teacher-dashboard',
+      p_link: '/teacher/overview',
     });
 
     await supabaseAdmin.rpc('enqueue_notification_email', {
@@ -195,7 +195,7 @@ Deno.serve(async (req: Request) => {
       p_class_name: cdcRow.name,
       p_teacher_name: 'MSWDO Manolo Fortich',
       p_item_title: action === 'approve' ? 'Teacher Account Approved' : 'Teacher Account Reactivated',
-      p_action_link: '/teacher-dashboard',
+      p_action_link: '/teacher/overview',
       p_idempotency_key: `${eventType}:${teacherId}:${nowIso}`,
     });
 

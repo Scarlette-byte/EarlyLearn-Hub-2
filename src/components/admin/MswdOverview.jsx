@@ -11,7 +11,12 @@ import {
 export default function MswdOverview({
   profile,
   learnersCount = 0,
+  preKCount = 0,
+  learnersLoading = false,
+  learnersError = '',
   cdcsCount = 0,
+  cdcsLoading = false,
+  cdcsError = '',
   teachersCount = 0,
   pendingVerificationCount = 0,
   assessmentsCount = 0,
@@ -235,7 +240,13 @@ export default function MswdOverview({
               Official municipal population census covering 3,041 enrollees across all 22 Barangays and 62 Child Development Centers (Pre-K 1: 1,001 • Pre-K 2: 1,596 • ITED: 439 • 5 Yrs: 5).
             </p>
             <div className="pt-2 flex items-center justify-between text-xs font-bold text-accent">
-              <span>3,041 Total Enrollees (62 CDCs)</span>
+              <span>
+                {learnersLoading
+                  ? 'Loading live learner count...'
+                  : learnersError
+                    ? 'Live count unavailable • Census: 3,041'
+                    : `${preKCount ?? learnersCount ?? 0} Registered in DB • Census: 3,041`}
+              </span>
               <span>Open →</span>
             </div>
           </div>
@@ -260,7 +271,13 @@ export default function MswdOverview({
               View each daycare center’s registered toddlers, daycare workers, capacity limits, and monthly attendance summaries.
             </p>
             <div className="pt-2 flex items-center justify-between text-xs font-bold text-[#1E5B94]">
-              <span>{cdcsCount} Centers Across 22 Barangays</span>
+              <span>
+                {cdcsLoading
+                  ? 'Loading centers...'
+                  : cdcsError
+                    ? 'Centers count unavailable'
+                    : `${cdcsCount ?? 0} Centers Across 22 Barangays`}
+              </span>
               <span>Open →</span>
             </div>
           </div>

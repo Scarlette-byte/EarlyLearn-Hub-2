@@ -203,7 +203,22 @@ export default function SignUp() {
       }
     }
 
-    // 4. Save learner to Supabase `learners` table with approval_status = 'pending'
+    // 4. Save learner to normalized `students` + `student_parents` + `enrollments` via RPC (plus legacy fallback)
+    if (createdUserId) {
+      try {
+        await supabase.rpc('sync_parent_signup_to_normalized', {
+          p_parent_id: createdUserId,
+          p_parent_name: cleanParent,
+          p_parent_phone: display,
+          p_child_name: cleanChild,
+          p_child_age: childAge,
+          p_cdc_id: isValidUuid(assignedCdcId) ? assignedCdcId : null,
+          p_class_id: isValidUuid(matchedTeacher.classId) ? matchedTeacher.classId : null,
+        });
+      } catch (normErr) {
+        console.warn('Normalized student signup sync note:', normErr);
+      }
+    }
     try {
       await recordRegisteredLearner({
         id: createdUserId,

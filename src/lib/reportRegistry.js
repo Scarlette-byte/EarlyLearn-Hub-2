@@ -4,6 +4,8 @@
  * CSV export, and audit logging via `log_event`.
  */
 
+import { computeAgeBracket } from './ageBrackets.js';
+
 export const REPORT_REGISTRY = [
   {
     id: 'class_enrollment',
@@ -29,7 +31,7 @@ export const REPORT_REGISTRY = [
         full_name: l.full_name || '—',
         barangay: l.barangay || '—',
         cdc_name: l.cdc_name || '—',
-        age_level: l.age_level || (l.age ? `Age ${l.age}` : 'Pre-K1'),
+        age_level: l.age_bracket || computeAgeBracket(l.birthdate, l.age_level || l.level),
         enrollment_status: l.enrollment_status || 'Enrolled',
         parent_name: l.parent_name || '—',
       }));

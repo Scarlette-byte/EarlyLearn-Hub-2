@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
 import { issuePasswordReset } from '../../lib/teacherAuthService.js';
 import { cardBox, table, th, td, pillClass } from '../../lib/ui.js';
@@ -25,8 +26,24 @@ function statusBadgeClass(status) {
   }
 }
 
-export default function AdminManageUsers({ currentUser, onPendingCountChange }) {
-  const [segment, setSegment] = useState('teachers'); // teachers | parents | admins
+export default function AdminManageUsers({
+  currentUser,
+  routeSegment = 'teachers',
+  onPendingCountChange,
+}) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const segment = ['teachers', 'parents', 'admins'].includes(routeSegment)
+    ? routeSegment
+    : 'teachers';
+
+  const setSegment = useCallback(
+    (next) => {
+      navigate(`/admin/users/${next}`);
+    },
+    [navigate]
+  );
+
   const [loading, setLoading] = useState(true);
 
   // Data
@@ -37,10 +54,32 @@ export default function AdminManageUsers({ currentUser, onPendingCountChange }) 
   const [parentsLinks, setParentsLinks] = useState([]); // student_parents + students + enrollments + classes
   const [adminInvites, setAdminInvites] = useState([]);
 
-  // Filters & Pagination
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [page, setPage] = useState(1);
+  // URL-synced Filters & Pagination
+  const search = searchParams.get('q') || '';
+  const statusFilter = searchParams.get('status') || 'all';
+  const page = Math.max(1, Number(searchParams.get('page') || 1));
+
+  const updateQuery = useCallback(
+    (patch) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([k, v]) => {
+        if (v === undefined || v === null || v === '' || v === 'all' || (k === 'page' && Number(v) <= 1)) {
+          next.delete(k);
+        } else {
+          next.set(k, String(v));
+        }
+      });
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams]
+  );
+  const setSearch = (val) => updateQuery({ q: val, page: 1 });
+  const setStatusFilter = (val) => updateQuery({ status: val, page: 1 });
+  const setPage = (valOrFn) => {
+    const nextPage = typeof valOrFn === 'function' ? valOrFn(page) : valOrFn;
+    updateQuery({ page: nextPage });
+  };
+
   const [openMenuId, setOpenMenuId] = useState(null);
   const [menuPosition, setMenuPosition] = useState(null);
 

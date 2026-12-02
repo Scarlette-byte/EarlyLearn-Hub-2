@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Navigate, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
+import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
 import { CategoryBadge } from '../components/Category3DBadges.jsx';
@@ -38,6 +39,10 @@ const PALETTES = [
 
 export default function StudentDashboard({ profile }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const invalidRouteNotifiedRef = useRef('');
+  const routeInfo = resolveParentRoute(location.pathname);
   const currentUserId = profile?.id || 'demo-student';
 
   const [view, setView] = useState('home'); // home | category_detail | content
@@ -57,7 +62,49 @@ export default function StudentDashboard({ profile }) {
       .finally(() => setStudentSummaryLoading(false));
   }, [currentUserId]);
   const [backTarget, setBackTarget] = useState('home');
-  const [navTab, setNavTab] = useState('home'); // home | my_child | activities | resources | messages | settings
+  const navTab = routeInfo.tabKey;
+  const setNavTab = useCallback(
+    (nextKey) => {
+      const target = PARENT_TAB_TO_PATH[nextKey] || '/parent/home';
+      if (location.pathname !== target) {
+        navigate(target);
+      }
+    },
+    [location.pathname, navigate]
+  );
+
+  useEffect(() => {
+    if (!routeInfo.valid && invalidRouteNotifiedRef.current !== location.pathname) {
+      invalidRouteNotifiedRef.current = location.pathname;
+      feedback.info({
+        title: 'Page Not Found',
+        message: "That page doesn't exist, so we brought you to Home.",
+      });
+    }
+  }, [routeInfo.valid, location.pathname]);
+
+  useEffect(() => {
+    const key = `earlylearn_parent_scroll_${location.key || location.pathname}`;
+    const onScroll = () => {
+      try {
+        sessionStorage.setItem(key, String(window.scrollY || 0));
+      } catch {}
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [location.key, location.pathname]);
+
+  useEffect(() => {
+    const key = `earlylearn_parent_scroll_${location.key || location.pathname}`;
+    if (navigationType === 'POP') {
+      try {
+        window.scrollTo(0, Number(sessionStorage.getItem(key) || 0));
+        return;
+      } catch {}
+    }
+    window.scrollTo(0, 0);
+  }, [location.pathname, location.key, navigationType]);
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const greetingName = useMemo(() => {
@@ -1489,6 +1536,10 @@ export default function StudentDashboard({ profile }) {
       return <PlayfulIcon name="animals" size={26} blob={false} label="Animals activity" />;
     }
     return <PlayfulIcon name="note" size={26} blob={false} label="Learning activity" />;
+  }
+
+  if (!routeInfo.valid || routeInfo.redirectTo) {
+    return <Navigate to={`${routeInfo.redirectTo || '/parent/home'}${location.search || ''}`} replace />;
   }
 
   return (
