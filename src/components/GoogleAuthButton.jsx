@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from '../lib/supabaseClient.js';
 import { feedback } from './ui/FeedbackProvider.jsx';
 
-export default function GoogleAuthButton({ mode = 'login', disabled = false }) {
+export default function GoogleAuthButton({ mode = 'login', disabled = false, intent = null }) {
   const [loading, setLoading] = useState(false);
   const label = mode === 'signup' ? 'Sign up with Google' : 'Sign in with Google';
   const from = mode === 'signup' ? 'signup' : 'login';
@@ -11,6 +11,17 @@ export default function GoogleAuthButton({ mode = 'login', disabled = false }) {
     if (disabled || loading) return;
     setLoading(true);
     try {
+      if (mode === 'signup' && intent?.account_type) {
+        try {
+          sessionStorage.setItem(
+            'earlylearn_signup_intent',
+            JSON.stringify({
+              account_type: intent.account_type,
+              privacy_accepted_at: intent.privacy_accepted_at || null,
+            })
+          );
+        } catch {}
+      }
       await feedback.withLoader(async () => {
         const redirectTo = `${window.location.origin}/auth/callback?from=${from}`;
         const { error } = await supabase.auth.signInWithOAuth({
