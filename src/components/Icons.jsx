@@ -109,6 +109,7 @@ const LINE_ICON_REGISTRY = {
   lightbulb: Lucide.Lightbulb,
   target: Lucide.Target,
   star: Lucide.Star,
+  award: Lucide.Award,
   sparkles: Lucide.Sparkles,
   trophy: Lucide.Trophy,
   seedling: Lucide.Sprout,
