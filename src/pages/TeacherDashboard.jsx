@@ -20,12 +20,13 @@ import {
   saveTeacherProfileSyncToSupabase,
 } from '../lib/curriculumData.js';
 import {
-  getLearnersForTeacher,
+  getTeacherClassRoster,
   getCdcForBarangay,
   cleanStudentName,
   isPlaceholderStudentName,
   getTeacherRegistrationCode,
   saveTeacherRegistrationCode,
+  setTeacherRegistrationCodeState,
   generateNewTeacherCode,
   normalizeRegistrationCode,
   updateParentApprovalStatus,
@@ -316,19 +317,23 @@ const [profileSaving, setProfileSaving] = useState(false);
 const [profileMsg, setProfileMsg] = useState({ text: '', type: '' });
 const baselineTeacherRef = useRef(null);
 
-// My Learners tab — auto-filtered by this teacher's assigned CDC
+// My Learners tab — strictly children enrolled in this teacher's class, separated from Pending Link Requests
 const [myLearners, setMyLearners] = useState([]);
+const [pendingLinkRequests, setPendingLinkRequests] = useState([]);
 const myLearnersRef = useRef([]);
 useEffect(() => {
   myLearnersRef.current = myLearners;
 }, [myLearners]);
 const [learnersLoading, setLearnersLoading] = useState(true);
 const [teacherRegCode, setTeacherRegCode] = useState('');
+const [regCodeEnabled, setRegCodeEnabled] = useState(true);
 const [teacherCodeStatus, setTeacherCodeStatus] = useState({ checked: false, active: true, reason: '', dbCode: '' });
 const [codeCopied, setCodeCopied] = useState(false);
 const [codeSaving, setCodeSaving] = useState(false);
 const [learnerActionMsg, setLearnerActionMsg] = useState({ text: '', type: '' });
 const [approvingLearnerId, setApprovingLearnerId] = useState(null);
+const [learnerDetailModal, setLearnerDetailModal] = useState(null);
+const [declineLinkModal, setDeclineLinkModal] = useState(null); // { learner, reason, loading, error }
 
 // Create Parent Account Modal state (Teacher directly creates Parent & Child account)
 const [createParentModalOpen, setCreateParentModalOpen] = useState(false);
@@ -3012,7 +3017,7 @@ const handleFileSelected = async (file) => {
     }
 
     try {
-      const learners = await getLearnersForTeacher({
+      const { activeLearners, pendingRequests } = await getTeacherClassRoster({
         teacherId: currentUserId,
         teacherName: teacherName || baselineMatch?.full_name || '',
         barangay: effectiveBarangay,
@@ -3020,14 +3025,16 @@ const handleFileSelected = async (file) => {
         cdcId: effectiveCdcId,
       });
 
-      const cleanList = learners || [];
+      const cleanList = activeLearners || [];
       setMyLearners(cleanList);
+      setPendingLinkRequests(pendingRequests || []);
       setTotalStudents(cleanList.length);
       loadProgress(cleanList);
       loadSubmissions(cleanList);
     } catch (err) {
       console.warn('Failed loading learners for teacher:', err);
       setMyLearners([]);
+      setPendingLinkRequests([]);
       setTotalStudents(0);
       loadProgress([]);
       loadSubmissions([]);
@@ -3048,7 +3055,7 @@ const handleFileSelected = async (file) => {
     }
     const ok = await feedback.confirm({
       title: 'Generate New Registration Code?',
-      message: 'Your old code will stop working for new parent sign-ups only. Your existing class roster and already linked parents are not affected.',
+      message: 'Your old code will stop working for new parent link requests only. Your existing class roster and already linked parents are not affected.',
       confirmLabel: 'Generate New Code',
     });
     if (!ok) {
@@ -3058,19 +3065,21 @@ const handleFileSelected = async (file) => {
     setLearnerActionMsg({ text: '', type: '' });
     try {
       const freshCode = generateNewTeacherCode(myBarangay || profile?.barangay || 'MF');
-      await saveTeacherRegistrationCode({
-        teacherId: currentUserId,
-        contactNumber: myContact,
-        registrationCode: freshCode,
-      });
+      try {
+        await setTeacherRegistrationCodeState({ enabled: true, newCode: freshCode });
+      } catch {
+        await saveTeacherRegistrationCode({
+          teacherId: currentUserId,
+          contactNumber: myContact,
+          registrationCode: freshCode,
+        });
+      }
       setLastCodeRegenAt(Date.now());
       setTeacherRegCode(freshCode);
-      await supabase.rpc('log_event', {
-        p_event_type: 'teacher_reg_code_regenerated',
-        p_metadata: { teacher_id: currentUserId },
-      });
+      setRegCodeEnabled(true);
+      setTeacherCodeStatus({ checked: true, active: true, reason: '', dbCode: freshCode });
       setLearnerActionMsg({
-        text: `New Parent Registration Code (${freshCode}) saved. Already linked parents remain unaffected.`,
+        text: `New Parent Registration Code (${freshCode}) saved. Old codes can no longer be used; existing linked parents remain unaffected.`,
         type: 'ok',
       });
     } catch (err) {
@@ -3083,24 +3092,63 @@ const handleFileSelected = async (file) => {
     }
   }
 
-  // Approve or Reject a Parent's Registration in Supabase
-  async function handleApproveOrRejectParent(learner, nextStatus) {
+  async function handleToggleRegCodeEnabled() {
+    const nextEnabled = !regCodeEnabled;
+    const ok = await feedback.confirm({
+      title: nextEnabled ? 'Enable Class Registration Code?' : 'Pause / Disable Class Registration Code?',
+      message: nextEnabled
+        ? 'Parents will be able to verify this code and submit new child link requests to your class.'
+        : 'Parents entering this code will receive a notice that it is disabled. Already linked learners in your class are unaffected.',
+      confirmLabel: nextEnabled ? 'Enable Code' : 'Disable Code',
+    });
+    if (!ok) return;
+
+    setCodeSaving(true);
+    setLearnerActionMsg({ text: '', type: '' });
+    try {
+      const res = await setTeacherRegistrationCodeState({ enabled: nextEnabled });
+      const active = res?.registration_code_active !== false;
+      setRegCodeEnabled(active);
+      setTeacherCodeStatus((prev) => ({
+        ...prev,
+        checked: true,
+        active,
+        reason: active ? '' : 'Disabled by you. Parents cannot submit new link requests until you re-enable it.',
+      }));
+      setLearnerActionMsg({
+        text: active
+          ? `Registration code (${teacherRegCode}) is now active.`
+          : 'Registration code disabled. Existing class learners remain unaffected.',
+        type: 'ok',
+      });
+    } catch (err) {
+      setLearnerActionMsg({
+        text: `Could not update code state: ${err.message}`,
+        type: 'error',
+      });
+    } finally {
+      setCodeSaving(false);
+    }
+  }
+
+  // Approve or Reject a Pending Child Link Request in Supabase
+  async function handleApproveOrRejectParent(learner, nextStatus, reason = null) {
     if (!learner) return;
     setApprovingLearnerId(learner.id || learner.full_name);
     setLearnerActionMsg({ text: '', type: '' });
     try {
-      await updateParentApprovalStatus(learner, nextStatus);
+      await updateParentApprovalStatus(learner, nextStatus, reason);
       await loadMyLearners();
       setLearnerActionMsg({
         text:
           nextStatus === 'approved'
-            ? `Approved parent & learner account for "${cleanStudentName(learner.full_name)}". They can now log in and access their dashboard on any device!`
-            : `Declined parent registration for "${cleanStudentName(learner.full_name)}".`,
+            ? `Confirmed child link for "${cleanStudentName(learner.full_name)}". They now appear in My Learners and on their parent's dashboard.`
+            : `Declined child link request for "${cleanStudentName(learner.full_name)}". The parent can review this notice in their dashboard.`,
         type: nextStatus === 'approved' ? 'ok' : 'error',
       });
     } catch (err) {
       setLearnerActionMsg({
-        text: `Failed updating approval status: ${err.message}`,
+        text: `Failed updating child link status: ${err.message}`,
         type: 'error',
       });
     } finally {
@@ -3200,7 +3248,7 @@ const handleFileSelected = async (file) => {
       Promise.all([
         supabase
           .from('teachers')
-          .select('status, is_active, cdc_id, registration_code')
+          .select('status, is_active, cdc_id, registration_code, registration_code_active')
           .eq('id', currentUserId)
           .maybeSingle(),
         supabase
@@ -3213,10 +3261,9 @@ const handleFileSelected = async (file) => {
           const tRow = tRes.data;
           if (!tRow) return;
           const dbCode = normalizeRegistrationCode(tRow.registration_code);
+          const isCodeActive = tRow.registration_code_active !== false;
+          setRegCodeEnabled(isCodeActive);
           if (dbCode && teacherRegCode && dbCode !== normalizeRegistrationCode(teacherRegCode)) {
-            console.error(
-              `[RegCode Mismatch] Dashboard code (${teacherRegCode}) differs from DB registration_code (${dbCode}). Syncing to DB code.`
-            );
             setTeacherRegCode(tRow.registration_code);
           } else if (dbCode && !teacherRegCode) {
             setTeacherRegCode(tRow.registration_code);
@@ -3226,6 +3273,13 @@ const handleFileSelected = async (file) => {
               checked: true,
               active: false,
               reason: `Your teacher account status is "${tRow.status || 'inactive'}". Parents cannot use your code until MSWDO approves/reactivates your account.`,
+              dbCode,
+            });
+          } else if (!isCodeActive) {
+            setTeacherCodeStatus({
+              checked: true,
+              active: false,
+              reason: 'You disabled this registration code. Click "Enable Code" to accept new parent link requests.',
               dbCode,
             });
           } else if (!tRow.cdc_id || (cRes.count || 0) === 0) {
@@ -3486,28 +3540,24 @@ const handleFileSelected = async (file) => {
             </div>
           </div>
 
-          {/* Pending Parent Account Approvals Banner on Overview */}
-          {myLearners.some((l) => l.approval_status === 'pending') && (
+          {/* Pending Child Link Requests Banner on Overview */}
+          {pendingLinkRequests.length > 0 && (
             <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
               <div>
                 <div className="text-xs font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
                   <Icon name="clock" size={14} />
-                  <span>Parent Account Registrations Awaiting Your Approval</span>
+                  <span>Pending Child Link Requests</span>
                 </div>
                 <p className="text-xs text-amber-800 mt-1 m-0">
-                  You have{' '}
-                  <strong>
-                    {myLearners.filter((l) => l.approval_status === 'pending').length}
-                  </strong>{' '}
-                  parent/learner registration(s) waiting for your approval before they can access their child&apos;s dashboard.
+                  You have <strong>{pendingLinkRequests.length}</strong> pending parent link request(s) waiting for your confirmation in My Learners.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setActiveTab('mylearners')}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs cursor-pointer shrink-0"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs cursor-pointer shrink-0 border-none"
               >
-                Review &amp; Approve in My Learners →
+                Review Requests in My Learners →
               </button>
             </div>
           )}
@@ -4193,18 +4243,27 @@ const handleFileSelected = async (file) => {
                 <Icon name="key" size={13} />
                 <span>Parent Registration &amp; Approval Center</span>
               </div>
-              <h4 className="text-base font-bold text-slate-900 m-0">
-                Your Class Parent Registration Code:{' '}
+              <h4 className="text-base font-bold text-slate-900 m-0 flex flex-wrap items-center gap-2">
+                <span>Your Class Parent Registration Code:</span>
                 <span className="font-mono text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200 select-all">
-                  {teacherRegCode || 'ELH-DALIRIG'}
+                  {teacherRegCode || 'Not Set'}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                    regCodeEnabled
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  {regCodeEnabled ? 'Active' : 'Disabled'}
                 </span>
               </h4>
               <p className="text-xs text-slate-500 m-0">
-                Share this code with parents so they can register on the Sign Up page, or create a parent account directly below. Parents who register with your code require your approval before accessing their child&apos;s dashboard.
+                Share this code with parents so they can link their children inside their dashboard, or create a parent account directly. Pending requests appear separately below for your confirmation.
               </p>
               {teacherCodeStatus.checked && !teacherCodeStatus.active && (
                 <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold">
-                  Code Not Active Yet: {teacherCodeStatus.reason}
+                  Code Not Active: {teacherCodeStatus.reason}
                 </div>
               )}
             </div>
@@ -4217,7 +4276,7 @@ const handleFileSelected = async (file) => {
                   setCodeCopied(true);
                   setTimeout(() => setCodeCopied(false), 2000);
                 }}
-                className="px-3 py-2 rounded-xl bg-[#FAF5EC] hover:bg-[#F2E8D5] text-slate-800 font-bold text-xs border border-[#E5DAC4] cursor-pointer flex items-center gap-1.5"
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-[#FAF5EC] hover:bg-[#F2E8D5] text-slate-800 font-bold text-xs border border-[#E5DAC4] cursor-pointer flex items-center gap-1.5"
               >
                 <Icon name={codeCopied ? 'check' : 'copy'} size={14} />
                 <span>{codeCopied ? 'Copied!' : 'Copy Code'}</span>
@@ -4227,8 +4286,8 @@ const handleFileSelected = async (file) => {
                 type="button"
                 disabled={codeSaving}
                 onClick={handleRegenerateTeacherCode}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
-                title="Generate a new unique registration code and save to Supabase"
+                className="min-h-[42px] px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                title="Generate a new unique registration code and retire the old one"
               >
                 <Icon name="refresh" size={14} className={codeSaving ? 'animate-spin' : ''} />
                 <span>{codeSaving ? 'Saving...' : 'New Code'}</span>
@@ -4236,10 +4295,23 @@ const handleFileSelected = async (file) => {
 
               <button
                 type="button"
+                disabled={codeSaving}
+                onClick={handleToggleRegCodeEnabled}
+                className={`min-h-[42px] px-3 py-2 rounded-xl font-bold text-xs border cursor-pointer disabled:opacity-50 ${
+                  regCodeEnabled
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                }`}
+              >
+                {regCodeEnabled ? 'Disable Code' : 'Enable Code'}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setCreateParentModalOpen(true);
                 }}
-                className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-xs cursor-pointer flex items-center gap-1.5"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-xs cursor-pointer flex items-center gap-1.5"
               >
                 <Icon name="plus" size={14} />
                 <span>Create Parent Account</span>
@@ -4249,6 +4321,7 @@ const handleFileSelected = async (file) => {
 
           {learnerActionMsg.text && (
             <div
+              aria-live="polite"
               className={`p-3 rounded-xl text-xs font-bold flex items-center justify-between gap-2 ${learnerActionMsg.type === 'error'
                   ? 'bg-rose-50 text-rose-800 border border-rose-200'
                   : 'bg-emerald-50 text-emerald-900 border border-emerald-200'
@@ -4269,12 +4342,88 @@ const handleFileSelected = async (file) => {
             </div>
           )}
 
+          {/* Separate Section: Pending Link Requests (never mixed into active My Learners count) */}
+          {pendingLinkRequests.length > 0 && (
+            <div className="bg-amber-50/70 rounded-2xl border border-amber-300 p-5 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-fraunces text-base font-bold text-amber-950 m-0">
+                    Pending Link Requests ({pendingLinkRequests.length})
+                  </h4>
+                  <p className="text-xs text-amber-900 m-0 mt-0.5">
+                    Parents who entered your registration code and are waiting for your confirmation before their child joins your active class roster.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {pendingLinkRequests.map((req) => {
+                  const isBusy = approvingLearnerId === req.id;
+                  const guardianSummary = (req.guardians || []).length
+                    ? req.guardians.map((g) => `${g.full_name}${g.contact_number ? ` (${g.contact_number})` : ''}`).join(', ')
+                    : req.parent_name || 'Parent/Guardian';
+                  return (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-xl bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                          <Icon name="child" size={15} />
+                          <span>{cleanStudentName(req.full_name)}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                            Pending Request
+                          </span>
+                        </div>
+                        <div className="text-slate-700">
+                          <strong>Parent/Guardian:</strong> {guardianSummary}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {req.birthdate ? `Birthdate: ${req.birthdate} • ` : ''}
+                          {req.class_name ? `Class: ${req.class_name}` : req.cdc_name}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleApproveOrRejectParent(req, 'approved')}
+                          className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border-none"
+                        >
+                          <Icon name="check" size={13} />
+                          <span>Confirm Link</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setDeclineLinkModal({
+                              learner: req,
+                              reason: '',
+                              loading: false,
+                              error: '',
+                            })
+                          }
+                          className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold text-xs cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                        >
+                          <Icon name="close" size={13} />
+                          <span>Decline</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className={cardBox}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
-                <h3 className={cardBoxTitle}>My Learners</h3>
+                <h3 className={cardBoxTitle}>My Learners (Children Enrolled in Your Class)</h3>
                 <p className="text-[12.5px] text-dash-ink-soft m-0">
-                  Showing learners assigned to{' '}
+                  Showing verified children enrolled in your class at{' '}
                   <strong>
                     {myCdcName ||
                       (myBarangay ? `${myBarangay} Child Development Center` : 'Child Development Center')}
@@ -4283,10 +4432,10 @@ const handleFileSelected = async (file) => {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {myLearners.some((l) => l.approval_status === 'pending') && (
+                {pendingLinkRequests.length > 0 && (
                   <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1">
                     <Icon name="clock" size={13} />
-                    <span>{myLearners.filter((l) => l.approval_status === 'pending').length} Pending Approval</span>
+                    <span>{pendingLinkRequests.length} Pending Request{pendingLinkRequests.length === 1 ? '' : 's'}</span>
                   </span>
                 )}
                 <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 inline-flex items-center gap-1">
@@ -4315,56 +4464,45 @@ const handleFileSelected = async (file) => {
                   <table className={table}>
                     <thead>
                       <tr>
-                        <th className={th}>STUDENT NAME</th>
-                        <th className={th}>AGE / BIRTHDATE</th>
+                        <th className={th}>CHILD / LEARNER NAME</th>
+                        <th className={th}>BIRTHDATE / AGE</th>
                         <th className={th}>BARANGAY</th>
-                        <th className={th}>CONTACT</th>
-                        <th className={th}>APPROVAL STATUS</th>
+                        <th className={th}>GUARDIAN CONTACT</th>
+                        <th className={th}>STATUS</th>
                         <th className={th}>TOPIC PROGRESS</th>
                         <th className={th}>ACTIONS</th>
                       </tr>
                     </thead>
                     <tbody>
                       {myLearners.map((l) => {
-                        const isPending = l.approval_status === 'pending';
-                        const isRejected = l.approval_status === 'rejected';
-                        const isBusy = approvingLearnerId === (l.id || l.full_name);
-
+                        const guardians = l.guardians || [];
                         return (
-                          <tr
-                            key={l.id || l.full_name}
-                            className={isPending ? 'bg-amber-50/40' : ''}
-                          >
+                          <tr key={l.id}>
                             <td className={td}>
-                              <div className="flex items-center gap-2">
-                                <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0">
+                              <div className="flex items-start gap-2">
+                                <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
                                   <Icon name="child" size={15} />
                                 </span>
-                                <span className="font-bold text-slate-900">
-                                  {cleanStudentName(l.full_name)}
-                                </span>
+                                <div className="min-w-0">
+                                  <div className="font-bold text-slate-900">
+                                    {cleanStudentName(l.full_name)}
+                                  </div>
+                                  {guardians.length > 0 && (
+                                    <div className="text-[11px] text-slate-500">
+                                      Parent/Guardian: {guardians.map((g) => g.full_name).join(', ')}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </td>
                             <td className={td}>{l.birthdate || l.child_age || '-'}</td>
                             <td className={td}>{l.barangay || myBarangay || '-'}</td>
                             <td className={td}>{l.parent_contact || '-'}</td>
                             <td className={td}>
-                              {isPending ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 whitespace-nowrap">
-                                  <Icon name="clock" size={11} />
-                                  <span>Pending</span>
-                                </span>
-                              ) : isRejected ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
-                                  <Icon name="close" size={11} />
-                                  <span>Declined</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
-                                  <Icon name="check" size={11} />
-                                  <span>Approved</span>
-                                </span>
-                              )}
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
+                                <Icon name="check" size={11} />
+                                <span>Enrolled</span>
+                              </span>
                             </td>
                             <td className={td}>
                               {(() => {
@@ -4411,66 +4549,36 @@ const handleFileSelected = async (file) => {
                             </td>
                             <td className={`${td} whitespace-nowrap`}>
                               <div className="flex items-center gap-1.5 flex-nowrap">
-                                {isPending && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleApproveOrRejectParent(l, 'approved')}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                                    >
-                                      <Icon name="check" size={12} />
-                                      <span>Approve</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleApproveOrRejectParent(l, 'rejected')}
-                                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                                    >
-                                      <Icon name="close" size={12} />
-                                      <span>Decline</span>
-                                    </button>
-                                  </>
-                                )}
-                                {isRejected && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleApproveOrRejectParent(l, 'approved')}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                                  >
-                                    <Icon name="check" size={12} />
-                                    <span>Approve</span>
-                                  </button>
-                                )}
-                                {!isPending && !isRejected && l.id && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setWithdrawModal({
-                                          learner: l,
-                                          status: 'withdrawn',
-                                          reason: '',
-                                          loading: false,
-                                          error: '',
-                                        })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer"
-                                    >
-                                      Withdraw
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setActiveTab('child_development')}
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                    >
-                                      <Icon name="seedling" size={12} />
-                                      <span>Assess ECCD</span>
-                                    </button>
-                                  </>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setLearnerDetailModal(l)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors cursor-pointer border-none"
+                                >
+                                  Details
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setWithdrawModal({
+                                      learner: l,
+                                      status: 'withdrawn',
+                                      reason: '',
+                                      loading: false,
+                                      error: '',
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer"
+                                >
+                                  Withdraw
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('child_development')}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <Icon name="seedling" size={12} />
+                                  <span>Assess ECCD</span>
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -4482,18 +4590,146 @@ const handleFileSelected = async (file) => {
 
                 {myLearners.length === 0 && (
                   <p className="text-[13px] mt-3 text-dash-ink-soft">
-                    No learners recorded yet for{' '}
-                    {myCdcName ||
-                      (myBarangay
-                        ? `${myBarangay} Child Development Center`
-                        : 'this Child Development Center')}
-                    . Share your Registration Code (<strong>{teacherRegCode}</strong>) or click{' '}
-                    <strong>+ Create Parent Account</strong> above.
+                    No active enrolled children in your class yet. Share your Registration Code (<strong>{teacherRegCode}</strong>) or click{' '}
+                    <strong>Create Parent Account</strong> above.
                   </p>
                 )}
               </>
             )}
           </div>
+
+          {/* Modal: Learner & Parent/Guardian Details */}
+          {learnerDetailModal && (
+            <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 space-y-4 text-xs">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h4 className="font-fraunces text-base font-bold text-slate-900 m-0">
+                      {cleanStudentName(learnerDetailModal.full_name)}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 m-0 mt-0.5">
+                      {learnerDetailModal.class_name || learnerDetailModal.cdc_name || 'Class Learner'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLearnerDetailModal(null)}
+                    aria-label="Close learner details"
+                    className="text-slate-400 hover:text-slate-700 bg-transparent border-none cursor-pointer"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <div><strong>Birthdate / Age:</strong> {learnerDetailModal.birthdate || learnerDetailModal.child_age || '-'}</div>
+                  <div><strong>Barangay:</strong> {learnerDetailModal.barangay || myBarangay || '-'}</div>
+                  <div className="pt-2 border-t border-slate-100">
+                    <div className="font-bold text-slate-800 mb-1.5">
+                      Parent / Guardian Contact{(learnerDetailModal.guardians || []).length > 1 ? 's' : ''}
+                    </div>
+                    {(learnerDetailModal.guardians || []).length === 0 ? (
+                      <p className="text-slate-500 m-0">No parent/guardian contact recorded.</p>
+                    ) : (
+                      <ul className="space-y-1.5 list-none p-0 m-0">
+                        {learnerDetailModal.guardians.map((g) => (
+                          <li key={g.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="font-bold text-slate-900">
+                              {g.full_name}{' '}
+                              <span className="text-[10.5px] font-semibold text-slate-500">
+                                ({g.relationship || 'Parent/Guardian'})
+                              </span>
+                            </div>
+                            <div className="text-slate-600 mt-0.5">
+                              Contact: {g.contact_number || 'Not provided'}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setLearnerDetailModal(null)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#1E3F2B] text-white font-bold text-xs border-none cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal: Decline Pending Link Request with Optional Reason */}
+          {declineLinkModal && (
+            <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 space-y-4 text-xs">
+                <h4 className="font-fraunces text-base font-bold text-rose-800 m-0">
+                  Decline Link Request: {cleanStudentName(declineLinkModal.learner.full_name)}
+                </h4>
+                <p className="text-slate-600 m-0">
+                  Parent/Guardian: <strong>{declineLinkModal.learner.parent_name || 'Parent'}</strong>
+                </p>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setDeclineLinkModal((p) => ({ ...p, loading: true, error: '' }));
+                    try {
+                      await handleApproveOrRejectParent(
+                        declineLinkModal.learner,
+                        'rejected',
+                        declineLinkModal.reason
+                      );
+                      setDeclineLinkModal(null);
+                    } catch (err) {
+                      setDeclineLinkModal((p) => ({
+                        ...p,
+                        loading: false,
+                        error: err.message || 'Could not decline link request.',
+                      }));
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label htmlFor="decline-link-reason" className="block font-bold text-slate-800 mb-1">
+                      Reason / Note for Parent (Optional)
+                    </label>
+                    <input
+                      id="decline-link-reason"
+                      type="text"
+                      value={declineLinkModal.reason}
+                      onChange={(e) => setDeclineLinkModal((p) => ({ ...p, reason: e.target.value }))}
+                      placeholder="e.g. Child is enrolled in another section or CDC"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300"
+                    />
+                  </div>
+                  {declineLinkModal.error && (
+                    <p className="text-rose-700 font-semibold m-0">{declineLinkModal.error}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDeclineLinkModal(null)}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold border-none cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={declineLinkModal.loading}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 text-white font-bold border-none cursor-pointer disabled:opacity-50"
+                    >
+                      {declineLinkModal.loading ? 'Declining...' : 'Confirm Decline'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
 
           {/* Modal: Teacher Directly Creates a Parent & Child Account */}
           {createParentModalOpen && (
