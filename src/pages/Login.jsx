@@ -170,28 +170,8 @@ export default function Login({ embedded = false, isFlipping = false }) {
         }
 
         if (effectiveRole === 'student') {
-          const { data: prof } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', user.id)
-            .maybeSingle();
-
-          const approvalInfo = await getStudentApprovalStatus(user, prof);
-          if (approvalInfo.approval_status === 'pending' || approvalInfo.approval_status === 'rejected') {
-            await supabase.auth.signOut();
-            if (active) {
-              const teacherLabel = approvalInfo.adviser_name || 'your assigned Day Care Teacher';
-              setMsg({
-                text:
-                  approvalInfo.approval_status === 'rejected'
-                    ? 'Your registration was declined by the assigned teacher. Please coordinate with your Child Development Center.'
-                    : `Your parent account is pending approval from ${teacherLabel}. Please wait for your teacher to approve your registration.`,
-                type: 'error',
-              });
-              setCheckingSession(false);
-            }
-            return;
-          }
+          // Parents enter the dashboard directly where ParentOnboarding handles code entry and pending/declined link requests.
+          await syncStudentLogin(user, null);
         }
 
         if (active) {
@@ -367,29 +347,12 @@ export default function Login({ embedded = false, isFlipping = false }) {
       return { status: 'force_change', user: activeUser, effectiveRole };
     }
 
-    // Gate 2: Parent / Student Approval Gate
+    // Gate 2: Parents enter /parent/home directly and manage child link requests inside the dashboard
     if (effectiveRole === 'student') {
       try {
-        const approvalInfo = await getStudentApprovalStatus(activeUser, profile);
-        if (approvalInfo.approval_status === 'pending') {
-          await supabase.auth.signOut();
-          const teacherLabel = approvalInfo.adviser_name || 'your assigned Day Care Teacher';
-          return {
-            status: 'error',
-            message: `Your parent account is pending approval from ${teacherLabel}. Please wait for your teacher to approve your registration.`,
-          };
-        }
-        if (approvalInfo.approval_status === 'rejected') {
-          await supabase.auth.signOut();
-          return {
-            status: 'error',
-            message: 'Your registration was declined by the assigned teacher. Please coordinate with your Child Development Center.',
-          };
-        }
-
-        await syncStudentLogin(activeUser, profile);
+        await getStudentApprovalStatus(activeUser, profile);
       } catch (err) {
-        console.warn('Could not sync student login to teacher dashboard:', err);
+        console.warn('Could not inspect parent onboarding link status:', err);
       }
     }
 
