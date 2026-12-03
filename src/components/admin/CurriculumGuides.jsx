@@ -29,6 +29,7 @@ import {
   saveCurriculumGuideAssignments,
   removeCurriculumGuideAssignment,
 } from '../../lib/curriculumService.js';
+import CurriculumTopicsSkillsModal from './CurriculumTopicsSkillsModal.jsx';
 import {
   cardBox,
   cardBoxTitle,
@@ -91,6 +92,7 @@ export default function CurriculumGuides({
   const [guideModal, setGuideModal] = useState(null); // { id?, title, level, schoolYear, description, file, saving, error }
   const [deleteGuideModal, setDeleteGuideModal] = useState(null); // { guide, mode: 'archive'|'permanent', deps, checkingDeps, deleting, error }
   const [guideDetailModal, setGuideDetailModal] = useState(null); // { guide, teacherIds, cdcIds, classIds, notes, saving, error }
+  const [topicsSkillsGuide, setTopicsSkillsGuide] = useState(null);
   const [assignmentTargets, setAssignmentTargets] = useState({ teachers: [], cdcs: [], classes: [] });
 
   const reloadDbCurricula = async () => {
@@ -655,6 +657,7 @@ export default function CurriculumGuides({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {dbCurricula.map((g) => {
               const asgCount = (g.curriculum_guide_assignments || []).length;
+              const topicsCount = (g.topics || []).length;
               return (
                 <div
                   key={g.id}
@@ -667,6 +670,10 @@ export default function CurriculumGuides({
                       {g.file_path ? ' • File attached' : ''}
                       {' • '}
                       <span className="font-semibold text-ui-ink">
+                        {topicsCount} {topicsCount === 1 ? 'topic' : 'topics'}
+                      </span>
+                      {' • '}
+                      <span className="font-semibold text-ui-ink">
                         {asgCount} {asgCount === 1 ? 'assignment' : 'assignments'}
                       </span>
                     </div>
@@ -675,6 +682,13 @@ export default function CurriculumGuides({
                     )}
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setTopicsSkillsGuide(g)}
+                      className="px-2.5 py-1 rounded-lg bg-[#FAF5EC] text-[#1E3F2B] border border-[#D8CEB8] font-semibold cursor-pointer hover:bg-[#EFE7D6]"
+                    >
+                      Topics &amp; Skills
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -2296,6 +2310,14 @@ export default function CurriculumGuides({
             </form>
           </div>
         </div>
+      )}
+
+      {topicsSkillsGuide && (
+        <CurriculumTopicsSkillsModal
+          guide={topicsSkillsGuide}
+          onClose={() => setTopicsSkillsGuide(null)}
+          onChanged={reloadDbCurricula}
+        />
       )}
     </div>
   );
