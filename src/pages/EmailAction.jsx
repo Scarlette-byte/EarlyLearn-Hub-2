@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
+import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
 
 export default function EmailAction() {
   const [searchParams] = useSearchParams();
@@ -79,6 +80,9 @@ export default function EmailAction() {
         >
           Go to EarlyLearn Hub Login
         </Link>
+        <div className="pt-3 border-t border-ui-border">
+          <AppIdentityFooter variant="light" />
+        </div>
       </div>
     </div>
   );
