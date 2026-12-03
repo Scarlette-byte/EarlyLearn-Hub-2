@@ -10,10 +10,13 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import {
   buildDigestNotificationEmail,
+  getEmailProviderDiagnostics,
   isEmailSendingEnabled,
   sendTransactionalEmail,
   signUnsubscribeToken,
 } from '../_shared/emailProvider.ts';
+
+console.info('[send-notification-emails] cold_start', JSON.stringify(getEmailProviderDiagnostics()));
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -66,6 +69,28 @@ Deno.serve(async (req: Request) => {
     if (!prof || prof.role !== 'admin' || prof.is_active !== true) {
       return jsonResponse({ error: 'Forbidden.' }, 403);
     }
+  }
+
+  let bodyPayload: Record<string, unknown> = {};
+  try {
+    const rawBody = await req.text();
+    if (rawBody.trim()) {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object') {
+        bodyPayload = parsed as Record<string, unknown>;
+      }
+    }
+  } catch {
+    bodyPayload = {};
+  }
+
+  const requestedAction = String(bodyPayload.action || bodyPayload.mode || '').trim().toLowerCase();
+  if (requestedAction === 'self_check' || requestedAction === 'self-check') {
+    return jsonResponse({
+      ok: true,
+      action: 'self_check',
+      ...getEmailProviderDiagnostics(),
+    });
   }
 
   if (!isEmailSendingEnabled()) {
@@ -212,6 +237,12 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const { data: recipientProfile } = await supabaseAdmin
+      .from('profiles')
+      .select('full_name')
+      .eq('id', first.user_id)
+      .maybeSingle();
+
     const unsubToken = await signUnsubscribeToken(first.user_id, first.category);
     const unsubscribeUrl = `${appOrigin}/email-action?mode=unsubscribe&token=${unsubToken}`;
     const emailContent = buildDigestNotificationEmail({
@@ -222,10 +253,13 @@ Deno.serve(async (req: Request) => {
 
     const res = await sendTransactionalEmail({
       to: recipientEmail,
+      toName: String(recipientProfile?.full_name || '').trim() || undefined,
       subject: emailContent.subject,
       html: emailContent.html,
       text: emailContent.text,
       unsubscribeUrl,
+      eventType: first.event_type,
+      tags: [first.event_type, first.category].filter(Boolean),
       templateKey: first.category,
       params: {
         class_name: first.class_name || 'EarlyLearn Hub',
@@ -269,11 +303,14 @@ Deno.serve(async (req: Request) => {
       });
       sentCount += batch.length;
     } else {
+      const retryable = res.retryable !== false;
       for (const row of batch) {
         const nextAttempts = (row.attempts || 0) + 1;
-        const isDead = nextAttempts >= (row.max_attempts || 5);
+        const isDead = retryable && nextAttempts >= (row.max_attempts || 5);
         const backoffSeconds = Math.min(3600, Math.pow(2, nextAttempts) * 60);
-        const nextRetryIso = new Date(Date.now() + backoffSeconds * 1000).toISOString();
+        const nextRetryIso = retryable
+          ? new Date(Date.now() + backoffSeconds * 1000).toISOString()
+          : '9999-12-31T23:59:59.000Z';
 
         await supabaseAdmin
           .from('email_outbox')
@@ -281,7 +318,7 @@ Deno.serve(async (req: Request) => {
             status: isDead ? 'dead_letter' : 'failed',
             attempts: nextAttempts,
             next_retry_at: nextRetryIso,
-            last_error: res.error || 'Unknown email provider error',
+            last_error: res.error || 'email_send_failed',
             provider: res.provider,
           })
           .eq('id', row.id);
@@ -297,7 +334,8 @@ Deno.serve(async (req: Request) => {
           batch_size: batch.length,
           event_type: first.event_type,
           provider: res.provider,
-          error: res.error || 'Unknown error',
+          retryable,
+          error: res.error || 'email_send_failed',
         },
       });
       failedCount += batch.length;

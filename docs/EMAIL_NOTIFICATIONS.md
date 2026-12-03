@@ -53,9 +53,17 @@
 
 ---
 
-## 5. Unused Provider Code (Kept for Your Decision)
+## 5. Provider Interface Architecture (`_shared/emailProvider.ts`)
 
-To avoid breaking fallback options prematurely, the existing **Resend** and **SMTP (`nodemailer`)** branches in `supabase/functions/_shared/emailProvider.ts` (and optional Resend fallback in `supabase/functions/admin-invite/index.ts`) were kept switchable behind `EMAIL_PROVIDER`. If you want only Brevo, those branches can be deleted cleanly after Brevo is verified in production.
+`supabase/functions/_shared/emailProvider.ts` defines a common `EmailProvider` interface with two implementations:
+
+- **`resend` (`ResendEmailProvider` — default when `EMAIL_PROVIDER` is unset):** Preserves the existing Resend API (`https://api.resend.com/emails`) behavior unchanged.
+- **`brevo` (`BrevoEmailProvider` — selected when `EMAIL_PROVIDER=brevo`):** Sends transactional HTML/text emails via `POST https://api.brevo.com/v3/smtp/email` using `api-key` from `BREVO_API_KEY`, `sender` (`{ email, name }`) parsed from `EMAIL_FROM` (supports both `"Name <email>"` and a bare email), `to` (`[{ email, name }]`), `subject`, `htmlContent`, `textContent`, `tags` (event type & category), and `List-Unsubscribe` headers.
+- **Brevo Error Mapping & Outbox Retries (`send-notification-emails`):**
+  - `401`/`403` (`brevo_auth_invalid`), `400` (`brevo_bad_request` — e.g., unverified sender or bad payload), and other `4xx` (`brevo_client_<status>`) are marked `status = 'failed'` immediately without retrying.
+  - `429` (`brevo_rate_limited`), `5xx` (`brevo_server_<status>`), and network errors (`brevo_network_error`) retry with exponential backoff up to `max_attempts` before moving to `dead_letter`.
+  - Only short generic error codes are stored in `email_outbox.last_error` and `audit.logs`; raw API responses and keys are never logged or stored.
+- **Provider Self-Check:** `send-notification-emails` logs a boolean-only diagnostic summary at cold start and accepts an authorized (admin JWT, `service_role`, or `x-webhook-secret`) `POST` with `{ "action": "self_check" }` returning `{ ok, action, notificationsEnabled, provider, providerSupported, ready, secrets }` with boolean flags only (no secret values).
 
 ---
 
@@ -146,3 +154,94 @@ To avoid breaking fallback options prematurely, the existing **Resend** and **SM
        APP_ORIGIN="https://your-app-url.vercel.app"
      ```
   3. Deploy `send-notification-emails` and `notification-email-preferences` (`supabase functions deploy send-notification-emails notification-email-preferences teacher-approval`), and ensure the `email_outbox` `INSERT` Database Webhook points to `send-notification-emails`.
+
+---
+
+## 9. Brevo Provider Setup, Operations & Switching Back to Resend
+
+> **Security note:** Never paste live API keys (`xkeysib-...` or `re_...`) into source files, `.env`, frontend `VITE_*` variables, or docs. Store them only in Supabase Edge Function Secrets.
+
+### Required Supabase Edge Function Secrets
+
+Set these secrets via Supabase CLI (or **Supabase Dashboard → Edge Functions → Secrets**):
+
+```powershell
+supabase secrets set `
+  EMAIL_NOTIFICATIONS_ENABLED=true `
+  EMAIL_PROVIDER=brevo `
+  BREVO_API_KEY="xkeysib-REPLACE_ME" `
+  EMAIL_FROM="EarlyLearn Hub <noreply@YOUR_VERIFIED_SENDER_OR_DOMAIN>" `
+  EMAIL_SIGNING_SECRET="REPLACE_WITH_32_CHAR_RANDOM_SECRET" `
+  EMAIL_WEBHOOK_SECRET="REPLACE_WITH_DB_WEBHOOK_SECRET" `
+  APP_ORIGIN="https://your-app-url.vercel.app"
+```
+
+- `EMAIL_FROM` accepts either `"Display Name <sender@example.com>"` or a bare email `"sender@example.com"`.
+- Optional: set `EMAIL_REPLY_TO="mswdo@manolofortich.gov.ph"`, `BREVO_WEBHOOK_SECRET`, and `BREVO_LIST_ID` if using Brevo delivery webhooks/contact sync.
+- Redeploy the functions that import `_shared/emailProvider.ts`:
+  ```powershell
+  supabase functions deploy send-notification-emails notification-email-preferences
+  ```
+
+### How to Verify a Sender in Brevo
+
+1. Log in to Brevo → **Senders, Domains & Dedicated IPs → Senders**.
+2. Click **Add a sender**, enter the From Name (e.g., `EarlyLearn Hub - MSWDO Manolo Fortich`) and the exact email address you will put in `EMAIL_FROM`.
+3. Open the verification email sent to that address and click the confirmation link so the sender shows **Verified**.
+4. If `EMAIL_FROM` is not verified in Brevo, Brevo returns HTTP `400` and the outbox records `brevo_bad_request` (`status = 'failed'`, no retry).
+
+### Free Plan Daily Send Limit
+
+- Brevo's **Free** plan allows up to **300 transactional emails/day**.
+- `send-notification-emails` defaults to `EMAIL_DAILY_CAP=250` (leaving a 50-email buffer). Once reached, high-priority announcements/approvals are prioritized first and remaining queued rows automatically resume at the next UTC day (`00:00:00Z`).
+
+### How to Test With Your Own Email
+
+1. **Run Provider Self-Check (no emails sent, no secrets printed):**
+   Invoke `send-notification-emails` as an active Admin (or with `x-webhook-secret`) with body `{"action": "self_check"}`:
+   ```powershell
+   curl -X POST "https://YOUR_PROJECT_REF.supabase.co/functions/v1/send-notification-emails" `
+     -H "Content-Type: application/json" `
+     -H "x-webhook-secret: REPLACE_WITH_DB_WEBHOOK_SECRET" `
+     -d '{"action":"self_check"}'
+   ```
+   Confirm the response returns `"provider": "brevo"`, `"ready": true`, and `"BREVO_API_KEY": true` / `"EMAIL_FROM": true`.
+2. **Verify your own inbox:** Sign in to EarlyLearn Hub, open **Email Alerts** in your profile/settings, enter your own personal email address, and click the verification link in the email you receive.
+3. **Trigger a live outbox send:** Post a test announcement or click **Process Queue Now** in **Admin → Email Log**. Confirm:
+   - Your inbox receives the HTML/text email with escaped content and the one-click **Unsubscribe** link.
+   - **Admin → Email Log** shows `status: sent` and `via brevo`.
+
+### How to Rotate `BREVO_API_KEY`
+
+1. In Brevo → **SMTP & API → API Keys**, click **Generate a new API key** (give it a dated name, e.g., `earlylearn-prod-YYYY-MM`).
+2. Update the Supabase secret (do not delete the old key yet):
+   ```powershell
+   supabase secrets set BREVO_API_KEY="xkeysib-NEW_KEY_REPLACE_ME"
+   ```
+3. Run the `self_check` call and send one test verification/notification email to confirm the new key works.
+4. Return to Brevo → **SMTP & API → API Keys** and revoke/delete the old key.
+
+### SPF / DKIM / DMARC (If Using Your Own Domain)
+
+If you send from a custom domain (e.g., `noreply@manolofortich.gov.ph`) instead of a single verified personal sender:
+
+1. In Brevo → **Senders, Domains & Dedicated IPs → Domains**, click **Add a domain** and enter your domain (or subdomain such as `mail.manolofortich.gov.ph`).
+2. Copy the DNS records Brevo provides:
+   - **SPF (`TXT`):** authorize Brevo (`include:spf.brevo.com` merged into your existing SPF record if one already exists).
+   - **DKIM (`TXT` or `CNAME`):** the 1–2 Brevo DKIM selector records.
+   - **DMARC (`TXT` at `_dmarc.yourdomain`):** e.g., `v=DMARC1; p=none; rua=mailto:dmarc@YOUR_DOMAIN` (tighten to `p=quarantine` / `p=reject` after verifying delivery).
+3. Add those records in your DNS provider (or send them to the Municipality of Manolo Fortich IT administrator) and click **Authenticate** in Brevo once DNS propagates.
+
+### How to Switch Back to Resend (`EMAIL_PROVIDER` Only)
+
+Assuming `RESEND_API_KEY` is set in Supabase secrets and your `EMAIL_FROM` address/domain is verified in Resend, switch back without changing code or redeploying:
+
+```powershell
+supabase secrets set EMAIL_PROVIDER=resend
+```
+
+Or unset `EMAIL_PROVIDER` entirely (since `resend` is the default when `EMAIL_PROVIDER` is unset):
+
+```powershell
+supabase secrets unset EMAIL_PROVIDER
+```
