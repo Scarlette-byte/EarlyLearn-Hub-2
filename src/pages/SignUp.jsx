@@ -8,6 +8,7 @@ import { feedback } from '../components/ui/FeedbackProvider.jsx';
 import PasswordStrengthMeter from '../components/PasswordStrengthMeter.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
 import GoogleAuthButton from '../components/GoogleAuthButton.jsx';
+import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
 
 export default function SignUp({ embedded = false, isFlipping = false }) {
   const navigate = useNavigate();
@@ -457,6 +458,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
           <div className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
             <div className="lg:col-span-12">{formPanel}</div>
           </div>
+          <AppIdentityFooter variant="dark" className="relative z-10 mt-3 px-2" />
         </div>
       )}
 
