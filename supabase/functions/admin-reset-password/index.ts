@@ -1,8 +1,8 @@
 // Supabase Edge Function: admin-reset-password
-// Unified, server-authorized password reset endpoint.
+// Administrator-only password reset endpoint.
 // Scope matrix:
-//   - admin   -> teachers and parents (student) only
-//   - teacher -> ONLY her own approved parents (linked via classes/enrollments/student_parents)
+//   - admin   -> teachers and parents (student) only (never Google-only accounts or admins/self)
+//   - teacher -> NONE (403; revoked)
 //   - student -> NONE (403)
 //   - target = admin -> NOBODY (403; admins recover via email reset link)
 //   - target = self  -> NOBODY (403)
@@ -54,34 +54,6 @@ function generateTempPassword(length = 12): string {
   return chars.join('');
 }
 
-async function isTeachersApprovedParent(
-  supabaseAdmin: ReturnType<typeof createClient>,
-  teacherId: string,
-  parentUserId: string
-): Promise<boolean> {
-  // Verify via normalized tables: student_parents -> enrollments -> classes(teacher_id)
-  const { data: spRows } = await supabaseAdmin
-    .from('student_parents')
-    .select('student_id')
-    .eq('parent_id', parentUserId);
-
-  const studentIds = (spRows || []).map((r: { student_id: string }) => r.student_id).filter(Boolean);
-  if (studentIds.length > 0) {
-    const { data: enrRows } = await supabaseAdmin
-      .from('enrollments')
-      .select('id, status, class_id, classes!inner(teacher_id)')
-      .in('student_id', studentIds)
-      .eq('classes.teacher_id', teacherId);
-
-    const hasApproved = (enrRows || []).some(
-      (e: { status?: string }) => !e.status || e.status === 'active' || e.status === 'approved'
-    );
-    if (hasApproved) return true;
-  }
-
-  return false;
-}
-
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
@@ -107,31 +79,19 @@ Deno.serve(async (req: Request) => {
   }
 
   const callerRole = String(caller.app_metadata?.role || '').toLowerCase().trim();
-  if (callerRole !== 'admin' && callerRole !== 'teacher') {
-    return jsonResponse({ error: 'Forbidden: Only Administrators or Teachers can issue password resets.' }, 403);
+  if (callerRole !== 'admin') {
+    return jsonResponse({ error: 'Forbidden: Only MSWD Administrators can issue password resets.' }, 403);
   }
 
-  // Verify caller is active in profiles (and approved if teacher)
+  // Verify caller is active in profiles
   const { data: callerProfile } = await supabaseAdmin
     .from('profiles')
     .select('role, is_active, full_name')
     .eq('id', caller.id)
     .maybeSingle();
 
-  if (!callerProfile || callerProfile.is_active !== true) {
-    return jsonResponse({ error: 'Forbidden: Your account is inactive.' }, 403);
-  }
-
-  if (callerRole === 'teacher') {
-    const { data: callerTeacher } = await supabaseAdmin
-      .from('teachers')
-      .select('status, is_active')
-      .eq('id', caller.id)
-      .maybeSingle();
-
-    if (!callerTeacher || callerTeacher.is_active === false || (callerTeacher.status && callerTeacher.status !== 'approved')) {
-      return jsonResponse({ error: 'Forbidden: Only approved teachers can reset parent passwords.' }, 403);
-    }
+  if (!callerProfile || callerProfile.role !== 'admin' || callerProfile.is_active !== true) {
+    return jsonResponse({ error: 'Forbidden: Active administrator account required.' }, 403);
   }
 
   // 2. Parse payload (never accept a caller-chosen password)
@@ -190,19 +150,6 @@ Deno.serve(async (req: Request) => {
 
   if (callerRole === 'admin' && targetRole !== 'teacher' && targetRole !== 'student') {
     return jsonResponse({ error: 'Forbidden: Target role cannot be reset.' }, 403);
-  }
-
-  if (callerRole === 'teacher') {
-    if (targetRole !== 'student') {
-      return jsonResponse({ error: 'Forbidden: Teachers can only reset parent/learner accounts.' }, 403);
-    }
-    const scoped = await isTeachersApprovedParent(supabaseAdmin, caller.id, targetUserId);
-    if (!scoped) {
-      return jsonResponse(
-        { error: 'Forbidden: You can only reset passwords for approved parents enrolled in your own class.' },
-        403
-      );
-    }
   }
 
   // 4. Rate limits (per-actor: 10/hour; per-target: 3/hour) via audit.logs
