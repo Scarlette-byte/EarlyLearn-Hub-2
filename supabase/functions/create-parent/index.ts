@@ -1,7 +1,8 @@
 // Supabase Edge Function: create-parent
 // Allows an approved Teacher (scoped to their own CDC/class) or an Admin
 // to provision a Parent & Learner account with a server-generated CSPRNG one-time password
-// (24h expiry, must_change_password: true). Never stores plaintext passwords anywhere.
+// (24h expiry, must_change_password: true) and normalized `students` + `student_parents` + `enrollments`.
+// Never logs plaintext passwords.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 
@@ -64,15 +65,36 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Forbidden: Only Administrators or approved Teachers can create parent accounts.' }, 403);
   }
 
+  let effectiveTeacherId: string | null = null;
+  let teacherCdcId: string | null = null;
+  let teacherBarangayId: string | null = null;
+
   if (callerRole === 'teacher') {
     const { data: callerTeacher } = await supabaseAdmin
       .from('teachers')
-      .select('status, is_active')
+      .select('status, is_active, cdc_id, barangay_id')
       .eq('id', caller.id)
       .maybeSingle();
-    if (!callerTeacher || callerTeacher.is_active === false || (callerTeacher.status && callerTeacher.status !== 'approved')) {
+    if (!callerTeacher || callerTeacher.is_active === false || callerTeacher.status !== 'approved') {
       return jsonResponse({ error: 'Forbidden: Teacher account is not approved.' }, 403);
     }
+    effectiveTeacherId = caller.id;
+    teacherCdcId = callerTeacher.cdc_id || null;
+    teacherBarangayId = callerTeacher.barangay_id || null;
+  }
+
+  // Rate limit: max 20 parent creations per hour per actor
+  const oneHourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
+  const { count: recentCreations } = await supabaseAdmin
+    .schema('audit')
+    .from('logs')
+    .select('id', { count: 'exact', head: true })
+    .eq('actor_uid', caller.id)
+    .eq('event_type', 'parent_account_created')
+    .gte('created_at', oneHourAgo);
+
+  if ((recentCreations ?? 0) >= 20) {
+    return jsonResponse({ error: 'Rate limit exceeded: too many accounts created this hour.' }, 429);
   }
 
   let payload: {
@@ -103,11 +125,44 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'authEmail, parentName, and childName are required.' }, 400);
   }
 
+  if (callerRole === 'admin') {
+    effectiveTeacherId = payload.teacherId || null;
+  }
+
+  // Resolve active class server-side
+  let resolvedClassId: string | null = null;
+  let resolvedCdcId: string | null = teacherCdcId || payload.cdcId || null;
+  let resolvedBarangayId: string | null = teacherBarangayId;
+
+  if (effectiveTeacherId) {
+    const { data: clsRow } = await supabaseAdmin
+      .from('classes')
+      .select('id, cdc_id')
+      .eq('teacher_id', effectiveTeacherId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (clsRow) {
+      resolvedClassId = clsRow.id;
+      if (!resolvedCdcId) resolvedCdcId = clsRow.cdc_id;
+    }
+  }
+
+  if (resolvedCdcId && !resolvedBarangayId) {
+    const { data: cdcRow } = await supabaseAdmin
+      .from('child_development_centers')
+      .select('barangay_id')
+      .eq('id', resolvedCdcId)
+      .maybeSingle();
+    if (cdcRow?.barangay_id) resolvedBarangayId = cdcRow.barangay_id;
+  }
+
   const temporaryPassword = generateTempPassword(12);
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-  const effectiveTeacherId = callerRole === 'teacher' ? caller.id : payload.teacherId || null;
-
+  // Strictly create a Parent (`student` role) — never accept role from client
   const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
     email: authEmail,
     password: temporaryPassword,
@@ -118,13 +173,13 @@ Deno.serve(async (req: Request) => {
       temp_password_expires_at: expiresAt,
     },
     user_metadata: {
-      full_name: childName,
+      full_name: parentName,
       parent_name: parentName,
       child_name: childName,
       child_age: payload.childAge || '3-3.11',
       barangay: payload.barangay || null,
       cdc_name: payload.cdcName || null,
-      cdc_id: payload.cdcId || null,
+      cdc_id: resolvedCdcId,
       teacher_id: effectiveTeacherId,
       adviser_name: payload.teacherName || null,
       teacher_name: payload.teacherName || null,
@@ -135,15 +190,19 @@ Deno.serve(async (req: Request) => {
   });
 
   if (createErr || !created?.user) {
-    return jsonResponse({ error: createErr?.message || 'Failed to create parent account.' }, 400);
+    return jsonResponse(
+      { error: 'Unable to create parent account. Please check that the contact/email is not already registered.' },
+      400
+    );
   }
 
   const newUserId = created.user.id;
 
+  // Store the PARENT's name on profiles & parents (never store the child's name as profiles.full_name)
   await supabaseAdmin.from('profiles').upsert({
     id: newUserId,
     email: authEmail,
-    full_name: childName,
+    full_name: parentName,
     phone_number: displayIdentifier,
     role: 'student',
     is_active: true,
@@ -152,9 +211,50 @@ Deno.serve(async (req: Request) => {
 
   await supabaseAdmin.from('parents').upsert({
     id: newUserId,
-    full_name: parentName,
-    phone_number: displayIdentifier,
   });
+
+  // Provision the CHILD record in normalized `students` + `student_parents` + `enrollments`
+  const nameParts = childName.split(/\s+/).filter(Boolean);
+  const firstName = nameParts[0] || 'Learner';
+  const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : firstName;
+  const isPreK2 = String(payload.childAge || '').toLowerCase().includes('4-4.11');
+  const approxDate = new Date();
+  approxDate.setMonth(approxDate.getMonth() - (isPreK2 ? 52 : 40));
+  const birthdateIso = approxDate.toISOString().slice(0, 10);
+
+  let studentId: string | null = null;
+  const { data: studentRow } = await supabaseAdmin
+    .from('students')
+    .insert({
+      first_name: firstName,
+      last_name: lastName,
+      birthdate: birthdateIso,
+      barangay_id: resolvedBarangayId,
+      cdc_id: resolvedCdcId,
+      approval_status: 'approved',
+      approved_by: caller.id,
+      approved_at: new Date().toISOString(),
+    })
+    .select('id')
+    .single();
+
+  if (studentRow?.id) {
+    studentId = studentRow.id;
+    await supabaseAdmin.from('student_parents').upsert({
+      student_id: studentId,
+      parent_id: newUserId,
+      relationship: 'Parent',
+      is_primary_contact: true,
+    });
+
+    if (resolvedClassId) {
+      await supabaseAdmin.from('enrollments').upsert({
+        student_id: studentId,
+        class_id: resolvedClassId,
+        status: 'active',
+      });
+    }
+  }
 
   await supabaseAdmin.schema('audit').from('logs').insert({
     actor_uid: caller.id,
@@ -164,7 +264,7 @@ Deno.serve(async (req: Request) => {
     event_type: 'parent_account_created',
     metadata: {
       parent_user_id: newUserId,
-      child_name: childName,
+      student_id: studentId,
       teacher_id: effectiveTeacherId,
     },
   });
@@ -173,6 +273,7 @@ Deno.serve(async (req: Request) => {
     {
       ok: true,
       user: created.user,
+      studentId,
       temporaryPassword,
       expiresAt,
     },
