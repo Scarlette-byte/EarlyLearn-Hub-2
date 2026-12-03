@@ -9,6 +9,7 @@ import Icon from './Icons.jsx';
 import { feedback } from './ui/index.js';
 import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { DashboardTabSkeleton } from './ui/Skeleton.jsx';
+import AppIdentityFooter from './AppIdentityFooter.jsx';
 
 const PIN_STORAGE_KEY = 'earlylearn_sidebar_pinned';
 
@@ -46,6 +47,12 @@ export default function DashboardLayout({
   const collapseTimerRef = useRef(null);
 
   const isExpanded = hovered;
+
+  useEffect(() => {
+    document.title = title
+      ? `${title} | EarlyLearn Hub — Municipality of Manolo Fortich`
+      : 'EarlyLearn Hub — Municipality of Manolo Fortich';
+  }, [title]);
 
   function handleMouseEnter() {
     if (collapseTimerRef.current) {
@@ -344,6 +351,10 @@ export default function DashboardLayout({
             </Suspense>
           </motion.div>
         </AnimatePresence>
+
+        <div className="mt-10 pt-4 border-t border-ui-border">
+          <AppIdentityFooter variant="light" />
+        </div>
       </div>
     </div>
   );
