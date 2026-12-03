@@ -2,7 +2,7 @@
 // Public self-registration for Day Care Workers / Teachers.
 // Always sets server-trusted `app_metadata = { role: 'teacher', teacher_status: 'pending' }`.
 // Rate-limited; optionally uploads proof of appointment to private `teacher-proofs` bucket;
-// notifies all active MSWD Administrators and logs the application.
+// DB trigger `trg_notify_teacher_application` notifies active MSWD Administrators + opt-in email.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 
@@ -36,9 +36,11 @@ Deno.serve(async (req: Request) => {
   let payload: {
     full_name?: string;
     auth_email?: string;
+    email?: string;
     display_identifier?: string;
     cdc_id?: string;
     position_title?: string;
+    position?: string;
     contact_number?: string;
     password?: string;
     privacy_consent?: boolean;
@@ -53,10 +55,12 @@ Deno.serve(async (req: Request) => {
   }
 
   const fullName = String(payload.full_name || '').trim();
-  const authEmail = String(payload.auth_email || '').trim().toLowerCase();
+  const authEmail = String(payload.auth_email || payload.email || '').trim().toLowerCase();
   const displayIdentifier = String(payload.display_identifier || authEmail).trim();
   const cdcId = String(payload.cdc_id || '').trim();
-  const positionTitle = String(payload.position_title || 'Child Development Worker').trim();
+  const positionTitle = String(
+    payload.position_title || payload.position || 'Child Development Worker'
+  ).trim();
   const contactNumber = String(payload.contact_number || displayIdentifier).trim();
   const password = String(payload.password || '');
   const privacyConsent = payload.privacy_consent === true;
@@ -78,16 +82,18 @@ Deno.serve(async (req: Request) => {
     'unknown';
   const oneHourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
 
-  const { count: recentCount } = await supabaseAdmin
-    .schema('audit')
-    .from('logs')
-    .select('id', { count: 'exact', head: true })
-    .eq('event_type', 'teacher_signup_attempt')
-    .contains('metadata', { ip: clientIp })
-    .gte('created_at', oneHourAgo);
+  if (clientIp !== 'unknown') {
+    const { count: recentCount } = await supabaseAdmin
+      .schema('audit')
+      .from('logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('event_type', 'teacher_signup_attempt')
+      .contains('metadata', { ip: clientIp })
+      .gte('created_at', oneHourAgo);
 
-  if ((recentCount ?? 0) >= 5 && clientIp !== 'unknown') {
-    return jsonResponse({ error: 'Too many registration attempts. Please try again later.' }, 429);
+    if ((recentCount ?? 0) >= 5) {
+      return jsonResponse({ error: 'Too many registration attempts. Please try again later.' }, 429);
+    }
   }
 
   await supabaseAdmin.schema('audit').from('logs').insert({
@@ -96,13 +102,13 @@ Deno.serve(async (req: Request) => {
     table_name: 'teachers',
     op: 'EVENT',
     event_type: 'teacher_signup_attempt',
-    metadata: { ip: clientIp, email: authEmail },
+    metadata: { ip: clientIp },
   });
 
-  // Verify CDC exists
+  // Verify CDC exists and fetch barangay info
   const { data: cdcRow, error: cdcErr } = await supabaseAdmin
     .from('child_development_centers')
-    .select('id, name, barangay_id')
+    .select('id, name, barangay_id, barangays(name)')
     .eq('id', cdcId)
     .maybeSingle();
 
@@ -110,7 +116,10 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Selected Day Care Center was not found.' }, 400);
   }
 
-  // Create Auth user strictly as pending teacher
+  const barangayName =
+    (cdcRow as { barangays?: { name?: string } | null })?.barangays?.name || 'Manolo Fortich';
+
+  // Create Auth user strictly as pending teacher (never trust client role/status claims)
   const { data: created, error: createErr } = await supabaseAdmin.auth.admin.createUser({
     email: authEmail,
     password,
@@ -130,7 +139,14 @@ Deno.serve(async (req: Request) => {
   });
 
   if (createErr || !created?.user) {
-    return jsonResponse({ error: createErr?.message || 'Could not create teacher application.' }, 400);
+    // Do not leak exact email/account existence
+    return jsonResponse(
+      {
+        error:
+          'Unable to submit teacher application with those details. If you already applied, try signing in to check your application status.',
+      },
+      400
+    );
   }
 
   const userId = created.user.id;
@@ -144,10 +160,13 @@ Deno.serve(async (req: Request) => {
       const binStr = atob(String(payload.proof_base64));
       const bytes = new Uint8Array(binStr.length);
       for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-      await supabaseAdmin.storage.from('teacher-proofs').upload(proofPath, bytes, {
-        contentType: payload.proof_content_type || 'application/octet-stream',
-        upsert: true,
-      });
+      const { error: uploadErr } = await supabaseAdmin.storage
+        .from('teacher-proofs')
+        .upload(proofPath, bytes, {
+          contentType: payload.proof_content_type || 'application/octet-stream',
+          upsert: true,
+        });
+      if (uploadErr) proofPath = null;
     } catch {
       proofPath = null;
     }
@@ -165,22 +184,26 @@ Deno.serve(async (req: Request) => {
 
   if (profErr) {
     await supabaseAdmin.auth.admin.deleteUser(userId);
-    return jsonResponse({ error: `Failed to create profile: ${profErr.message}` }, 500);
+    return jsonResponse({ error: 'Failed to create teacher profile.' }, 500);
   }
 
   const { error: tchErr } = await supabaseAdmin.from('teachers').upsert({
     id: userId,
+    full_name: fullName,
+    email: authEmail,
+    barangay: barangayName,
+    contact_number: contactNumber,
     cdc_id: cdcRow.id,
     barangay_id: cdcRow.barangay_id,
     position_title: positionTitle,
     status: 'pending',
-    is_active: true,
+    is_active: false,
     proof_path: proofPath,
   });
 
   if (tchErr) {
     await supabaseAdmin.auth.admin.deleteUser(userId);
-    return jsonResponse({ error: `Failed to create teacher application: ${tchErr.message}` }, 500);
+    return jsonResponse({ error: 'Failed to create teacher application.' }, 500);
   }
 
   await supabaseAdmin.from('consents').insert({
@@ -196,38 +219,11 @@ Deno.serve(async (req: Request) => {
     table_name: 'teachers',
     op: 'EVENT',
     event_type: 'teacher_registered',
-    metadata: { teacher_id: userId, cdc_id: cdcRow.id, cdc_name: cdcRow.name },
+    metadata: { teacher_id: userId, cdc_id: cdcRow.id },
   });
 
-  // Notify all active MSWD Admins
-  const { data: admins } = await supabaseAdmin
-    .from('profiles')
-    .select('id')
-    .eq('role', 'admin')
-    .eq('is_active', true);
-
-  if (Array.isArray(admins)) {
-    for (const adm of admins) {
-      await supabaseAdmin.rpc('create_notification', {
-        p_user_id: adm.id,
-        p_type: 'teacher_application',
-        p_title: 'New Teacher Application',
-        p_body: `${fullName} applied as ${positionTitle} at ${cdcRow.name}. Review in Manage Users → Teachers.`,
-        p_link: '/admin/users/teachers',
-      });
-      await supabaseAdmin.rpc('enqueue_notification_email', {
-        p_user_id: adm.id,
-        p_event_type: 'teacher_application',
-        p_category: 'submissions_and_approvals',
-        p_class_id: null,
-        p_class_name: cdcRow.name,
-        p_teacher_name: 'EarlyLearn Hub',
-        p_item_title: 'New Teacher Application',
-        p_action_link: '/admin/users/teachers',
-        p_idempotency_key: `teacher_application:${userId}:${adm.id}`,
-      });
-    }
-  }
+  // Note: `trg_notify_teacher_application` (migration 043) fires AFTER INSERT ON `public.teachers`
+  // to send in-app notifications and opt-in email outbox alerts to active administrators.
 
   return jsonResponse(
     {
