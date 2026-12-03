@@ -1,11 +1,15 @@
-// Shared email provider, signed unsubscribe token helper, and privacy-safe templates
+// Shared email provider interface, Resend & Brevo implementations,
+// signed unsubscribe token helper, and privacy-safe digest templates.
 
 export interface EmailSendInput {
   to: string;
+  toName?: string;
   subject: string;
   html: string;
   text: string;
   unsubscribeUrl?: string;
+  eventType?: string;
+  tags?: string[];
   templateKey?: 'class_updates' | 'announcements' | 'submissions_and_approvals' | 'verify_email';
   params?: Record<string, string | number>;
 }
@@ -13,13 +17,59 @@ export interface EmailSendInput {
 export interface EmailSendResult {
   ok: boolean;
   provider: string;
+  retryable?: boolean;
   error?: string;
 }
 
-const DEFAULT_FROM = 'EarlyLearn Hub - MSWDO Manolo Fortich <noreply@manolofortich.gov.ph>';
+export interface EmailProvider {
+  readonly name: string;
+  hasRequiredSecrets(): boolean;
+  send(input: EmailSendInput): Promise<EmailSendResult>;
+}
+
+export interface EmailProviderDiagnostics {
+  notificationsEnabled: boolean;
+  provider: string;
+  providerSupported: boolean;
+  ready: boolean;
+  secrets: {
+    BREVO_API_KEY: boolean;
+    RESEND_API_KEY: boolean;
+    EMAIL_FROM: boolean;
+    EMAIL_SIGNING_SECRET: boolean;
+    EMAIL_WEBHOOK_SECRET: boolean;
+    APP_ORIGIN: boolean;
+    BREVO_WEBHOOK_SECRET: boolean;
+  };
+}
+
+const DEFAULT_FROM_NAME = 'EarlyLearn Hub - MSWDO Manolo Fortich';
+const DEFAULT_FROM = `${DEFAULT_FROM_NAME} <noreply@manolofortich.gov.ph>`;
 
 export function isEmailSendingEnabled(): boolean {
   return String(Deno.env.get('EMAIL_NOTIFICATIONS_ENABLED') || 'true').toLowerCase() !== 'false';
+}
+
+export function getConfiguredEmailProviderName(): string {
+  const raw = String(Deno.env.get('EMAIL_PROVIDER') || '').toLowerCase().trim();
+  return raw || 'resend';
+}
+
+export function parseEmailFrom(rawFrom?: string): { email: string; name: string } {
+  const value = String(rawFrom || '').trim() || DEFAULT_FROM;
+  const angleMatch = value.match(/^(.*)<([^>]+)>$/);
+  if (angleMatch) {
+    const rawName = angleMatch[1].trim().replace(/^["']|["']$/g, '').trim();
+    const email = angleMatch[2].trim();
+    return {
+      email,
+      name: rawName || DEFAULT_FROM_NAME,
+    };
+  }
+  return {
+    email: value,
+    name: DEFAULT_FROM_NAME,
+  };
 }
 
 export async function sha256Hex(value: string): Promise<string> {
@@ -90,39 +140,31 @@ export async function verifyUnsubscribeToken(
   }
 }
 
-export async function sendTransactionalEmail(input: EmailSendInput): Promise<EmailSendResult> {
-  if (!isEmailSendingEnabled()) {
-    return { ok: false, provider: 'disabled', error: 'Email notifications are disabled by EMAIL_NOTIFICATIONS_ENABLED=false.' };
-  }
-
-  const from = Deno.env.get('EMAIL_FROM') || DEFAULT_FROM;
-  const replyTo = Deno.env.get('EMAIL_REPLY_TO') || undefined;
-  const explicitProvider = String(Deno.env.get('EMAIL_PROVIDER') || '').toLowerCase().trim();
-  const resendKey = Deno.env.get('RESEND_API_KEY') || '';
-  const brevoKey = Deno.env.get('BREVO_API_KEY') || '';
-  const smtpHost = Deno.env.get('SMTP_HOST') || '';
-
-  const provider =
-    explicitProvider ||
-    (brevoKey ? 'brevo' : resendKey ? 'resend' : smtpHost ? 'smtp' : 'unconfigured');
-
-  if (provider === 'unconfigured' || provider === 'disabled') {
-    return {
-      ok: false,
-      provider,
-      error: 'No email provider configured (set RESEND_API_KEY, BREVO_API_KEY, or SMTP_HOST/USER/PASS).',
-    };
-  }
-
+function buildListUnsubscribeHeaders(unsubscribeUrl?: string): Record<string, string> {
   const headers: Record<string, string> = {};
-  if (input.unsubscribeUrl) {
-    headers['List-Unsubscribe'] = `<${input.unsubscribeUrl}>`;
+  if (unsubscribeUrl) {
+    headers['List-Unsubscribe'] = `<${unsubscribeUrl}>`;
+  }
+  return headers;
+}
+
+class ResendEmailProvider implements EmailProvider {
+  readonly name = 'resend';
+
+  hasRequiredSecrets(): boolean {
+    return Boolean(Deno.env.get('RESEND_API_KEY'));
   }
 
-  if (provider === 'resend') {
+  async send(input: EmailSendInput): Promise<EmailSendResult> {
+    const resendKey = Deno.env.get('RESEND_API_KEY') || '';
     if (!resendKey) {
       return { ok: false, provider: 'resend', error: 'RESEND_API_KEY is not configured.' };
     }
+
+    const from = Deno.env.get('EMAIL_FROM') || DEFAULT_FROM;
+    const replyTo = Deno.env.get('EMAIL_REPLY_TO') || undefined;
+    const headers = buildListUnsubscribeHeaders(input.unsubscribeUrl);
+
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -139,99 +181,160 @@ export async function sendTransactionalEmail(input: EmailSendInput): Promise<Ema
         headers,
       }),
     });
+
     if (!res.ok) {
       const msg = await res.text().catch(() => '');
       return { ok: false, provider: 'resend', error: `Resend HTTP ${res.status}: ${msg.slice(0, 240)}` };
     }
     return { ok: true, provider: 'resend' };
   }
+}
 
-  if (provider === 'brevo') {
-    if (!brevoKey) {
-      return { ok: false, provider: 'brevo', error: 'BREVO_API_KEY is not configured.' };
-    }
-    const senderMatch = from.match(/^(.*)<([^>]+)>$/);
-    const senderName =
-      Deno.env.get('BREVO_SENDER_NAME') ||
-      (senderMatch ? senderMatch[1].trim() : 'EarlyLearn Hub - MSWDO Manolo Fortich');
-    const senderEmail =
-      Deno.env.get('BREVO_SENDER_EMAIL') || (senderMatch ? senderMatch[2].trim() : from);
+function mapBrevoHttpError(status: number): { retryable: boolean; error: string } {
+  if (status === 401 || status === 403) {
+    return { retryable: false, error: 'brevo_auth_invalid' };
+  }
+  if (status === 400) {
+    return { retryable: false, error: 'brevo_bad_request' };
+  }
+  if (status === 429) {
+    return { retryable: true, error: 'brevo_rate_limited' };
+  }
+  if (status >= 500) {
+    return { retryable: true, error: `brevo_server_${status}` };
+  }
+  return { retryable: false, error: `brevo_client_${status}` };
+}
 
-    const templateEnvMap: Record<string, string | undefined> = {
-      class_updates: Deno.env.get('BREVO_TEMPLATE_CLASS_UPDATE'),
-      announcements: Deno.env.get('BREVO_TEMPLATE_ANNOUNCEMENT'),
-      submissions_and_approvals: Deno.env.get('BREVO_TEMPLATE_SUBMISSION_APPROVAL'),
-      verify_email: Deno.env.get('BREVO_TEMPLATE_VERIFY_EMAIL'),
-    };
-    const rawTemplateId = input.templateKey ? templateEnvMap[input.templateKey] : undefined;
-    const templateId = rawTemplateId ? Number(rawTemplateId) : 0;
+class BrevoEmailProvider implements EmailProvider {
+  readonly name = 'brevo';
 
-    const brevoBody: Record<string, unknown> = {
-      sender: { name: senderName, email: senderEmail },
-      to: [{ email: input.to }],
-      replyTo: replyTo ? { email: replyTo } : undefined,
-      headers,
-    };
-
-    if (templateId > 0 && Number.isFinite(templateId)) {
-      brevoBody.templateId = templateId;
-      brevoBody.params = input.params || {};
-    } else {
-      brevoBody.subject = input.subject;
-      brevoBody.htmlContent = input.html;
-      brevoBody.textContent = input.text;
-    }
-
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': brevoKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(brevoBody),
-    });
-    if (!res.ok) {
-      const msg = await res.text().catch(() => '');
-      return { ok: false, provider: 'brevo', error: `Brevo HTTP ${res.status}: ${msg.slice(0, 240)}` };
-    }
-    return { ok: true, provider: 'brevo' };
+  hasRequiredSecrets(): boolean {
+    return Boolean(Deno.env.get('BREVO_API_KEY') && Deno.env.get('EMAIL_FROM'));
   }
 
-  if (provider === 'smtp') {
-    const smtpUser = Deno.env.get('SMTP_USER') || '';
-    const smtpPass = Deno.env.get('SMTP_PASS') || '';
-    const smtpPort = Number(Deno.env.get('SMTP_PORT') || 587);
-    if (!smtpHost || !smtpUser || !smtpPass) {
-      return { ok: false, provider: 'smtp', error: 'SMTP_HOST, SMTP_USER, and SMTP_PASS are required.' };
+  async send(input: EmailSendInput): Promise<EmailSendResult> {
+    const brevoKey = Deno.env.get('BREVO_API_KEY') || '';
+    if (!brevoKey) {
+      return { ok: false, provider: 'brevo', retryable: false, error: 'brevo_key_missing' };
     }
+
+    const rawFrom = Deno.env.get('EMAIL_FROM') || DEFAULT_FROM;
+    const sender = parseEmailFrom(rawFrom);
+    if (!sender.email || !sender.email.includes('@')) {
+      return { ok: false, provider: 'brevo', retryable: false, error: 'brevo_sender_invalid' };
+    }
+
+    const replyTo = Deno.env.get('EMAIL_REPLY_TO') || undefined;
+    const headers = buildListUnsubscribeHeaders(input.unsubscribeUrl);
+    const recipientName =
+      String(input.toName || '').trim() || input.to.split('@')[0] || 'User';
+    const tags =
+      input.tags && input.tags.length > 0
+        ? input.tags
+        : [String(input.eventType || input.templateKey || 'notification').trim()];
+
+    const brevoBody: Record<string, unknown> = {
+      sender: { email: sender.email, name: sender.name },
+      to: [{ email: input.to, name: recipientName }],
+      subject: input.subject,
+      htmlContent: input.html,
+      textContent: input.text,
+      tags,
+    };
+
+    if (replyTo) {
+      brevoBody.replyTo = { email: replyTo };
+    }
+    if (Object.keys(headers).length > 0) {
+      brevoBody.headers = headers;
+    }
+
     try {
-      const nodemailer = await import('npm:nodemailer@6.9.16');
-      const transporter = nodemailer.default.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        auth: { user: smtpUser, pass: smtpPass },
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(brevoBody),
       });
-      await transporter.sendMail({
-        from,
-        to: input.to,
-        replyTo,
-        subject: input.subject,
-        html: input.html,
-        text: input.text,
-        headers,
-      });
-      return { ok: true, provider: 'smtp' };
-    } catch (err) {
+
+      if (!res.ok) {
+        await res.text().catch(() => '');
+        const mapped = mapBrevoHttpError(res.status);
+        return {
+          ok: false,
+          provider: 'brevo',
+          retryable: mapped.retryable,
+          error: mapped.error,
+        };
+      }
+      return { ok: true, provider: 'brevo' };
+    } catch {
       return {
         ok: false,
-        provider: 'smtp',
-        error: err instanceof Error ? err.message.slice(0, 240) : 'SMTP send failed',
+        provider: 'brevo',
+        retryable: true,
+        error: 'brevo_network_error',
       };
     }
   }
+}
 
-  return { ok: false, provider, error: `Unsupported EMAIL_PROVIDER: ${provider}` };
+const PROVIDERS: Record<string, EmailProvider> = {
+  resend: new ResendEmailProvider(),
+  brevo: new BrevoEmailProvider(),
+};
+
+export function getEmailProvider(name = getConfiguredEmailProviderName()): EmailProvider | null {
+  return PROVIDERS[name] || null;
+}
+
+export function getEmailProviderDiagnostics(): EmailProviderDiagnostics {
+  const providerName = getConfiguredEmailProviderName();
+  const impl = getEmailProvider(providerName);
+  const secrets = {
+    BREVO_API_KEY: Boolean(Deno.env.get('BREVO_API_KEY')),
+    RESEND_API_KEY: Boolean(Deno.env.get('RESEND_API_KEY')),
+    EMAIL_FROM: Boolean(Deno.env.get('EMAIL_FROM')),
+    EMAIL_SIGNING_SECRET: Boolean(Deno.env.get('EMAIL_SIGNING_SECRET')),
+    EMAIL_WEBHOOK_SECRET: Boolean(Deno.env.get('EMAIL_WEBHOOK_SECRET')),
+    APP_ORIGIN: Boolean(Deno.env.get('APP_ORIGIN')),
+    BREVO_WEBHOOK_SECRET: Boolean(Deno.env.get('BREVO_WEBHOOK_SECRET')),
+  };
+
+  return {
+    notificationsEnabled: isEmailSendingEnabled(),
+    provider: providerName,
+    providerSupported: Boolean(impl),
+    ready: Boolean(impl?.hasRequiredSecrets()) && secrets.EMAIL_SIGNING_SECRET && secrets.EMAIL_WEBHOOK_SECRET,
+    secrets,
+  };
+}
+
+export async function sendTransactionalEmail(input: EmailSendInput): Promise<EmailSendResult> {
+  if (!isEmailSendingEnabled()) {
+    return {
+      ok: false,
+      provider: 'disabled',
+      retryable: true,
+      error: 'Email notifications are disabled by EMAIL_NOTIFICATIONS_ENABLED=false.',
+    };
+  }
+
+  const providerName = getConfiguredEmailProviderName();
+  const provider = getEmailProvider(providerName);
+  if (!provider) {
+    return {
+      ok: false,
+      provider: providerName,
+      retryable: false,
+      error: `unsupported_provider_${providerName}`,
+    };
+  }
+
+  return provider.send(input);
 }
 
 function escapeHtml(s: string): string {
@@ -408,12 +511,12 @@ export async function syncBrevoContact(params: {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      return { ok: false, error: `Brevo contact sync HTTP ${res.status}: ${text.slice(0, 180)}` };
+      await res.text().catch(() => '');
+      return { ok: false, error: `brevo_contact_sync_${res.status}` };
     }
     return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Brevo contact sync failed' };
+  } catch {
+    return { ok: false, error: 'brevo_contact_sync_network_error' };
   }
 }
 
