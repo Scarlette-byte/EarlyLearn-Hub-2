@@ -338,7 +338,7 @@ export default function GoogleSetup() {
               <h2 className="font-baloo text-lg font-bold">Data Privacy Notice</h2>
             </div>
             <p className="text-xs text-ui-muted leading-relaxed">
-              EarlyLearn Hub uses Google Sign-In as an optional authentication provider to verify your identity (name, verified email, and optional profile photo). No Google tokens are stored by the application. Parent accounts are created first; your child&apos;s details are collected after linking with your teacher.
+              EarlyLearn Hub uses Google Sign-In as an optional authentication provider to verify your identity (name, verified email, and optional profile photo). No Google tokens are stored by the application. Parent accounts are created first; your child&apos;s details are collected after linking with your teacher. When you submit activity photos or videos, your assigned teacher views them privately and records skill ratings and feedback for your child that you can view anytime.
             </p>
             <button
               type="button"
