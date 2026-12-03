@@ -31,6 +31,13 @@ import {
   saveMediaBlobToIndexedDB,
   resolveViewableMediaUrl,
 } from '../lib/mediaStorage.js';
+import {
+  fetchParentAssignedActivities,
+  fetchChildProgressOverview,
+  getSkillLevelMeta,
+} from '../lib/progressFlowService.js';
+import ParentProgressView from '../components/parent/ParentProgressView.jsx';
+import ParentAssignedActivitiesList from '../components/parent/ParentAssignedActivitiesList.jsx';
 
 const PALETTES = [
   'bg-coral', // coral red
@@ -127,12 +134,63 @@ export default function StudentDashboard({ profile }) {
   const setNavTab = useCallback(
     (nextKey) => {
       const target = PARENT_TAB_TO_PATH[nextKey] || '/parent/home';
-      if (location.pathname !== target) {
-        navigate(target);
+      const nextUrl = `${target}${location.search || ''}`;
+      if (`${location.pathname}${location.search || ''}` !== nextUrl) {
+        navigate(nextUrl);
       }
     },
-    [location.pathname, navigate]
+    [location.pathname, location.search, navigate]
   );
+
+  const [progressVisited, setProgressVisited] = useState(() => {
+    try {
+      return localStorage.getItem(`earlylearn_progress_visited_${currentUserId}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    if (navTab === 'progress' && !progressVisited) {
+      setProgressVisited(true);
+      try {
+        localStorage.setItem(`earlylearn_progress_visited_${currentUserId}`, '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }, [navTab, progressVisited, currentUserId]);
+
+  const [assignedActivities, setAssignedActivities] = useState([]);
+  const [assignedActivitiesLoading, setAssignedActivitiesLoading] = useState(false);
+  const [childProgressOverview, setChildProgressOverview] = useState(null);
+  const [childProgressLoading, setChildProgressLoading] = useState(false);
+  const [childProgressError, setChildProgressError] = useState('');
+
+  const loadCurriculumFlowForChild = useCallback(async () => {
+    const childId = selectedChild?.id;
+    if (!childId || selectedChild?.approval_status !== 'approved') {
+      setAssignedActivities([]);
+      setChildProgressOverview(null);
+      setChildProgressError('');
+      return;
+    }
+    setAssignedActivitiesLoading(true);
+    setChildProgressLoading(true);
+    setChildProgressError('');
+    try {
+      const [asgs, ov] = await Promise.all([
+        fetchParentAssignedActivities(childId),
+        fetchChildProgressOverview(childId),
+      ]);
+      setAssignedActivities(asgs || []);
+      setChildProgressOverview(ov || null);
+    } catch (err) {
+      setChildProgressError(err.message || 'Could not load child learning progress.');
+    } finally {
+      setAssignedActivitiesLoading(false);
+      setChildProgressLoading(false);
+    }
+  }, [selectedChild?.id, selectedChild?.approval_status]);
 
   useEffect(() => {
     if (!routeInfo.valid && invalidRouteNotifiedRef.current !== location.pathname) {
@@ -844,6 +902,7 @@ export default function StudentDashboard({ profile }) {
     loadDbMaterials();
     loadStudentSubmissions();
     loadChildAssessment();
+    loadCurriculumFlowForChild();
 
     // Ensure student registration is synced with teacher dashboard
     syncStudentLogin(null, profile);
@@ -875,6 +934,7 @@ export default function StudentDashboard({ profile }) {
       loadDbMaterials();
       loadStudentSubmissions();
       loadAnnouncements();
+      loadCurriculumFlowForChild();
     }
     function handleAnnouncementsEvent() {
       loadAnnouncements();
@@ -882,11 +942,18 @@ export default function StudentDashboard({ profile }) {
     function handleAssessmentsEvent() {
       loadChildAssessment();
     }
+    function handleWindowFocus() {
+      loadCurriculumFlowForChild();
+    }
 
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('earlylearn_modules_updated', handleModulesEvent);
     window.addEventListener('earlylearn_announcements_updated', handleAnnouncementsEvent);
     window.addEventListener('earlylearn_assessments_updated', handleAssessmentsEvent);
+    window.addEventListener('focus', handleWindowFocus);
+    const pollId = window.setInterval(() => {
+      loadCurriculumFlowForChild();
+    }, 30000);
 
     const channel = supabase
       .channel(`student-dashboard-sync-${currentUserId}`)
@@ -898,8 +965,21 @@ export default function StudentDashboard({ profile }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'eccd_assessments' }, () => {
         loadChildAssessment();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => {
+        loadCurriculumFlowForChild();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => {
         loadStudentSubmissions();
+        loadCurriculumFlowForChild();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'topic_skill_ratings' }, () => {
+        loadCurriculumFlowForChild();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'submission_teacher_feedback' }, () => {
+        loadCurriculumFlowForChild();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'student_badges' }, () => {
+        loadCurriculumFlowForChild();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, () => {
         loadAnnouncements();
@@ -911,9 +991,11 @@ export default function StudentDashboard({ profile }) {
       window.removeEventListener('earlylearn_modules_updated', handleModulesEvent);
       window.removeEventListener('earlylearn_announcements_updated', handleAnnouncementsEvent);
       window.removeEventListener('earlylearn_assessments_updated', handleAssessmentsEvent);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(pollId);
       supabase.removeChannel(channel);
     };
-  }, [loadAnnouncements, loadDbMaterials, loadStudentSubmissions, loadChildAssessment, currentUserId, profile]);
+  }, [loadAnnouncements, loadDbMaterials, loadStudentSubmissions, loadChildAssessment, loadCurriculumFlowForChild, currentUserId, profile]);
 
   // -------------------------------------------------------------------------
   // "MY ACTIVITIES": STRICTLY BASED ON:
@@ -1552,6 +1634,12 @@ export default function StudentDashboard({ profile }) {
     { key: 'home', label: 'Home', icon: <Icon name="home" size={16} /> },
     { key: 'my_child', label: 'My Child', icon: <Icon name="child" size={16} /> },
     { key: 'activities', label: 'Activities', icon: <Icon name="clipboard-check" size={16} /> },
+    {
+      key: 'progress',
+      label: 'Progress',
+      icon: <Icon name="award" size={16} />,
+      badge: progressVisited ? null : 'NEW',
+    },
     { key: 'resources', label: 'Resources', icon: <Icon name="book" size={16} /> },
     {
       key: 'messages',
@@ -1674,25 +1762,6 @@ export default function StudentDashboard({ profile }) {
           </div>
         ) : null}
         <>
-            {approvedChildren.length > 1 && (
-              <div className="mb-4 flex items-center justify-end gap-2">
-                <label htmlFor="parent-child-switcher" className="text-xs font-semibold text-[#5B5478]">
-                  Viewing child:
-                </label>
-                <select
-                  id="parent-child-switcher"
-                  value={selectedChild?.id || ''}
-                  onChange={(e) => handleSelectChild(e.target.value)}
-                  className="rounded-lg border border-[#DCD6E8] bg-white px-3 py-1.5 text-sm font-semibold text-[#231F4A] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
-                >
-                  {approvedChildren.map((child) => (
-                    <option key={child.id} value={child.id}>
-                      {getChildDisplayName(child, 'Your child')}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
         {/* ======================================================== */}
         {/* VIEW 1: HOME VIEW & PARENT TABS                          */}
         {/* ======================================================== */}
@@ -1742,8 +1811,8 @@ export default function StudentDashboard({ profile }) {
                       </div>
                     </div>
 
-                    {/* Child Link Status Badge */}
-                    <div className="shrink-0">
+                    {/* Child Link Status Badge + Child Switcher */}
+                    <div className="shrink-0 flex flex-col items-end gap-2">
                       <span
                         className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold ${
                           selectedChild?.approval_status === 'approved'
@@ -1755,6 +1824,26 @@ export default function StudentDashboard({ profile }) {
                           ? 'Approved'
                           : 'Waiting for teacher approval'}
                       </span>
+
+                      {approvedChildren.length > 1 && (
+                        <div className="flex items-center gap-1.5">
+                          <label htmlFor="parent-child-switcher" className="text-[11px] font-bold text-[#7A748A]">
+                            Child:
+                          </label>
+                          <select
+                            id="parent-child-switcher"
+                            value={selectedChild?.id || ''}
+                            onChange={(e) => handleSelectChild(e.target.value)}
+                            className="min-h-[38px] rounded-xl border border-[#FFCCD8] bg-white px-2.5 py-1 text-xs font-bold text-[#2D2A3E] focus:outline-none focus:ring-2 focus:ring-[#1E3F2B]"
+                          >
+                            {approvedChildren.map((child) => (
+                              <option key={child.id} value={child.id}>
+                                {getChildDisplayName(child, 'Your child')}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1850,7 +1939,14 @@ export default function StudentDashboard({ profile }) {
                     {/* Sub-Tab 1: Teacher's Uploads */}
                     {activityTab === 'teacher' && (
                       <div>
-                        {teacherActivities.length === 0 ? (
+                        <ParentAssignedActivitiesList
+                          studentId={selectedChild?.id}
+                          childName={greetingName}
+                          assignedActivities={assignedActivities}
+                          loading={assignedActivitiesLoading}
+                          onSubmitted={loadCurriculumFlowForChild}
+                        />
+                        {teacherActivities.length === 0 && assignedActivities.length === 0 ? (
                           <div className="p-6 rounded-[22px] bg-[#FAF5EC] border border-[#E5DCC9] text-center space-y-2">
                             <div className="flex justify-center">
                               <PlayfulIcon name="balloon" size={28} label="No activities yet" />
@@ -2086,54 +2182,78 @@ export default function StudentDashboard({ profile }) {
                 {/* ---------------- RIGHT COLUMN (5 COLS) ---------------- */}
                 <div className="lg:col-span-5 space-y-4">
                   {/* 1. MY CHILD'S PROGRESS CARD */}
-                  <div className="bg-white rounded-[26px] p-5 sm:p-6 border border-[#EDE8F5] shadow-2xs space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <PlayfulIcon name="star" size={20} />
-                        <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0">
-                          My Child&apos;s Progress
-                        </h3>
+                  <div className="bg-white rounded-[26px] p-5 sm:p-6 border border-[#E5DCC9] shadow-2xs space-y-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <PlayfulIcon name="star" size={20} />
+                          <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0">
+                            My Child&apos;s Progress
+                          </h3>
+                        </div>
+                        <p className="text-[11px] font-bold text-[#7A748A] m-0 mt-0.5">
+                          Based on what Teacher {childProgressOverview?.teacher_name || adviserInfo.adviserName || 'Day Care Teacher'} has observed
+                        </p>
                       </div>
 
-                      {totalTasksCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setNavTab('my_child')}
-                          className="min-h-[44px] text-xs font-bold text-[#1E3F2B] hover:bg-[#E8F1E7] px-3 py-1 rounded-full border border-[#DCE6DB] transition-colors cursor-pointer flex items-center gap-1 shrink-0"
-                        >
-                          <span>View Details</span>
-                          <span>&rarr;</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNavTab('progress')}
+                        className="min-h-[44px] text-xs font-bold text-[#1E3F2B] hover:bg-[#E8F1E7] px-3 py-1 rounded-full border border-[#DCE6DB] transition-colors cursor-pointer flex items-center gap-1 shrink-0"
+                      >
+                        <span>View Details</span>
+                        <span>&rarr;</span>
+                      </button>
                     </div>
 
-                    {totalTasksCount === 0 ? (
-                      <p className="text-sm text-[#4A594C] m-0 py-2">
-                        No activities yet. We&apos;ll let you know when your teacher posts one.
-                      </p>
+                    {childProgressLoading ? (
+                      <p className="text-xs text-[#4A594C] m-0 py-2">Loading curriculum progress...</p>
+                    ) : (childProgressOverview?.topics || []).length === 0 ? (
+                      <div className="p-3.5 rounded-2xl bg-[#FAF5EC] border border-[#E5DCC9] text-xs text-[#4A594C] space-y-1">
+                        <div className="font-bold text-[#1E3F2B]">
+                          Waiting for your teacher&apos;s first rating
+                        </div>
+                        <p className="m-0">
+                          Submit a photo or video under Teacher&apos;s Uploads. Once Teacher {childProgressOverview?.teacher_name || adviserInfo.adviserName || 'Day Care Teacher'} checks it, topic levels appear here.
+                        </p>
+                      </div>
                     ) : (
-                      <>
-                        {/* Progress Bar & Percentage */}
-                        <div className="flex items-center gap-3">
-                          <div className="flex-1 h-3.5 bg-[#E5DCC9] rounded-full overflow-hidden p-0.5">
-                            <div
-                              className="h-full bg-[#1E3F2B] rounded-full transition-all duration-500"
-                              style={{ width: `${progressPct}%` }}
-                            />
-                          </div>
-                          <span className="font-baloo font-black text-xl text-[#1E3F2B] shrink-0">
-                            {progressPct}%
-                          </span>
+                      <div className="space-y-3">
+                        <div className="space-y-2.5">
+                          {(childProgressOverview?.topics || []).slice(0, 4).map((t) => {
+                            const meta = getSkillLevelMeta(t.level_code);
+                            const pct = t.progress_pct ?? 0;
+                            return (
+                              <div key={t.topic_id} className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-bold text-[#2D2A3E] truncate">{t.title}</span>
+                                  <span className={`px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold shrink-0 ${meta.badgeClass}`}>
+                                    {t.level_label || 'Not rated yet'}
+                                  </span>
+                                </div>
+                                <div className="w-full h-2 bg-[#ECE6F6] rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-500 ${meta.barClass}`}
+                                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
 
-                        {/* Completion count */}
-                        <div className="flex items-center gap-2 text-sm font-bold text-[#4A594C]">
-                          <PlayfulIcon name="trophy" size={18} blob={false} />
-                          <span>
-                            {totalCompletedCount} of {totalTasksCount} activities completed!
-                          </span>
+                        <div className="p-3 rounded-2xl bg-[#FAF5EC] border border-[#E5DCC9] text-[11.5px] text-[#4A594C]">
+                          <strong className="text-[#1E3F2B]">This week:</strong>{' '}
+                          {childProgressOverview?.weekly_summary?.activities_finished_this_week ?? 0}{' '}
+                          checked
+                          {childProgressOverview?.weekly_summary?.strongest_topic
+                            ? ` • Strongest: ${childProgressOverview.weekly_summary.strongest_topic}`
+                            : ''}
+                          {childProgressOverview?.weekly_summary?.practice_topic
+                            ? ` • Next to practice: ${childProgressOverview.weekly_summary.practice_topic}`
+                            : ''}
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
 
@@ -2492,7 +2612,14 @@ export default function StudentDashboard({ profile }) {
 
                   {activityTab === 'teacher' ? (
                     <div>
-                      {teacherActivities.length === 0 ? (
+                      <ParentAssignedActivitiesList
+                        studentId={selectedChild?.id}
+                        childName={greetingName}
+                        assignedActivities={assignedActivities}
+                        loading={assignedActivitiesLoading}
+                        onSubmitted={loadCurriculumFlowForChild}
+                      />
+                      {teacherActivities.length === 0 && assignedActivities.length === 0 ? (
                         <div className="p-8 text-center text-xs text-[#7A748A]">
                           No teacher activities uploaded yet.
                         </div>
@@ -2704,6 +2831,20 @@ export default function StudentDashboard({ profile }) {
                   )}
                 </div>
               </div>
+            )}
+
+            {/* TAB 3B: PROGRESS (CURRICULUM SKILLS, TEACHER FEEDBACK & BADGES) */}
+            {navTab === 'progress' && (
+              <ParentProgressView
+                childName={greetingName}
+                adviserName={adviserInfo.adviserName}
+                overview={childProgressOverview}
+                loading={childProgressLoading}
+                error={childProgressError}
+                onRefresh={loadCurriculumFlowForChild}
+                onBackHome={() => setNavTab('home')}
+                onOpenActivities={() => setNavTab('activities')}
+              />
             )}
 
             {/* TAB 4: RESOURCES (6 BILINGUAL TOPICS) */}
