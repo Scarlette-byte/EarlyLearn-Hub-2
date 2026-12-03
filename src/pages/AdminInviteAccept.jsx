@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
 import { validatePassword, PASSWORD_MIN_LENGTH } from '../lib/passwordPolicy.js';
@@ -20,6 +20,28 @@ export default function AdminInviteAccept() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [signedInWithGoogle, setSignedInWithGoogle] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      if (!active) return;
+      const u = data?.user;
+      if (!u) return;
+      const isGoogle =
+        String(u.app_metadata?.provider || '').toLowerCase() === 'google' ||
+        (Array.isArray(u.app_metadata?.providers) &&
+          u.app_metadata.providers.some((p) => String(p).toLowerCase() === 'google')) ||
+        (Array.isArray(u.identities) &&
+          u.identities.some((i) => String(i?.provider || '').toLowerCase() === 'google'));
+      if (isGoogle) {
+        setSignedInWithGoogle(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -66,7 +88,9 @@ export default function AdminInviteAccept() {
       );
       setDone(true);
     } catch (err) {
-      feedback.error({ title: 'Invite Failed', message: err.message || 'Failed to redeem administrator invite.' });
+      const msg = err.message || 'Failed to redeem administrator invite.';
+      setError(msg);
+      feedback.error({ title: 'Invite Failed', message: msg });
     } finally {
       setSubmitting(false);
     }
@@ -87,7 +111,23 @@ export default function AdminInviteAccept() {
           </div>
         </div>
 
-        {done ? (
+        {signedInWithGoogle ? (
+          <div className="space-y-4 py-3 text-xs">
+            <div role="alert" className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold leading-relaxed">
+              You are currently signed in with Google. Administrator accounts cannot be activated via Google Sign-In. Sign out first to activate this invite with a dedicated email and password.
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                setSignedInWithGoogle(false);
+              }}
+              className="w-full min-h-[44px] py-2.5 rounded-xl bg-brand-forest text-white font-bold text-sm cursor-pointer border-none"
+            >
+              Sign Out of Google to Continue
+            </button>
+          </div>
+        ) : done ? (
           <div className="space-y-4 text-center py-4">
             <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
               <Icon name="check-circle" size={24} />
