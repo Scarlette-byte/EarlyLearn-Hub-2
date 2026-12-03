@@ -117,10 +117,17 @@ export default function GoogleSetup() {
     setSubmitting(true);
     try {
       await feedback.withLoader(async () => {
+        let uploadedProofPath = null;
         if (accountType === 'teacher' && proofFile && user?.id) {
-          const ext = proofFile.name.split('.').pop() || 'pdf';
-          const path = `pending/${user.id}_${Date.now()}.${ext}`;
-          await supabase.storage.from('teacher-proofs').upload(path, proofFile, { upsert: false });
+          if (proofFile.size > 5 * 1024 * 1024) {
+            throw new Error('Proof of appointment file must be 5 MB or smaller.');
+          }
+          const safeName = proofFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+          const path = `${user.id}/${Date.now()}_${safeName}`;
+          const { error: upErr } = await supabase.storage
+            .from('teacher-proofs')
+            .upload(path, proofFile, { upsert: true });
+          if (!upErr) uploadedProofPath = path;
         }
 
         const { error } = await supabase.rpc('complete_google_signup', {
@@ -130,6 +137,7 @@ export default function GoogleSetup() {
           p_cdc_id: accountType === 'teacher' ? cdcId : null,
           p_position_title: accountType === 'teacher' ? position.trim() || 'Child Development Worker' : null,
           p_privacy_accepted_at: new Date().toISOString(),
+          p_proof_path: uploadedProofPath,
         });
         if (error) throw error;
 
@@ -138,7 +146,7 @@ export default function GoogleSetup() {
         if (accountType === 'teacher') {
           setTeacherSubmitted(true);
         } else {
-          navigate('/parent/onboarding', { replace: true });
+          navigate('/parent/home', { replace: true });
         }
       }, 'Setting up your account...');
     } catch (err) {
