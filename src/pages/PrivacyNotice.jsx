@@ -59,9 +59,13 @@ export default function PrivacyNotice() {
               Google OAuth access tokens are not stored by the application.
             </li>
             <li>
-              <strong>Child &amp; ECCD Records:</strong> Parent accounts are created first. Child
-              enrollment and development progress details are linked only after verification with your
-              assigned Day Care Teacher and are restricted by role-based access controls.
+              <strong>Child, Activity Submissions &amp; Progress Records:</strong> Parent accounts are
+              created first. Child enrollment and development progress details are linked only after
+              verification with your assigned Day Care Teacher. When you submit your child&apos;s
+              activity photos or videos, your assigned Day Care Teacher views those private files
+              and records observable curriculum skill ratings, badges, and written feedback about
+              your child, which you can view in your Progress tab and are restricted by role-based
+              access controls.
             </li>
             <li>
               <strong>Optional Email Notifications:</strong> If you verify a notification email

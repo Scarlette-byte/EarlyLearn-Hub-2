@@ -101,10 +101,7 @@ export async function resolveTeacherForLogin(identifier) {
 
 /**
  * Issues a server-generated, single-use, expiring temporary password reset via `admin-reset-password`.
- * Enforces the server-side scope matrix:
- *   - Admin -> teachers & parents
- *   - Teacher -> own approved parents only
- *   - Nobody -> admins or self
+ * Enforces the server-side scope matrix (Admin -> teachers & email/phone parents only).
  */
 export async function issuePasswordReset({ userId, email, reason }) {
   const cleanReason = String(reason || '').trim();

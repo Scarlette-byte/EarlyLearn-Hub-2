@@ -470,7 +470,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
               <h2 className="font-baloo text-lg font-bold">Data Privacy Notice</h2>
             </div>
             <p className="text-xs text-ui-muted leading-relaxed">
-              EarlyLearn Hub collects your account information to verify your identity and connect you with your assigned Child Development Center under the Manolo Fortich MSWDO. Parent accounts are created first; your child&apos;s details are collected after you sign in and link with your child&apos;s teacher.
+              EarlyLearn Hub collects your account information to verify your identity and connect you with your assigned Child Development Center under the Manolo Fortich MSWDO. Parent accounts are created first; your child&apos;s details are collected after you sign in and link with your child&apos;s teacher. When you submit activity photos or videos, your assigned teacher views them privately and records skill ratings and feedback for your child that you can view anytime.
             </p>
             <button
               type="button"
