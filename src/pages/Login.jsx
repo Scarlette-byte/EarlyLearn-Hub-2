@@ -22,6 +22,7 @@ import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
 import Loader from '../components/ui/Loader.jsx';
 import GoogleAuthButton from '../components/GoogleAuthButton.jsx';
+import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
 
 async function checkMustChangePassword(user, effectiveRole) {
   if (!user) return false;
@@ -1183,6 +1184,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
       <div className="relative z-10 w-full max-w-4xl bg-ui-surface rounded-3xl shadow-2xl border border-white/15 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         <div className="lg:col-span-12">{formContent}</div>
       </div>
+      <AppIdentityFooter variant="dark" className="relative z-10 mt-3 px-2" />
     </div>
   );
 }

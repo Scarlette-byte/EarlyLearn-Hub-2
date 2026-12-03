@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import Login from '../pages/Login.jsx';
 import SignUp from '../pages/SignUp.jsx';
 import PineappleLogo from './PineappleLogo.jsx';
+import AppIdentityFooter from './AppIdentityFooter.jsx';
 
 export default function AuthBookShell({ mode = 'login' }) {
   const prefersReducedMotion = useReducedMotion();
@@ -215,6 +216,8 @@ export default function AuthBookShell({ mode = 'login' }) {
           </motion.div>
         </div>
       </div>
+
+      <AppIdentityFooter variant="dark" className="relative z-10 mt-3 px-2" />
     </div>
   );
 }

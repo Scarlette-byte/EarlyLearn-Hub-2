@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabaseClient.js';
 import { getEffectiveRole, getRoleDashboardPath } from '../lib/roles.js';
 import { feedback } from '../components/ui/FeedbackProvider.jsx';
 import PineappleLogo from '../components/PineappleLogo.jsx';
+import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
 
 export default function GoogleSetup() {
   const navigate = useNavigate();
@@ -178,7 +179,7 @@ export default function GoogleSetup() {
   }
 
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex items-center justify-center p-4 relative overflow-x-hidden">
+    <div className="min-h-screen min-h-[100dvh] bg-ui-panel text-ui-ink font-nunito flex flex-col items-center justify-center p-4 relative overflow-x-hidden">
       <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
         <img src="/login-landscape-bg.png" alt="" className="w-full h-full object-cover object-center" />
         <div className="absolute inset-0 bg-gradient-to-br from-[#0D2B1E]/65 via-[#123B29]/50 to-[#1B5139]/60 backdrop-blur-[2px]" />
@@ -326,6 +327,8 @@ export default function GoogleSetup() {
           </button>
         </form>
       </div>
+
+      <AppIdentityFooter variant="dark" className="relative z-10 mt-3 px-2" />
 
       {privacyModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">

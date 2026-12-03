@@ -7,6 +7,7 @@ import SignUp from './pages/SignUp.jsx';
 import TeacherSignUp from './pages/TeacherSignUp.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import EmailAction from './pages/EmailAction.jsx';
+import PrivacyNotice from './pages/PrivacyNotice.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import AuthBookShell from './components/AuthBookShell.jsx';
 import AuthCallback from './pages/AuthCallback.jsx';
@@ -77,6 +78,7 @@ export default function App() {
           <Route path="/teacher-signup" element={<Navigate to="/signup?type=teacher" replace />} />
           <Route path="/admin-invite" element={<AdminInviteAccept />} />
           <Route path="/email-action" element={<EmailAction />} />
+          <Route path="/privacy" element={<PrivacyNotice />} />
 
           {/* Nested URL-driven dashboards per role */}
           <Route

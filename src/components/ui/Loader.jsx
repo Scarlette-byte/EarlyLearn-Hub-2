@@ -46,9 +46,14 @@ export default function Loader({ size = 'md', label, className = '' }) {
     Promise.all([
       import('@lottiefiles/dotlottie-react'),
       import('../../assets/lottie/loader.lottie?url'),
+      import('@lottiefiles/dotlottie-web/dotlottie-player.wasm?url'),
     ])
-      .then(([mod, urlMod]) => {
+      .then(([mod, urlMod, wasmMod]) => {
         if (!mounted) return;
+        const wasmUrl = wasmMod?.default || wasmMod;
+        if (wasmUrl && typeof mod.setWasmUrl === 'function') {
+          mod.setWasmUrl(wasmUrl);
+        }
         const Comp = mod.DotLottieReact || mod.default?.DotLottieReact || mod.default;
         if (Comp) setDotLottieComp(() => Comp);
         setLottieSrc(urlMod.default || urlMod);
