@@ -1,10 +1,11 @@
 // Supabase Edge Function: admin-invite
 // Single-admin-role invite lifecycle:
-//   - action: 'issue' (authenticated active `admin` only) -> creates single-use expiring invite
+//   - action: 'issue' | 'resend' (authenticated active `admin` only) -> creates single-use expiring invite
 //   - action: 'revoke' (authenticated active `admin` only) -> revokes an unused invite
-//   - action: 'accept' (public with valid invite code) -> new admin sets their own password & real email
+//   - action: 'accept' (public with valid invite code; signed-in Google sessions rejected) -> new admin sets password & real email
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
+import { escapeHtml, sendTransactionalEmail, sha256Hex } from '../_shared/emailProvider.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -30,19 +31,20 @@ function generateSecureCode(byteLength = 18): string {
   return `ADM-${out.slice(0, 6)}-${out.slice(6, 12)}-${out.slice(12, 18)}`;
 }
 
-async function sha256Hex(value: string): Promise<string> {
-  const data = new TextEncoder().encode(value);
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 function isRealEmail(email: string): boolean {
   const trimmed = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return false;
   if (trimmed.endsWith('@earlylearn.ph')) return false;
   return true;
+}
+
+function isGoogleUser(user: { app_metadata?: Record<string, unknown>; identities?: Array<{ provider?: string }> } | null | undefined): boolean {
+  if (!user) return false;
+  if (String(user.app_metadata?.provider || '').toLowerCase() === 'google') return true;
+  const providers = Array.isArray(user.app_metadata?.providers) ? user.app_metadata.providers : [];
+  if (providers.some((p) => String(p).toLowerCase() === 'google')) return true;
+  const identities = Array.isArray(user.identities) ? user.identities : [];
+  return identities.some((i) => String(i?.provider || '').toLowerCase() === 'google');
 }
 
 async function notifyAllOtherAdmins(
@@ -71,40 +73,70 @@ async function notifyAllOtherAdmins(
   }
 }
 
-async function sendInviteEmailIfConfigured(
+async function logInviteAudit(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  actorUid: string | null,
+  actorRole: string,
+  eventType: string,
+  metadata: Record<string, unknown>
+) {
+  await supabaseAdmin.schema('audit').from('logs').insert({
+    actor_uid: actorUid,
+    actor_role: actorRole,
+    table_name: 'admin_invites',
+    op: 'EVENT',
+    event_type: eventType,
+    metadata,
+  });
+}
+
+async function sendInviteEmailViaProvider(
   toEmail: string | null,
   inviteUrl: string,
   code: string,
   expiresInHours: number
 ): Promise<{ emailSent: boolean; emailError: string | null }> {
-  const resendKey = Deno.env.get('RESEND_API_KEY') || '';
-  const fromEmail = Deno.env.get('INVITE_FROM_EMAIL') || 'EarlyLearn Hub <onboarding@resend.dev>';
-  if (!resendKey || !toEmail) {
-    return { emailSent: false, emailError: null };
-  }
+  if (!toEmail) return { emailSent: false, emailError: null };
 
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [toEmail],
-        subject: 'MSWD Administrator Invitation - EarlyLearn Hub',
-        html: `<p>You have been invited to join <strong>EarlyLearn Hub (MSWDO Manolo Fortich)</strong> as an Administrator.</p><p>Use this single-use invite link (expires in ${expiresInHours} hours):</p><p><a href="${inviteUrl}">${inviteUrl}</a></p><p>Or enter invite code: <strong>${code}</strong></p>`,
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      return { emailSent: false, emailError: `Email provider returned ${res.status}: ${text || 'Failed to send'}` };
-    }
-    return { emailSent: true, emailError: null };
-  } catch (err) {
-    return { emailSent: false, emailError: err instanceof Error ? err.message : 'Email send failed' };
+  const safeUrl = escapeHtml(inviteUrl);
+  const safeCode = escapeHtml(code);
+  const safeHours = String(expiresInHours);
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; color: #1E3F2B; max-width: 560px; margin: 0 auto;">
+      <h2 style="margin-bottom: 8px;">MSWD Administrator Invitation</h2>
+      <p>You have been invited to join <strong>EarlyLearn Hub (MSWDO Manolo Fortich)</strong> as an Administrator.</p>
+      <p>Use this single-use invitation link (expires in ${safeHours} hours):</p>
+      <p><a href="${safeUrl}" style="display:inline-block;padding:10px 18px;background:#1E3F2B;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;">Activate Admin Account</a></p>
+      <p style="font-size:13px;">Or copy this link: <a href="${safeUrl}">${safeUrl}</a></p>
+      <p style="font-size:13px;">Invite code: <strong>${safeCode}</strong></p>
+      <hr style="border:none;border-top:1px solid #e5dcc9;margin:20px 0;" />
+      <p style="font-size:12px;color:#5a665d;">
+        This is a one-time invitation email sent by an MSWDO Administrator. If you were not expecting this invitation, you may ignore this message or contact the Manolo Fortich MSWDO office; future messages are not sent unless you opt in after creating an account.
+      </p>
+    </div>
+  `.trim();
+
+  const text = [
+    'MSWD Administrator Invitation - EarlyLearn Hub (MSWDO Manolo Fortich)',
+    `Activate your administrator account using this single-use link (expires in ${safeHours} hours): ${inviteUrl}`,
+    `Invite code: ${code}`,
+    'If you did not expect this invitation, please ignore this email or contact the Manolo Fortich MSWDO office.',
+  ].join('\n\n');
+
+  const res = await sendTransactionalEmail({
+    to: toEmail,
+    subject: 'MSWD Administrator Invitation - EarlyLearn Hub',
+    html,
+    text,
+    eventType: 'admin_invite',
+    tags: ['admin_invite'],
+  });
+
+  if (!res.ok) {
+    return { emailSent: false, emailError: res.error || 'email_send_failed' };
   }
+  return { emailSent: true, emailError: null };
 }
 
 Deno.serve(async (req: Request) => {
@@ -129,11 +161,53 @@ Deno.serve(async (req: Request) => {
   }
 
   const action = String(payload.action || '').trim().toLowerCase();
+  const clientIp =
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    req.headers.get('x-real-ip') ||
+    'unknown';
+  const oneHourAgo = new Date(Date.now() - 3600 * 1000).toISOString();
 
   // ------------------------------------------------------------
-  // ACCEPT INVITE (New admin sets own password + real email)
+  // ACCEPT INVITE (Email+Password only; Google-signed-in users blocked)
   // ------------------------------------------------------------
   if (action === 'accept') {
+    // Policy: invited admin may NOT accept while signed in with Google (or convert any Google account).
+    const maybeAuthHeader = req.headers.get('Authorization') || '';
+    const maybeToken = maybeAuthHeader.replace(/^Bearer\s+/i, '').trim();
+    if (maybeToken) {
+      const { data: { user: activeCaller } } = await supabaseAdmin.auth.getUser(maybeToken);
+      if (activeCaller && isGoogleUser(activeCaller)) {
+        await logInviteAudit(supabaseAdmin, activeCaller.id, 'authenticated', 'admin_invite_failed', {
+          reason: 'google_session_blocked',
+        });
+        return jsonResponse(
+          {
+            error:
+              'Administrator accounts cannot be activated while signed in with Google. Please sign out of Google first and use a dedicated email and password.',
+          },
+          403
+        );
+      }
+    }
+
+    // Per-IP rate limit on invite acceptance attempts (max 10/hour)
+    if (clientIp !== 'unknown') {
+      const { count: acceptAttempts } = await supabaseAdmin
+        .schema('audit')
+        .from('logs')
+        .select('id', { count: 'exact', head: true })
+        .in('event_type', ['admin_invite_failed', 'admin_invite_expired'])
+        .contains('metadata', { ip: clientIp })
+        .gte('created_at', oneHourAgo);
+
+      if ((acceptAttempts ?? 0) >= 10) {
+        return jsonResponse(
+          { error: 'Too many invite activation attempts. Please try again later.' },
+          429
+        );
+      }
+    }
+
     const rawCode = String(payload.code || '').trim().toUpperCase();
     const email = String(payload.email || '').trim().toLowerCase();
     const fullName = String(payload.full_name || '').trim();
@@ -162,19 +236,37 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (inviteErr || !invite) {
-      return jsonResponse({ error: 'Invalid or expired administrator invite code.' }, 400);
+      await logInviteAudit(supabaseAdmin, null, 'anon', 'admin_invite_failed', {
+        reason: 'invalid_code',
+        ip: clientIp,
+      });
+      return jsonResponse({ error: 'Invalid, expired, or revoked administrator invite code.' }, 400);
     }
     if (invite.used_at || invite.revoked_at) {
+      await logInviteAudit(supabaseAdmin, null, 'anon', 'admin_invite_failed', {
+        invite_id: invite.id,
+        reason: invite.used_at ? 'already_used' : 'revoked',
+        ip: clientIp,
+      });
       return jsonResponse({ error: 'This administrator invite has already been used or revoked.' }, 400);
     }
     if (new Date(invite.expires_at).getTime() <= Date.now()) {
-      return jsonResponse({ error: 'This administrator invite has expired.' }, 400);
+      await logInviteAudit(supabaseAdmin, null, 'anon', 'admin_invite_expired', {
+        invite_id: invite.id,
+        ip: clientIp,
+      });
+      return jsonResponse({ error: 'This administrator invite has expired. Ask an MSWD Administrator to resend it.' }, 400);
     }
     if (invite.email && invite.email.toLowerCase() !== email) {
-      return jsonResponse({ error: 'This invite is restricted to a different email address.' }, 403);
+      await logInviteAudit(supabaseAdmin, null, 'anon', 'admin_invite_failed', {
+        invite_id: invite.id,
+        reason: 'email_mismatch',
+        ip: clientIp,
+      });
+      return jsonResponse({ error: 'This invite must be activated with the invited email address.' }, 403);
     }
 
-    // Create Auth user with server-trusted `admin` role
+    // Create Auth user with server-trusted `admin` role (never accept role from client)
     const { data: createdData, error: createErr } = await supabaseAdmin.auth.admin.createUser({
       email,
       password,
@@ -190,7 +282,19 @@ Deno.serve(async (req: Request) => {
     });
 
     if (createErr || !createdData?.user) {
-      return jsonResponse({ error: createErr?.message || 'Failed to create administrator account.' }, 400);
+      await logInviteAudit(supabaseAdmin, null, 'anon', 'admin_invite_failed', {
+        invite_id: invite.id,
+        reason: 'account_creation_failed',
+        ip: clientIp,
+      });
+      // Do not leak whether another user/Google account already registered that email
+      return jsonResponse(
+        {
+          error:
+            'Could not activate the administrator account with that email. Use an unregistered dedicated email address or contact an existing MSWD Administrator.',
+        },
+        400
+      );
     }
 
     const newUserId = createdData.user.id;
@@ -221,21 +325,13 @@ Deno.serve(async (req: Request) => {
 
     if (profileErr) {
       await supabaseAdmin.auth.admin.deleteUser(newUserId);
-      return jsonResponse({ error: `Failed to initialize admin profile: ${profileErr.message}` }, 500);
+      return jsonResponse({ error: 'Failed to initialize administrator profile.' }, 500);
     }
 
-    await supabaseAdmin.schema('audit').from('logs').insert({
-      actor_uid: invite.issued_by,
-      actor_role: 'admin',
-      table_name: 'admin_invites',
-      op: 'EVENT',
-      event_type: 'admin_created',
-      metadata: {
-        new_admin_id: newUserId,
-        new_admin_email: email,
-        invite_id: invite.id,
-        issued_by: invite.issued_by,
-      },
+    await logInviteAudit(supabaseAdmin, invite.issued_by, 'admin', 'admin_invite_accepted', {
+      invite_id: invite.id,
+      new_admin_id: newUserId,
+      issued_by: invite.issued_by,
     });
 
     await notifyAllOtherAdmins(
@@ -243,14 +339,14 @@ Deno.serve(async (req: Request) => {
       newUserId,
       'admin_created',
       'New Administrator Joined',
-      `${fullName} (${email}) joined as an MSWD Administrator via invite.`
+      `${fullName} joined as an MSWD Administrator via single-use invite.`
     );
 
-    return jsonResponse({ ok: true, userId: newUserId, email }, 201);
+    return jsonResponse({ ok: true, userId: newUserId }, 201);
   }
 
   // ------------------------------------------------------------
-  // ISSUE / REVOKE INVITE (Authenticated active `admin` only)
+  // ISSUE / RESEND / REVOKE INVITE (Authenticated active `admin` only)
   // ------------------------------------------------------------
   const authHeader = req.headers.get('Authorization') || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
@@ -260,13 +356,13 @@ Deno.serve(async (req: Request) => {
   if (callerErr || !caller) return jsonResponse({ error: 'Unauthorized.' }, 401);
 
   const callerRole = String(caller.app_metadata?.role || '').toLowerCase().trim();
-  if (callerRole && callerRole !== 'admin') {
+  if (callerRole !== 'admin') {
     return jsonResponse({ error: 'Forbidden: Only MSWD Administrators can manage admin invites.' }, 403);
   }
 
   const { data: callerProfile } = await supabaseAdmin
     .from('profiles')
-    .select('role, is_active, full_name')
+    .select('role, is_active, full_name, email')
     .eq('id', caller.id)
     .maybeSingle();
 
@@ -274,11 +370,24 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Forbidden: Administrator account is inactive or lacks admin role.' }, 403);
   }
 
-  const appOrigin = String(
-    payload.origin || req.headers.get('Origin') || Deno.env.get('APP_ORIGIN') || ''
-  ).replace(/\/$/, '');
-
   if (action === 'issue' || action === 'resend') {
+    // Rate limit per admin: max 10 invite issues/resends per hour
+    const { count: adminRecentCount } = await supabaseAdmin
+      .schema('audit')
+      .from('logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('actor_uid', caller.id)
+      .in('event_type', ['admin_invite_issued', 'admin_invite_resent'])
+      .gte('created_at', oneHourAgo);
+
+    if ((adminRecentCount ?? 0) >= 10) {
+      return jsonResponse({ error: 'Rate limit exceeded: too many admin invites created this hour.' }, 429);
+    }
+
+    const appOrigin = String(
+      payload.origin || req.headers.get('Origin') || Deno.env.get('APP_ORIGIN') || ''
+    ).replace(/\/$/, '');
+
     let rawEmail = payload.email ? String(payload.email).trim().toLowerCase() : null;
     const oldInviteId = action === 'resend' ? String(payload.inviteId || '').trim() : '';
 
@@ -304,6 +413,14 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Restricted email must be a valid non-synthetic email address.' }, 400);
     }
 
+    // Block inviting self
+    const callerEmails = new Set(
+      [caller.email, callerProfile.email].filter(Boolean).map((e) => String(e).trim().toLowerCase())
+    );
+    if (rawEmail && callerEmails.has(rawEmail)) {
+      return jsonResponse({ error: 'You cannot send an administrator invite to your own email address.' }, 400);
+    }
+
     const hours = Math.min(72, Math.max(1, Number(payload.expiresInHours || 24)));
     const expiresAt = new Date(Date.now() + hours * 3600 * 1000).toISOString();
     const rawCode = generateSecureCode();
@@ -322,32 +439,45 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (insertErr || !inserted) {
-      return jsonResponse({ error: insertErr?.message || 'Failed to issue invite.' }, 500);
+      return jsonResponse({ error: 'Failed to issue invite.' }, 500);
     }
 
-    await supabaseAdmin.schema('audit').from('logs').insert({
-      actor_uid: caller.id,
-      actor_role: 'admin',
-      table_name: 'admin_invites',
-      op: 'EVENT',
-      event_type: action === 'resend' ? 'admin_invite_resent' : 'admin_invite_issued',
-      metadata: {
+    // Log creation with IDs and event types only (never store invite codes or tokens)
+    await logInviteAudit(
+      supabaseAdmin,
+      caller.id,
+      'admin',
+      action === 'resend' ? 'admin_invite_resent' : 'admin_invite_issued',
+      {
         invite_id: inserted.id,
         previous_invite_id: oldInviteId || null,
-        restricted_email: rawEmail,
+        has_restricted_email: Boolean(rawEmail),
         expires_at: expiresAt,
-      },
-    });
+      }
+    );
 
     await notifyAllOtherAdmins(
       supabaseAdmin,
       caller.id,
       action === 'resend' ? 'admin_invite_resent' : 'admin_invite_issued',
       action === 'resend' ? 'Admin Invite Resent' : 'New Admin Invite Issued',
-      `${callerProfile.full_name || 'An administrator'} ${action === 'resend' ? 'resent an' : 'issued a'} single-use admin invite${rawEmail ? ` for ${rawEmail}` : ''}.`
+      `${callerProfile.full_name || 'An administrator'} ${action === 'resend' ? 'resent a' : 'issued a'} single-use admin invite.`
     );
 
-    const { emailSent, emailError } = await sendInviteEmailIfConfigured(rawEmail, inviteUrl, rawCode, hours);
+    const { emailSent, emailError } = await sendInviteEmailViaProvider(rawEmail, inviteUrl, rawCode, hours);
+
+    if (rawEmail) {
+      await logInviteAudit(
+        supabaseAdmin,
+        caller.id,
+        'admin',
+        emailSent ? 'admin_invite_sent' : 'admin_invite_failed',
+        {
+          invite_id: inserted.id,
+          reason: emailSent ? null : emailError || 'email_send_failed',
+        }
+      );
+    }
 
     return jsonResponse(
       {
@@ -378,13 +508,8 @@ Deno.serve(async (req: Request) => {
 
     if (revErr) return jsonResponse({ error: revErr.message }, 400);
 
-    await supabaseAdmin.schema('audit').from('logs').insert({
-      actor_uid: caller.id,
-      actor_role: 'admin',
-      table_name: 'admin_invites',
-      op: 'EVENT',
-      event_type: 'admin_invite_revoked',
-      metadata: { invite_id: inviteId },
+    await logInviteAudit(supabaseAdmin, caller.id, 'admin', 'admin_invite_revoked', {
+      invite_id: inviteId,
     });
 
     return jsonResponse({ ok: true });
