@@ -291,8 +291,11 @@ Deno.serve(async (req: Request) => {
 
     const sendRes = await sendTransactionalEmail({
       to: rawEmail,
+      toName: String(caller.user_metadata?.full_name || '').trim() || undefined,
       subject: 'Verify your notification email — EarlyLearn Hub',
       unsubscribeUrl,
+      eventType: 'verify_email',
+      tags: ['verify_email'],
       templateKey: 'verify_email',
       params: { link: verifyUrl, unsubscribe_url: unsubscribeUrl },
       html: `<p>Please verify this email address to receive class activity, material, and announcement notifications from <strong>EarlyLearn Hub - MSWDO Manolo Fortich</strong>.</p><p><a href="${verifyUrl}" style="display:inline-block;background:#1E3F2B;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:bold;">Verify Notification Email</a></p><p style="font-size:12px;color:#555;">This link expires in 24 hours. If you did not request this, you can safely ignore this email.</p>`,
