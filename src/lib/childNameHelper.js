@@ -38,6 +38,7 @@ export async function fetchLinkedChildrenForParent(parentId) {
         barangay_id,
         cdc_id,
         approval_status,
+        rejection_reason,
         enrollments (
           id,
           class_id,
