@@ -33,8 +33,14 @@ import {
   parseTeacherContactAndCode,
   packTeacherContactAndCode,
 } from '../lib/learnersService.js';
-import { issuePasswordReset } from '../lib/teacherAuthService.js';
 import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
+import {
+  fetchTeacherAssignmentSubmissions,
+  fetchTeacherClassProgressSummary,
+  getSkillLevelMeta,
+} from '../lib/progressFlowService.js';
+import TeacherAssignedCurriculumPanel from '../components/teacher/TeacherAssignedCurriculumPanel.jsx';
+import TeacherSubmissionsCheckingPanel from '../components/teacher/TeacherSubmissionsCheckingPanel.jsx';
 import NotificationEmailSettings from '../components/NotificationEmailSettings.jsx';
 import TeacherChildDevelopment from '../components/teacher/TeacherChildDevelopment.jsx';
 import TeacherUploadModal from '../components/teacher/TeacherUploadModal.jsx';
@@ -281,10 +287,20 @@ const [announcements, setAnnouncements] = useState([]);
 
 // Submissions tab
 const [submissions, setSubmissions] = useState([]);
+const [curriculumSubmissions, setCurriculumSubmissions] = useState([]);
+const [curriculumSubmissionsLoading, setCurriculumSubmissionsLoading] = useState(false);
+const [curriculumRefreshTick, setCurriculumRefreshTick] = useState(0);
 
 // Progress tab
 const [progressRows, setProgressRows] = useState([]);
 const [totalStudents, setTotalStudents] = useState(0);
+const [classProgressSummary, setClassProgressSummary] = useState({
+  pending_check_count: 0,
+  checked_count: 0,
+  redo_requested_count: 0,
+  topic_averages: [],
+  learner_topics: [],
+});
 
 // Profile tab states (personal info, barangay, and specific CDC)
 const [myFullName, setMyFullName] = useState(() => cleanTeacherDisplayName(profile?.full_name || ''));
@@ -322,7 +338,6 @@ const [newChildAge, setNewChildAge] = useState('3-3.11');
 const [newParentIdentifier, setNewParentIdentifier] = useState('');
 const [creatingParent, setCreatingParent] = useState(false);
 const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
-const [parentResetModal, setParentResetModal] = useState(null);
 const [withdrawModal, setWithdrawModal] = useState(null); // { learner, status: 'withdrawn'|'transferred', reason, loading, error }
 const [lastCodeRegenAt, setLastCodeRegenAt] = useState(0);
 
@@ -497,9 +512,28 @@ const loadMyMaterials = useCallback(async () => {
   }
 }, [currentUserId, myFullName, profile]);
 
+// Load curriculum submissions & server-computed class progress summary
+const loadCurriculumProgressData = useCallback(async () => {
+  if (!currentUserId) return;
+  setCurriculumSubmissionsLoading(true);
+  try {
+    const [subs, summary] = await Promise.all([
+      fetchTeacherAssignmentSubmissions(currentUserId),
+      fetchTeacherClassProgressSummary(),
+    ]);
+    setCurriculumSubmissions(subs);
+    if (summary) setClassProgressSummary(summary);
+  } catch {
+    // non-fatal if migration 044 is not yet applied
+  } finally {
+    setCurriculumSubmissionsLoading(false);
+  }
+}, [currentUserId]);
+
 // Real-time Supabase sync for materials status and student submissions
 useEffect(() => {
   loadMyMaterials();
+  loadCurriculumProgressData();
 
   let channel;
   try {
@@ -511,14 +545,31 @@ useEffect(() => {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => {
         loadSubmissions();
         loadProgress();
+        loadCurriculumProgressData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => {
+        setCurriculumRefreshTick((t) => t + 1);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'topic_skill_ratings' }, () => {
+        loadCurriculumProgressData();
       })
       .subscribe();
   } catch { }
 
+  const onFocus = () => {
+    loadCurriculumProgressData();
+  };
+  window.addEventListener('focus', onFocus);
+  const pollId = window.setInterval(() => {
+    loadCurriculumProgressData();
+  }, 30000);
+
   return () => {
+    window.removeEventListener('focus', onFocus);
+    window.clearInterval(pollId);
     if (channel) supabase.removeChannel(channel);
   };
-}, [loadMyMaterials]);
+}, [loadMyMaterials, loadCurriculumProgressData]);
 
 // Combined uploaded materials list (merges Supabase materials + localTeacherModules for MSWD status & student post status)
 const combinedUploadedMaterials = useMemo(() => {
@@ -3357,7 +3408,9 @@ const handleFileSelected = async (file) => {
         { label: 'Materials Uploaded', value: combinedUploadedMaterials.length || 0 },
         {
           label: 'Pending Submissions',
-          value: submissions.filter((s) => s.status === 'submitted').length,
+          value:
+            submissions.filter((s) => s.status === 'submitted').length +
+            (classProgressSummary?.pending_check_count || 0),
         },
         { label: 'Total Students', value: myLearners?.length ?? 0 },
       ]}
@@ -3482,6 +3535,54 @@ const handleFileSelected = async (file) => {
               </button>
             </div>
           )}
+
+          {/* Curriculum Progress & Parent Submissions Summary Card */}
+          <div className={cardBox}>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div>
+                <h3 className={`${cardBoxTitle} mb-0`}>Class Curriculum Checking &amp; Mastery</h3>
+                <p className="text-xs text-slate-500 m-0">
+                  Live overview of parent photo/video submissions and average topic mastery across your class.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('assigned_topics')}
+                  className="px-3 py-1.5 rounded-xl bg-[#FAF5EC] border border-[#E5DCC9] text-[#1E3F2B] font-bold text-xs cursor-pointer"
+                >
+                  Assign Weekly Topic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('submissions')}
+                  className="px-3 py-1.5 rounded-xl bg-[#1E3F2B] text-white font-bold text-xs border-none cursor-pointer"
+                >
+                  Check Submissions ({classProgressSummary?.pending_check_count || 0}) →
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="font-bold text-amber-900">Pending Check</div>
+                <div className="text-xl font-extrabold text-amber-950 mt-0.5">
+                  {classProgressSummary?.pending_check_count || 0}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="font-bold text-emerald-900">Checked Submissions</div>
+                <div className="text-xl font-extrabold text-emerald-950 mt-0.5">
+                  {classProgressSummary?.checked_count || 0}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                <div className="font-bold text-rose-900">Redo Requested</div>
+                <div className="text-xl font-extrabold text-rose-950 mt-0.5">
+                  {classProgressSummary?.redo_requested_count || 0}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -3515,6 +3616,13 @@ const handleFileSelected = async (file) => {
               )}
             </div>
           </div>
+
+          <TeacherAssignedCurriculumPanel
+            teacherId={currentUserId}
+            approvedMaterials={approvedReadyToPost}
+            onAssignmentCreated={loadCurriculumProgressData}
+            refreshTrigger={curriculumRefreshTick}
+          />
 
           {assignedGuides.length > 0 && (
             <div className="bg-white p-5 rounded-2xl border border-card-border shadow-xs space-y-3">
@@ -4212,6 +4320,7 @@ const handleFileSelected = async (file) => {
                         <th className={th}>BARANGAY</th>
                         <th className={th}>CONTACT</th>
                         <th className={th}>APPROVAL STATUS</th>
+                        <th className={th}>TOPIC PROGRESS</th>
                         <th className={th}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -4257,6 +4366,49 @@ const handleFileSelected = async (file) => {
                                 </span>
                               )}
                             </td>
+                            <td className={td}>
+                              {(() => {
+                                const entry = (classProgressSummary?.learner_topics || []).find(
+                                  (lt) => lt.student_id === l.student_id || lt.student_id === l.id
+                                );
+                                const topicsList = entry?.topics || [];
+                                if (topicsList.length === 0) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveTab('submissions')}
+                                      className="text-[11px] font-semibold text-slate-500 hover:text-[#1E3F2B] bg-transparent border-none p-0 cursor-pointer underline"
+                                    >
+                                      No ratings yet • Check Submissions
+                                    </button>
+                                  );
+                                }
+                                return (
+                                  <div className="flex flex-wrap items-center gap-1 max-w-xs">
+                                    {topicsList.slice(0, 2).map((t) => {
+                                      const meta = getSkillLevelMeta(t.level_code);
+                                      return (
+                                        <span
+                                          key={t.topic_id}
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold ${meta.badgeClass}`}
+                                          title={`${t.topic_title}: ${t.level_label} (${t.progress_pct}%)`}
+                                        >
+                                          <span className="truncate max-w-[90px]">{t.topic_title}</span>
+                                          <span>• {t.level_label}</span>
+                                        </span>
+                                      );
+                                    })}
+                                    <button
+                                      type="button"
+                                      onClick={() => setActiveTab('submissions')}
+                                      className="text-[10.5px] font-bold text-[#1E3F2B] underline bg-transparent border-none p-0 cursor-pointer"
+                                    >
+                                      Submissions →
+                                    </button>
+                                  </div>
+                                );
+                              })()}
+                            </td>
                             <td className={`${td} whitespace-nowrap`}>
                               <div className="flex items-center gap-1.5 flex-nowrap">
                                 {isPending && (
@@ -4294,23 +4446,6 @@ const handleFileSelected = async (file) => {
                                 )}
                                 {!isPending && !isRejected && l.id && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setParentResetModal({
-                                          learner: l,
-                                          reason: '',
-                                          loading: false,
-                                          result: null,
-                                          error: '',
-                                        })
-                                      }
-                                      className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 font-bold text-xs transition-colors cursor-pointer flex items-center gap-1"
-                                      title="Issue one-time temporary password reset"
-                                    >
-                                      <Icon name="key" size={12} />
-                                      <span>Reset Password</span>
-                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -4521,116 +4656,6 @@ const handleFileSelected = async (file) => {
                     Done
                   </button>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {/* Modal: Teacher Scoped Parent Password Reset */}
-          {parentResetModal && (
-            <div className="fixed inset-0 bg-black/40 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-              <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div>
-                    <h4 className="font-fraunces text-base font-bold text-slate-900 m-0">
-                      Reset Parent Password
-                    </h4>
-                    <p className="text-xs text-slate-500 mt-0.5 m-0">
-                      Learner: <strong>{parentResetModal.learner.full_name}</strong> ({parentResetModal.learner.parent_name || 'Parent'})
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setParentResetModal(null)}
-                    className="text-slate-400 hover:text-slate-700 bg-transparent border-none cursor-pointer"
-                  >
-                    <Icon name="close" size={16} />
-                  </button>
-                </div>
-
-                {!parentResetModal.result ? (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      setParentResetModal((prev) => ({ ...prev, loading: true, error: '' }));
-                      try {
-                        const res = await issuePasswordReset({
-                          userId: parentResetModal.learner.id,
-                          reason: parentResetModal.reason,
-                        });
-                        setParentResetModal((prev) => ({ ...prev, loading: false, result: res }));
-                      } catch (err) {
-                        setParentResetModal((prev) => ({
-                          ...prev,
-                          loading: false,
-                          error: err.message || 'Failed to reset parent password.',
-                        }));
-                      }
-                    }}
-                    className="space-y-3"
-                  >
-                    <p className="text-xs text-slate-600 m-0">
-                      Confirm the parent&apos;s identity in person or by phone before issuing a one-time reset code. All active sessions for this parent will be signed out.
-                    </p>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-800 mb-1">
-                        Reset Reason (logged in audit trail) *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        minLength={5}
-                        placeholder="e.g. Verified in person at CDC — forgot password"
-                        value={parentResetModal.reason}
-                        onChange={(e) =>
-                          setParentResetModal((prev) => ({ ...prev, reason: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs outline-none focus:border-slate-800"
-                      />
-                    </div>
-                    {parentResetModal.error && (
-                      <p className="text-xs text-rose-700 font-semibold m-0">{parentResetModal.error}</p>
-                    )}
-                    <div className="flex justify-end gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setParentResetModal(null)}
-                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={parentResetModal.loading}
-                        className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
-                      >
-                        {parentResetModal.loading ? 'Issuing Reset...' : 'Issue One-Time Code'}
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="space-y-3 text-center">
-                    <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-left text-xs font-mono space-y-1.5">
-                      <div>
-                        <span className="text-slate-500">One-Time Password (shown once):</span>{' '}
-                        <strong className="text-rose-700 select-all">{parentResetModal.result.temporaryPassword}</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Expires:</span>{' '}
-                        <strong>{new Date(parentResetModal.result.expiresAt).toLocaleTimeString()}</strong>
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-slate-500 m-0">
-                      This code is shown only once and expires in 60 minutes. The parent will be required to set a new personal password on login.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setParentResetModal(null)}
-                      className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -5321,314 +5346,104 @@ const handleFileSelected = async (file) => {
 
       {/* SUBMISSIONS */}
       {activeTab === 'submissions' && (
-        <div className="space-y-4">
-          {teacherToast && (
-            <div className="p-3 rounded-2xl bg-slate-900 text-white text-xs font-bold flex items-center justify-between gap-3 shadow-md">
-              <span>{teacherToast.message}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                {teacherToast.undoAction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      teacherToast.undoAction();
-                      setTeacherToast(null);
-                    }}
-                    className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs cursor-pointer inline-flex items-center gap-1"
-                  >
-                    <Icon name="restore" size={12} />
-                    <span>Retrieve / Undo</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTeacherToast(null)}
-                  aria-label="Dismiss notification"
-                  className="text-slate-300 hover:text-white cursor-pointer px-1 inline-flex items-center justify-center"
-                >
-                  <Icon name="close" size={14} />
-                </button>
-              </div>
-            </div>
-          )}
+        <TeacherSubmissionsCheckingPanel
+          curriculumSubmissions={curriculumSubmissions}
+          curriculumLoading={curriculumSubmissionsLoading}
+          legacySubmissions={submissions}
+          submissionFilter={submissionFilter}
+          setSubmissionFilter={setSubmissionFilter}
+          onOpenLegacyPreview={handleOpenPreviewModal}
+          onMarkLegacyChecked={markChecked}
+          teacherToast={teacherToast}
+          setTeacherToast={setTeacherToast}
+          onRefreshAll={() => {
+            loadSubmissions();
+            loadProgress();
+            return loadCurriculumProgressData();
+          }}
+          tableClasses={{ cardBox, cardBoxTitle, table, th, td, pillClass, btnSmall }}
+        />
+      )}
 
+      {/* PROGRESS */}
+      {activeTab === 'progress' && (
+        <div className="space-y-5">
+          {/* Curriculum Topic Mastery Overview */}
           <div className={cardBox}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <h3 className={`${cardBoxTitle} mb-0`}>Student Submissions &amp; Activity Monitoring</h3>
-                <p className="text-xs text-slate-500 mt-0.5 m-0">
-                  View or play submitted files, images, and videos both before and after checking. Deleted records can be retrieved anytime.
+                <h3 className={`${cardBoxTitle} mb-0`}>Class Topic Mastery Summary</h3>
+                <p className="text-xs text-slate-500 m-0">
+                  Average topic ratings computed from checked child submissions across your class.
                 </p>
               </div>
-
-              {/* Filter Pills for Submissions */}
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                {[
-                  {
-                    key: 'all',
-                    icon: null,
-                    label: 'All Active',
-                    count: submissions.filter((s) => !s.is_deleted).length,
-                  },
-                  {
-                    key: 'pending',
-                    icon: 'clock',
-                    label: 'Pending Check',
-                    count: submissions.filter((s) => !s.is_deleted && s.status !== 'checked').length,
-                  },
-                  {
-                    key: 'checked',
-                    icon: 'check-circle',
-                    label: 'Checked',
-                    count: submissions.filter((s) => !s.is_deleted && s.status === 'checked').length,
-                  },
-                  {
-                    key: 'deleted',
-                    icon: 'restore',
-                    label: 'Deleted / Retrieve',
-                    count: submissions.filter((s) => s.is_deleted).length,
-                  },
-                ].map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setSubmissionFilter(tab.key)}
-                    className={`px-3 py-1.5 rounded-xl font-bold transition-all cursor-pointer flex items-center gap-1.5 ${submissionFilter === tab.key
-                      ? tab.key === 'deleted'
-                        ? 'bg-rose-600 text-white shadow-2xs'
-                        : 'bg-slate-900 text-white shadow-2xs'
-                      : tab.key === 'deleted'
-                        ? 'bg-rose-50 text-rose-800 hover:bg-rose-100 border border-rose-200'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                  >
-                    {tab.icon && <Icon name={tab.icon} size={13} />}
-                    <span>{tab.label}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-full text-[10px] ${submissionFilter === tab.key
-                        ? 'bg-white/20 text-white'
-                        : tab.key === 'deleted'
-                          ? 'bg-rose-200/70 text-rose-900'
-                          : 'bg-slate-200 text-slate-700'
-                        }`}
-                    >
-                      {tab.count}
-                    </span>
-                  </button>
-                ))}
+              <button
+                type="button"
+                onClick={() => setActiveTab('submissions')}
+                className="px-3 py-1.5 rounded-xl bg-[#1E3F2B] text-white font-bold text-xs border-none cursor-pointer"
+              >
+                Check &amp; Rate Submissions →
+              </button>
+            </div>
+            {(classProgressSummary?.topic_averages || []).length === 0 ? (
+              <p className="text-xs text-slate-500 m-0">
+                No rated skills yet. Rate a child&apos;s submitted activity under Check Submissions to see topic progress here.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {classProgressSummary.topic_averages.map((t) => {
+                  const meta = getSkillLevelMeta(String(t.avg_level_label || '').toLowerCase().replace(/\s+/g, '_'));
+                  return (
+                    <div key={t.topic_id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+                      <div className="font-bold text-slate-900">{t.topic_title}</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          {t.quarter ? `Q${t.quarter} • ` : ''}{t.learners_rated} rated
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${meta.badgeClass}`}>
+                          {t.avg_level_label} ({t.avg_pct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                        <div className={`h-full rounded-full ${meta.barClass}`} style={{ width: `${Math.min(100, Math.max(0, t.avg_pct || 0))}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+            )}
+          </div>
 
-            {/* Applicable File Size Limits Banner */}
-            <div className="mb-4 px-3.5 py-2 rounded-xl bg-amber-50/80 border border-amber-200 text-[11.5px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 flex-wrap">
-                <Icon name="ruler" size={13} className="shrink-0" />
-                <span><b>Applicable Submission File Limits:</b> Images: Max 10 MB • Files/Docs (PDF/Word): Max 15 MB • Videos (MP4/WebM/MOV): Max 50 MB</span>
-              </span>
-              <span className="font-bold text-emerald-800 inline-flex items-center gap-1">
-                <Icon name="eye" size={13} />
-                <span>Viewable Before &amp; After Checking</span>
-              </span>
-            </div>
-
+          <div className={cardBox}>
+            <h3 className={cardBoxTitle}>Student Activity Progress</h3>
             <div className="overflow-x-auto">
               <table className={table}>
                 <thead>
                   <tr>
                     <th className={th}>Student</th>
-                    <th className={th}>Activity</th>
-                    <th className={th}>Answer &amp; Uploaded File / Image / Video</th>
-                    <th className={th}>Status</th>
-                    <th className={th}>Actions</th>
+                    <th className={th}>Submitted</th>
+                    <th className={th}>Checked</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {submissions
-                    .filter((s) => {
-                      if (submissionFilter === 'deleted') return Boolean(s.is_deleted);
-                      if (s.is_deleted) return false;
-                      if (submissionFilter === 'pending') return s.status !== 'checked';
-                      if (submissionFilter === 'checked') return s.status === 'checked';
-                      return true;
-                    })
-                    .map((s) => {
-                      const isVidSub = isVideoItem({
-                        url: s.mediaUrl,
-                        file_name: s.fileName,
-                        file_type: s.fileType,
-                      });
-                      const isImgSub = isImageItem({
-                        url: s.mediaUrl,
-                        file_name: s.fileName,
-                        file_type: s.fileType,
-                      });
-
-                      const openSubModal = () =>
-                        handleOpenPreviewModal({
-                          kind: 'submission',
-                          submissionId: s.id,
-                          submissionObj: s,
-                          studentName: cleanStudentName(s.profiles?.full_name) || 'Student',
-                          title: s.materials?.title || 'Student Activity',
-                          subtitle: `Submitted by ${cleanStudentName(s.profiles?.full_name) || 'Student'}`,
-                          description: s.answer_text || '',
-                          fileUrl: s.mediaUrl || null,
-                          fileName: s.fileName || 'Student_Activity_File',
-                          fileType: s.fileType || (isVidSub ? 'MP4' : isImgSub ? 'IMAGE' : 'FILE'),
-                          fileSize: s.fileSize || '',
-                          status: s.status,
-                        });
-
-                      return (
-                        <tr key={s.id}>
-                          <td className={td}>
-                            <div className="font-bold text-slate-900">
-                              {cleanStudentName(s.profiles?.full_name) || '-'}
-                            </div>
-                          </td>
-                          <td className={td}>{s.materials?.title || '-'}</td>
-                          <td className={td}>
-                            <div className="space-y-1.5">
-                              {s.answer_text && <div className="text-xs text-slate-800">{s.answer_text}</div>}
-                              {s.mediaUrl && (
-                                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200 w-fit">
-                                  {isImgSub && s.mediaUrl.startsWith('data:image/') ? (
-                                    <img
-                                      src={s.mediaUrl}
-                                      alt={s.fileName || 'Student upload'}
-                                      onClick={openSubModal}
-                                      className="w-11 h-11 object-cover rounded-lg border border-slate-200 shrink-0 cursor-pointer hover:opacity-90"
-                                    />
-                                    ) : isVidSub ? (
-                                      <div
-                                        onClick={openSubModal}
-                                        className="w-11 h-11 rounded-lg bg-purple-100 text-purple-800 border border-purple-300 flex flex-col items-center justify-center shrink-0 text-[9px] font-extrabold cursor-pointer hover:bg-purple-200 gap-0.5"
-                                      >
-                                        <Icon name="film" size={15} />
-                                        <span>{s.fileType || 'VIDEO'}</span>
-                                      </div>
-                                    ) : (
-                                      <div
-                                        onClick={openSubModal}
-                                        className="w-11 h-11 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 flex flex-col items-center justify-center shrink-0 text-[9px] font-extrabold cursor-pointer hover:bg-blue-100 gap-0.5"
-                                      >
-                                        <Icon name="file" size={15} />
-                                        <span>{s.fileType || 'FILE'}</span>
-                                      </div>
-                                    )}
-                                    <div className="text-[11px]">
-                                      <div className="font-bold text-slate-800 flex items-center gap-1">
-                                        <Icon name={isVidSub ? 'film' : 'paperclip'} size={12} className="shrink-0" />
-                                        <span>{s.fileName || 'Student Uploaded File'}</span>
-                                        {s.fileSize && <span className="text-slate-400">({s.fileSize})</span>}
-                                      </div>
-                                      <div className="flex items-center gap-2 mt-1">
-                                        <button
-                                          type="button"
-                                          onClick={openSubModal}
-                                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] cursor-pointer transition-colors inline-flex items-center gap-1"
-                                        >
-                                          <Icon name={isVidSub ? 'play' : 'eye'} size={12} />
-                                          <span>{isVidSub ? 'Play / View Video' : 'View Activity'}</span>
-                                        </button>
-                                      </div>
-                                    </div>
-                                  </div>
-                                )}
-                                {!s.mediaUrl && s.answer_text && (
-                                  <button
-                                    type="button"
-                                    onClick={openSubModal}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[10.5px] cursor-pointer inline-flex items-center gap-1"
-                                  >
-                                    <Icon name="eye" size={12} />
-                                    <span>View Answer</span>
-                                  </button>
-                                )}
-                                {!s.answer_text && !s.mediaUrl && <span>-</span>}
-                              </div>
-                            </td>
-                            <td className={td}>
-                              <span className={`${pillClass(s.status)} inline-flex items-center gap-1`}>
-                                <Icon name={s.status === 'checked' ? 'check-circle' : 'clock'} size={12} />
-                                <span>{s.status === 'checked' ? 'Checked' : 'Submitted'}</span>
-                              </span>
-                            </td>
-                            <td className={td}>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={openSubModal}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs cursor-pointer inline-flex items-center gap-1"
-                                  title="View or play submitted activity before or after checking"
-                                >
-                                  <Icon name="eye" size={12} />
-                                  <span>View</span>
-                                </button>
-
-                                {!s.is_deleted ? (
-                                  <>
-                                    {s.status === 'submitted' ? (
-                                      <button onClick={() => markChecked(s)} className={btnSmall}>
-                                        Mark Checked
-                                      </button>
-                                    ) : (
-                                      <span className="text-xs font-bold text-emerald-700 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1">
-                                        <Icon name="check" size={12} />
-                                        <span>Checked</span>
-                                      </span>
-                                    )}
-                                  </>
-                                ) : (
-                                  <span className="text-xs text-slate-500">Archived</span>
-                                )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                  {progressRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-8 text-center text-sm text-slate-500">
+                        No learners recorded yet for this Child Development Center.
+                      </td>
+                    </tr>
+                  ) : (
+                    progressRows.map((r) => (
+                      <tr key={r.id}>
+                        <td className={td}>{r.name}</td>
+                        <td className={td}>{r.submitted}</td>
+                        <td className={td}>{r.checked}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
-            {submissions.length === 0 && (
-              <p className="text-[13px] mt-3 text-dash-ink-soft">
-                No submissions from students yet.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* PROGRESS */}
-      {activeTab === 'progress' && (
-        <div className={cardBox}>
-          <h3 className={cardBoxTitle}>Student Progress</h3>
-          <div className="overflow-x-auto">
-            <table className={table}>
-              <thead>
-                <tr>
-                  <th className={th}>Student</th>
-                  <th className={th}>Submitted</th>
-                  <th className={th}>Checked</th>
-                </tr>
-              </thead>
-              <tbody>
-                {progressRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="px-4 py-8 text-center text-sm text-slate-500">
-                      No learners recorded yet for this Child Development Center.
-                    </td>
-                  </tr>
-                ) : (
-                  progressRows.map((r) => (
-                    <tr key={r.id}>
-                      <td className={td}>{r.name}</td>
-                      <td className={td}>{r.submitted}</td>
-                      <td className={td}>{r.checked}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
           </div>
         </div>
       )}
