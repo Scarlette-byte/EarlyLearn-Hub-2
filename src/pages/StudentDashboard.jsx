@@ -149,6 +149,7 @@ export default function StudentDashboard({ profile }) {
       return false;
     }
   });
+  const [linkAnotherChildOpen, setLinkAnotherChildOpen] = useState(false);
   useEffect(() => {
     if (navTab === 'progress' && !progressVisited) {
       setProgressVisited(true);
@@ -943,6 +944,7 @@ export default function StudentDashboard({ profile }) {
       loadChildAssessment();
     }
     function handleWindowFocus() {
+      refreshChildren();
       loadCurriculumFlowForChild();
     }
 
@@ -952,6 +954,7 @@ export default function StudentDashboard({ profile }) {
     window.addEventListener('earlylearn_assessments_updated', handleAssessmentsEvent);
     window.addEventListener('focus', handleWindowFocus);
     const pollId = window.setInterval(() => {
+      refreshChildren();
       loadCurriculumFlowForChild();
     }, 30000);
 
@@ -961,6 +964,12 @@ export default function StudentDashboard({ profile }) {
         loadDbMaterials();
         loadAnnouncements();
         loadChildAssessment();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, () => {
+        refreshChildren();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'student_parents' }, () => {
+        refreshChildren();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'eccd_assessments' }, () => {
         loadChildAssessment();
@@ -1756,7 +1765,12 @@ export default function StudentDashboard({ profile }) {
       }}
     >
       <div className="pb-20 md:pb-0">
-        {!childrenLoading && approvedChildren.length === 0 && (navTab === 'home' || navTab === 'my_child') ? (
+        {!childrenLoading &&
+        (approvedChildren.length === 0 ||
+          (navTab === 'my_child' &&
+            (linkAnotherChildOpen ||
+              linkedChildren.some((c) => c.approval_status === 'pending' || c.approval_status === 'rejected')))) &&
+        (navTab === 'home' || navTab === 'my_child') ? (
           <div className="mb-6">
             <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
           </div>
@@ -2368,9 +2382,20 @@ export default function StudentDashboard({ profile }) {
                     <Icon name="arrow-left" className="w-3.5 h-3.5 shrink-0" />
                     <span>Back to Home</span>
                   </button>
-                  <span className="text-xs font-bold text-[#7A748A]">
-                    My Child Profile &amp; ECCD Evaluation
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {approvedChildren.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setLinkAnotherChildOpen((v) => !v)}
+                        className="min-h-[40px] px-3.5 py-1.5 rounded-full bg-[#FAF5EC] hover:bg-[#EFE7D6] text-[#1E3F2B] font-bold text-xs border border-[#E5DCC9] cursor-pointer"
+                      >
+                        {linkAnotherChildOpen ? 'Hide Link Form' : '+ Link Another Child'}
+                      </button>
+                    )}
+                    <span className="text-xs font-bold text-[#7A748A]">
+                      My Child Profile &amp; ECCD Evaluation
+                    </span>
+                  </div>
                 </div>
 
                 {/* Child Information Card */}

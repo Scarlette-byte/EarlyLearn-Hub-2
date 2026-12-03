@@ -107,10 +107,11 @@ export async function getTeacherRegistrationCode({ teacherId, teacherName, baran
     if (teacherId && isValidUuid(teacherId)) {
       const { data } = await supabase
         .from('teachers')
-        .select('id, full_name, barangay, contact_number')
+        .select('id, full_name, barangay, contact_number, registration_code, registration_code_active')
         .eq('id', teacherId)
         .single();
       if (data) {
+        if (data.registration_code) return normalizeRegistrationCode(data.registration_code);
         const { registrationCode } = parseTeacherContactAndCode(data.contact_number);
         if (registrationCode) return registrationCode;
         return buildDefaultTeacherCode({
@@ -125,6 +126,17 @@ export async function getTeacherRegistrationCode({ teacherId, teacherName, baran
   }
 
   return buildDefaultTeacherCode({ id: teacherId, full_name: teacherName, barangay });
+}
+
+export async function setTeacherRegistrationCodeState({ enabled, newCode = null }) {
+  const { data, error } = await supabase.rpc('set_teacher_registration_code_state', {
+    p_enabled: Boolean(enabled),
+    p_new_code: newCode ? normalizeRegistrationCode(newCode) : null,
+  });
+  if (error) {
+    throw new Error(error.message || 'Could not update registration code status.');
+  }
+  return data;
 }
 
 /**
@@ -573,89 +585,52 @@ export async function recordRegisteredLearner(learnerData) {
 }
 
 /**
- * Checks a student/parent account's current teacher approval status directly from Supabase
- * (`learners` and `profiles`) so changes made by a teacher on another device take effect immediately.
+ * Checks a parent account's child link status from normalized `student_parents` + `students`.
+ * Parents always land on `/parent/home` (never blocked on a separate pending approval wall)
+ * and manage pending / rejected child link requests inside `ParentOnboarding`.
  */
 export async function getStudentApprovalStatus(user, profile) {
   const userId = user?.id || profile?.id;
   const meta = user?.user_metadata || profile?.user_metadata || {};
-  const rawName =
-    meta.child_name ||
-    profile?.child_name ||
-    profile?.full_name ||
-    meta.full_name ||
-    '';
-  const childName = cleanStudentName(rawName);
 
-  // 1. Check Supabase `learners` table by UUID first, then by child's full_name
-  try {
-    let learnerRow = null;
-    if (isValidUuid(userId)) {
-      const { data } = await supabase
-        .from('learners')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      if (data) learnerRow = data;
-    }
+  // 1. Authoritative check: normalized `student_parents` joined with `students`
+  if (isValidUuid(userId)) {
+    try {
+      const { data: links, error } = await supabase
+        .from('student_parents')
+        .select(
+          'student_id, students:student_id(id, approval_status, cdc_id, barangays(name), child_development_centers(name))'
+        )
+        .eq('parent_id', userId);
 
-    if (!learnerRow && childName) {
-      const { data: byName } = await supabase
-        .from('learners')
-        .select('*')
-        .ilike('full_name', childName)
-        .limit(1);
-      if (byName && byName.length > 0) learnerRow = byName[0];
-    }
-
-    if (learnerRow) {
-      const unpacked = unpackLearnerRow(learnerRow);
-      return {
-        approval_status: unpacked.approval_status || 'approved',
-        adviser_name: unpacked.adviser_name || meta.adviser_name || '',
-        cdc_name: unpacked.cdc_name || meta.cdc_name || '',
-        barangay: unpacked.barangay || profile?.barangay || meta.barangay || '',
-        learner: unpacked,
-      };
-    }
-  } catch (err) {
-    console.warn('Error checking student approval in Supabase learners:', err);
-  }
-
-  // 2. Check Supabase `profiles.contact_number` if status was encoded there
-  try {
-    if (isValidUuid(userId)) {
-      const { data: profData } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-      if (profData?.contact_number && profData.contact_number.includes('||META:')) {
-        const unpackedProf = unpackLearnerRow({
-          full_name: profData.full_name,
-          barangay: profData.barangay,
-          cdc_name: profData.cdc_name,
-          parent_contact: profData.contact_number,
-        });
+      if (!error && Array.isArray(links) && links.length > 0) {
+        const studentsList = links.map((l) => l.students).filter(Boolean);
+        const approvedChild = studentsList.find((s) => s.approval_status === 'approved');
+        if (approvedChild) {
+          return {
+            approval_status: 'approved',
+            adviser_name: meta.adviser_name || meta.teacher_name || '',
+            cdc_name: approvedChild.child_development_centers?.name || profile?.cdc_name || '',
+            barangay: approvedChild.barangays?.name || profile?.barangay || '',
+            learner: approvedChild,
+          };
+        }
         return {
-          approval_status: unpackedProf.approval_status || 'approved',
-          adviser_name: unpackedProf.adviser_name || meta.adviser_name || '',
-          cdc_name: profData.cdc_name || unpackedProf.cdc_name || '',
-          barangay: profData.barangay || '',
-          learner: unpackedProf,
+          approval_status: 'onboard_in_dashboard',
+          adviser_name: meta.adviser_name || meta.teacher_name || '',
+          cdc_name: studentsList[0]?.child_development_centers?.name || '',
+          barangay: studentsList[0]?.barangays?.name || '',
+          learner: studentsList[0] || null,
         };
       }
+    } catch (err) {
+      console.warn('Error checking normalized student_parents approval:', err);
     }
-  } catch {
-    // ignore
   }
 
-  // 3. Fallback strictly to server-trusted app_metadata (defaulting to 'pending' until teacher approves)
-  const serverStatus = user?.app_metadata?.approval_status || profile?.app_metadata?.approval_status;
-  const fallbackStatus =
-    serverStatus === 'approved' || serverStatus === 'rejected' ? serverStatus : 'pending';
+  // 2. Fallback for parent accounts with no linked child yet -> allow into dashboard onboarding
   return {
-    approval_status: fallbackStatus,
+    approval_status: 'onboard_in_dashboard',
     adviser_name: meta.adviser_name || meta.teacher_name || '',
     cdc_name: profile?.cdc_name || meta.cdc_name || '',
     barangay: profile?.barangay || meta.barangay || '',
@@ -664,12 +639,54 @@ export async function getStudentApprovalStatus(user, profile) {
 }
 
 /**
- * Updates a parent/learner's approval status ('approved' | 'rejected' | 'pending') directly in Supabase
- * (`learners` and `profiles`) so the parent can log in from any device once approved.
+ * Confirms or declines a parent-child link request (`approved` | `rejected`).
+ * Uses the server-trusted `teacher_review_child_link` RPC when a student UUID is present.
  */
-export async function updateParentApprovalStatus(learner, newStatus = 'approved') {
+export async function updateParentApprovalStatus(learner, newStatus = 'approved', reason = null) {
   if (!learner) return null;
   const unpacked = unpackLearnerRow(learner);
+  const targetStudentId = isValidUuid(unpacked.student_id)
+    ? unpacked.student_id
+    : isValidUuid(unpacked.id)
+      ? unpacked.id
+      : null;
+
+  if (targetStudentId) {
+    const { data, error: rpcErr } = await supabase.rpc('teacher_review_child_link', {
+      p_student_id: targetStudentId,
+      p_decision: newStatus,
+      p_reason: reason ? String(reason).trim() : null,
+    });
+    if (!rpcErr) {
+      return {
+        ...unpacked,
+        id: targetStudentId,
+        student_id: targetStudentId,
+        approval_status: newStatus,
+      };
+    }
+    // Fallback if migration 045 is not yet applied
+    const { data: authData } = await supabase.auth.getUser();
+    const { error: stuErr } = await supabase
+      .from('students')
+      .update({
+        approval_status: newStatus,
+        approved_by: newStatus === 'approved' ? authData?.user?.id || null : null,
+        approved_at: newStatus === 'approved' ? new Date().toISOString() : null,
+      })
+      .eq('id', targetStudentId);
+    if (stuErr) {
+      throw new Error(stuErr.message || 'Could not update child link status.');
+    }
+    return {
+      ...unpacked,
+      id: targetStudentId,
+      student_id: targetStudentId,
+      approval_status: newStatus,
+    };
+  }
+
+  // Legacy local fallback only when no normalized `students.id` exists
   const updatedMeta = {
     approval_status: newStatus,
     teacher_id: unpacked.teacher_id || null,
@@ -679,62 +696,12 @@ export async function updateParentApprovalStatus(learner, newStatus = 'approved'
     registration_code: unpacked.registration_code || null,
   };
   const packedContact = packLearnerContactMeta(unpacked.parent_contact, updatedMeta);
-
-  // 1. Update in Supabase `learners`
-  try {
-    if (isValidUuid(unpacked.id)) {
-      await supabase
-        .from('learners')
-        .update({ parent_contact: packedContact })
-        .eq('id', unpacked.id);
-    } else if (unpacked.full_name) {
-      await supabase
-        .from('learners')
-        .update({ parent_contact: packedContact })
-        .ilike('full_name', unpacked.full_name);
-    }
-  } catch (err) {
-    console.warn('Error updating learner approval in Supabase learners:', err);
+  if (unpacked.full_name) {
+    await supabase
+      .from('learners')
+      .update({ parent_contact: packedContact })
+      .ilike('full_name', unpacked.full_name);
   }
-
-  // 2. Update in normalized `students` table
-  const targetStudentId = isValidUuid(unpacked.student_id)
-    ? unpacked.student_id
-    : isValidUuid(unpacked.id)
-      ? unpacked.id
-      : null;
-  if (targetStudentId) {
-    try {
-      const { data: authData } = await supabase.auth.getUser();
-      const { error: stuErr } = await supabase
-        .from('students')
-        .update({
-          approval_status: newStatus,
-          approved_by: authData?.user?.id || null,
-          approved_at: newStatus === 'approved' ? new Date().toISOString() : null,
-        })
-        .eq('id', targetStudentId);
-      if (stuErr) {
-        console.warn('Error updating student approval_status:', stuErr);
-      }
-    } catch (err) {
-      console.warn('Error updating student approval_status:', err);
-    }
-  }
-
-  // 3. Also update `profiles.contact_number` if `unpacked.id` is a user UUID
-  try {
-    if (isValidUuid(unpacked.id)) {
-      await supabase
-        .from('profiles')
-        .update({ contact_number: packedContact })
-        .eq('id', unpacked.id);
-    }
-  } catch {
-    // ignore
-  }
-
-  // 3. Sync via recordRegisteredLearner
   return recordRegisteredLearner({
     ...unpacked,
     approval_status: newStatus,
@@ -834,333 +801,168 @@ export async function createParentAccountByTeacher({
 }
 
 /**
- * Synchronizes student registration and login into the teacher's jurisdiction.
- * Preserves existing approval_status in Supabase so a pending account is never accidentally auto-approved.
+ * Keeps legacy metadata check safe without ever writing parent profile names into the learners list.
  */
-export async function syncStudentLogin(user, profile) {
-  if (!user && !profile) return null;
-
-  const metadata = user?.user_metadata || profile?.user_metadata || {};
-  const userId = user?.id || profile?.id;
-
-  // Check current status in Supabase first so we preserve teacher approval state
-  const existingCheck = await getStudentApprovalStatus(user, profile);
-  const currentApprovalStatus =
-    existingCheck?.learner?.approval_status ||
-    metadata.approval_status ||
-    'approved';
-
-  let childName = metadata.child_name || '';
-  if (!childName) {
-    const fullName = profile?.full_name || metadata.full_name || user?.email?.split('@')[0] || '';
-    childName = cleanStudentName(fullName);
-  }
-
-  let parentName = metadata.parent_name || existingCheck?.learner?.parent_name || '';
-  if (!parentName) {
-    const fullName = profile?.full_name || metadata.full_name || '';
-    if (fullName.includes('(Parent:')) {
-      const match = fullName.match(/\(Parent:\s*([^)]+)\)/);
-      if (match && match[1]) parentName = match[1].trim();
-    }
-  }
-
-  const barangay =
-    profile?.barangay ||
-    metadata.barangay ||
-    existingCheck?.barangay ||
-    '';
-
-  let adviserName =
-    existingCheck?.adviser_name ||
-    metadata.adviser_name ||
-    metadata.teacher_name ||
-    profile?.adviser_name ||
-    '';
-
-  let cdcName =
-    existingCheck?.cdc_name ||
-    metadata.cdc_name ||
-    profile?.cdc_name ||
-    '';
-
-  let cdcId = metadata.cdc_id || existingCheck?.learner?.cdc_id || null;
-  let teacherId = metadata.teacher_id || existingCheck?.learner?.teacher_id || null;
-
-  if (!adviserName && barangay) {
-    const defaultTch = getDefaultTeacherForBarangay(barangay);
-    if (defaultTch) {
-      adviserName = defaultTch.full_name;
-      teacherId = defaultTch.id;
-      cdcName = defaultTch.cdc_name || `${barangay} Child Development Center`;
-    }
-  }
-
-  const rawContact =
-    existingCheck?.learner?.parent_contact ||
-    metadata.contact_number ||
-    metadata.email_or_phone ||
-    metadata.email ||
-    user?.email ||
-    '';
-
-  return recordRegisteredLearner({
-    id: userId,
-    full_name: childName,
-    birthdate: formatLearnerAgeLabel(metadata.child_age || existingCheck?.learner?.child_age || '3-3.11'),
-    child_age: metadata.child_age || existingCheck?.learner?.child_age || '3-3.11',
-    barangay,
-    parent_name: parentName,
-    parent_contact: rawContact,
-    adviser_name: adviserName,
-    teacher_id: teacherId,
-    cdc_name: cdcName || (barangay ? `${barangay} Child Development Center` : ''),
-    cdc_id: cdcId,
-    registration_code: metadata.registration_code || existingCheck?.learner?.registration_code || null,
-    approval_status: currentApprovalStatus,
-  });
+export async function syncStudentLogin() {
+  return null;
 }
 
 /**
- * Returns all learners that belong to a specific teacher's barangay, CDC, or direct advisership.
- * Queries Supabase `learners` and `profiles` first so cross-device registrations appear immediately.
+ * Fetches this teacher's class roster (Children ONLY, strictly deduplicated by `student.id`),
+ * separating Active Enrolled Children (`approval_status === 'approved'` and active enrollment in this teacher's class)
+ * from Pending Link Requests (`approval_status === 'pending'`).
+ * Never mixes parent `profiles` rows into learners.
  */
-export async function getLearnersForTeacher({ teacherId, teacherName, barangay, cdcName, cdcId }) {
-  const normBarangay = (barangay || '').trim().toLowerCase();
-  const normTeacherName = (teacherName || '').replace(/\s*\(.*?\)\s*/g, '').trim().toLowerCase();
-  const normCdcName = (cdcName || '').trim().toLowerCase();
+export async function getTeacherClassRoster({ teacherId, teacherName, barangay, cdcName, cdcId }) {
   const strTeacherId = teacherId ? String(teacherId).trim() : '';
-
-  // 0. Gather from normalized `students` + `student_parents` (no profiles embed on student_parents, no !inner on enrollments)
-  let normalizedStudents = [];
-  if (strTeacherId && isValidUuid(strTeacherId)) {
-    try {
-      let stuQuery = supabase
-        .from('students')
-        .select(
-          `
-          id,
-          first_name,
-          middle_name,
-          last_name,
-          birthdate,
-          cdc_id,
-          approval_status,
-          created_at,
-          barangays(name),
-          child_development_centers(name),
-          enrollments(
-            id,
-            status,
-            classes(id, teacher_id)
-          ),
-          student_parents(
-            parent_id,
-            is_primary_contact
-          )
-        `
-        )
-        .order('created_at', { ascending: false });
-
-      if (cdcId && isValidUuid(cdcId)) {
-        stuQuery = stuQuery.eq('cdc_id', cdcId);
-      }
-
-      const { data: normRows, error: normErr } = await stuQuery;
-
-      if (!normErr && Array.isArray(normRows)) {
-        const parentIds = Array.from(
-          new Set(
-            normRows
-              .flatMap((s) => (s.student_parents || []).map((sp) => sp.parent_id))
-              .filter(Boolean)
-          )
-        );
-        const parentMap = new Map();
-        if (parentIds.length > 0) {
-          const { data: pRows } = await supabase
-            .from('profiles')
-            .select('id, full_name, contact_number')
-            .in('id', parentIds);
-          (pRows || []).forEach((p) => parentMap.set(p.id, p));
-        }
-
-        normalizedStudents = normRows
-          .filter((s) => {
-            const enrolledWithMe = (s.enrollments || []).some(
-              (e) => e?.classes?.teacher_id === strTeacherId
-            );
-            const sameCdc = cdcId && s.cdc_id && String(s.cdc_id) === String(cdcId);
-            return enrolledWithMe || sameCdc;
-          })
-          .map((s) => {
-            const fullName = [s.first_name, s.middle_name, s.last_name]
-              .map((p) => String(p || '').trim())
-              .filter(Boolean)
-              .join(' ');
-            const primaryLink =
-              (s.student_parents || []).find((sp) => sp.is_primary_contact) ||
-              (s.student_parents || [])[0] ||
-              null;
-            const parentProf = primaryLink?.parent_id
-              ? parentMap.get(primaryLink.parent_id)
-              : null;
-            return {
-              id: s.id,
-              student_id: s.id,
-              parent_id: primaryLink?.parent_id || null,
-              full_name: fullName || 'Learner',
-              birthdate: s.birthdate || '',
-              barangay: s.barangays?.name || barangay || '',
-              cdc_id: s.cdc_id || cdcId || null,
-              cdc_name: s.child_development_centers?.name || cdcName || '',
-              parent_name: parentProf?.full_name || '',
-              parent_contact: parentProf?.contact_number || '',
-              teacher_id: strTeacherId,
-              adviser_name: teacherName || '',
-              approval_status: s.approval_status || 'pending',
-              created_at: s.created_at,
-            };
-          });
-      }
-    } catch (err) {
-      console.warn('Error loading normalized students for teacher:', err);
-    }
+  if (!strTeacherId || !isValidUuid(strTeacherId)) {
+    return { activeLearners: [], pendingRequests: [] };
   }
 
-  // 1. Gather from Supabase `learners` table (Scoped to teacher's CDC / barangay)
-  let dbLearners = [];
-  try {
-    let query = supabase
-      .from('learners')
-      .select('*')
-      .order('created_at', { ascending: false });
+  const { data: normRows, error: normErr } = await supabase
+    .from('students')
+    .select(
+      `
+      id,
+      first_name,
+      middle_name,
+      last_name,
+      birthdate,
+      cdc_id,
+      approval_status,
+      created_at,
+      barangays(name),
+      child_development_centers(name),
+      enrollments(
+        id,
+        status,
+        class_id,
+        classes(id, name, level, teacher_id)
+      ),
+      student_parents(
+        parent_id,
+        relationship,
+        is_primary_contact
+      )
+    `
+    )
+    .order('created_at', { ascending: false });
 
-    if (cdcId && isValidUuid(cdcId)) {
-      query = query.eq('cdc_id', cdcId);
-    } else if (barangay && barangay.trim()) {
-      query = query.ilike('barangay', barangay.trim());
-    }
-
-    const { data: allLearners, error } = await query;
-
-    if (!error && Array.isArray(allLearners)) {
-      dbLearners = allLearners
-        .filter((row) => {
-          if (isPlaceholderStudentName(row?.full_name)) {
-            if (row?.id) {
-              supabase.from('learners').delete().eq('id', row.id).then(() => {}).catch(() => {});
-              supabase
-                .from('learners')
-                .update({ full_name: 'Student Test', barangay: null })
-                .eq('id', row.id)
-                .then(() => {})
-                .catch(() => {});
-            }
-            return false;
-          }
-          return true;
-        })
-        .map((row) => unpackLearnerRow(row))
-        .filter(Boolean);
-    }
-  } catch {
-    // Ignore fetch error
+  if (normErr || !Array.isArray(normRows)) {
+    return { activeLearners: [], pendingRequests: [] };
   }
 
-  // 2. Also check Supabase `profiles` where role = 'student' scoped to teacher's barangay
-  let profileLearners = [];
-  try {
-    let profQuery = supabase
-      .from('profiles')
-      .select('*')
-      .eq('role', 'student');
-
-    if (barangay && barangay.trim()) {
-      profQuery = profQuery.ilike('barangay', barangay.trim());
-    }
-
-    const { data: studentProfiles } = await profQuery;
-
-    if (Array.isArray(studentProfiles)) {
-      profileLearners = studentProfiles
-        .map((p) =>
-          unpackLearnerRow({
-            id: p.id,
-            full_name: p.full_name,
-            barangay: p.barangay,
-            cdc_name: p.cdc_name,
-            parent_contact: p.contact_number || '',
-            created_at: p.created_at,
-          })
-        )
-        .filter(Boolean);
-    }
-  } catch {
-    // Ignore
-  }
-
-  // Combine strictly from Supabase sources (never localStorage) for cross-device consistency
-  const combined = [...normalizedStudents, ...dbLearners, ...profileLearners];
-
-  const seenKeys = new Set();
-  const seenIds = new Set();
-  const results = [];
-
-  for (const learner of combined) {
-    if (!learner || !learner.full_name) continue;
-
-    const cleanedName = cleanStudentName(learner.full_name);
-    if (!cleanedName || isPlaceholderStudentName(cleanedName)) continue;
-
-    const lName = cleanedName.toLowerCase();
-    const lBarangay = (learner.barangay || '').trim().toLowerCase();
-    const lAdviser = (learner.adviser_name || '').replace(/\s*\(.*?\)\s*/g, '').trim().toLowerCase();
-    const lCdc = (learner.cdc_name || '').trim().toLowerCase();
-    const lTeacherId = learner.teacher_id ? String(learner.teacher_id).trim() : '';
-
-    // Direct teacher ID link
-    const matchesTeacherId = Boolean(strTeacherId && lTeacherId && lTeacherId === strTeacherId);
-
-    // Name matching
-    const matchesAdviser = Boolean(
-      normTeacherName &&
-      lAdviser &&
-      (lAdviser === normTeacherName ||
-        lAdviser.includes(normTeacherName) ||
-        normTeacherName.includes(lAdviser))
+  // Restrict strictly to children actively enrolled in THIS teacher's class (or unclassed within their CDC)
+  const scopedRows = normRows.filter((s) => {
+    const activeEnrollments = (s.enrollments || []).filter((e) => e?.status === 'active');
+    const enrolledWithMe = activeEnrollments.some(
+      (e) => e?.classes?.teacher_id === strTeacherId
     );
-
-    // Barangay matching
-    const matchesBarangay = Boolean(normBarangay && lBarangay === normBarangay);
-
-    // CDC matching
-    const matchesCdc = Boolean(
-      (cdcId && learner.cdc_id && String(learner.cdc_id) === String(cdcId)) ||
-      (normCdcName && lCdc && lCdc === normCdcName)
-    );
-
-    if (matchesTeacherId || matchesAdviser || matchesBarangay || matchesCdc) {
-      const dedupKey = lName;
-      const dedupId = learner.id ? String(learner.id) : null;
-      if (!seenKeys.has(dedupKey) && (!dedupId || !seenIds.has(dedupId))) {
-        seenKeys.add(dedupKey);
-        if (dedupId) seenIds.add(dedupId);
-        results.push({
-          ...learner,
-          full_name: cleanedName,
-        });
-      }
-    }
-  }
-
-  results.sort((a, b) => {
-    // Show pending approvals at the top so teachers notice them immediately
-    if (a.approval_status === 'pending' && b.approval_status !== 'pending') return -1;
-    if (a.approval_status !== 'pending' && b.approval_status === 'pending') return 1;
-    return (a.full_name || '').localeCompare(b.full_name || '');
+    if (enrolledWithMe) return true;
+    const unassignedSameCdc =
+      cdcId &&
+      s.cdc_id &&
+      String(s.cdc_id) === String(cdcId) &&
+      activeEnrollments.length === 0 &&
+      (s.enrollments || []).length === 0;
+    return Boolean(unassignedSameCdc);
   });
-  return results;
+
+  // Load minimal parent display details (name & contact number only — no email exposed)
+  const parentIds = Array.from(
+    new Set(
+      scopedRows
+        .flatMap((s) => (s.student_parents || []).map((sp) => sp.parent_id))
+        .filter(Boolean)
+    )
+  );
+
+  const parentMap = new Map();
+  if (parentIds.length > 0) {
+    const { data: pRows } = await supabase
+      .from('profiles')
+      .select('id, full_name, phone_number, contact_number')
+      .in('id', parentIds);
+    (pRows || []).forEach((p) => {
+      const { contactNumber } = parseTeacherContactAndCode(p.contact_number);
+      parentMap.set(p.id, {
+        id: p.id,
+        full_name: cleanStudentName(p.full_name) || 'Parent/Guardian',
+        contact_number: p.phone_number || contactNumber || '',
+      });
+    });
+  }
+
+  const dedupedByStudentId = new Map();
+  for (const s of scopedRows) {
+    if (!s?.id || dedupedByStudentId.has(s.id)) continue;
+
+    const childFullName = [s.first_name, s.middle_name, s.last_name]
+      .map((p) => String(p || '').trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!childFullName) continue;
+
+    const guardians = (s.student_parents || [])
+      .map((sp) => {
+        const p = parentMap.get(sp.parent_id);
+        return {
+          id: sp.parent_id,
+          full_name: p?.full_name || 'Parent/Guardian',
+          contact_number: p?.contact_number || '',
+          relationship: sp.relationship || 'Parent',
+          is_primary_contact: Boolean(sp.is_primary_contact),
+        };
+      })
+      .sort((a, b) => Number(b.is_primary_contact) - Number(a.is_primary_contact));
+
+    const primaryGuardian = guardians[0] || null;
+    const activeEnr = (s.enrollments || []).find(
+      (e) => e?.status === 'active' && e?.classes?.teacher_id === strTeacherId
+    );
+
+    dedupedByStudentId.set(s.id, {
+      id: s.id,
+      student_id: s.id,
+      full_name: cleanStudentName(childFullName),
+      first_name: s.first_name || '',
+      middle_name: s.middle_name || '',
+      last_name: s.last_name || '',
+      birthdate: s.birthdate || '',
+      barangay: s.barangays?.name || barangay || '',
+      cdc_id: s.cdc_id || cdcId || null,
+      cdc_name: s.child_development_centers?.name || cdcName || '',
+      class_id: activeEnr?.class_id || null,
+      class_name: activeEnr?.classes?.name || '',
+      guardians,
+      parent_id: primaryGuardian?.id || null,
+      parent_name: guardians.map((g) => g.full_name).join(', '),
+      parent_contact: primaryGuardian?.contact_number || '',
+      teacher_id: strTeacherId,
+      adviser_name: teacherName || '',
+      approval_status: s.approval_status || 'pending',
+      created_at: s.created_at,
+    });
+  }
+
+  const allChildren = Array.from(dedupedByStudentId.values());
+  const activeLearners = allChildren
+    .filter((c) => c.approval_status === 'approved')
+    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+
+  const pendingRequests = allChildren
+    .filter((c) => c.approval_status === 'pending')
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+
+  return { activeLearners, pendingRequests };
+}
+
+/**
+ * Returns active approved children enrolled in this teacher's class (backward-compatible array).
+ */
+export async function getLearnersForTeacher(params) {
+  const { activeLearners } = await getTeacherClassRoster(params || {});
+  return activeLearners;
 }
 
 // ============================================================================

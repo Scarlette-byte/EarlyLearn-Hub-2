@@ -337,7 +337,7 @@ export async function sendTransactionalEmail(input: EmailSendInput): Promise<Ema
   return provider.send(input);
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return String(s || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

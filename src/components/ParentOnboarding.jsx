@@ -120,17 +120,21 @@ export default function ParentOnboarding({ linkedChildren = [], onRefreshChildre
 
         {/* Step 1: Verify Code */}
         <form onSubmit={handleVerifyCode} className="mt-5 flex flex-col sm:flex-row gap-2">
+          <label htmlFor="parent-teacher-reg-code" className="sr-only">
+            Teacher Registration Code
+          </label>
           <input
+            id="parent-teacher-reg-code"
             type="text"
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             placeholder="Enter Teacher Registration Code"
-            className="flex-1 rounded-xl border border-[#DCD6E8] px-3.5 py-2.5 text-sm uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
+            className="flex-1 min-h-[44px] rounded-xl border border-[#DCD6E8] px-3.5 py-2.5 text-sm uppercase tracking-wider focus:outline-none focus:ring-2 focus:ring-[#7C3AED]"
           />
           <button
             type="submit"
             disabled={verifying}
-            className="px-5 py-2.5 rounded-xl bg-[#7C3AED] text-white font-bold text-sm hover:bg-[#6D28D9] disabled:opacity-60"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#7C3AED] text-white font-bold text-sm hover:bg-[#6D28D9] disabled:opacity-60 cursor-pointer"
           >
             {verifying ? 'Checking...' : 'Verify Code'}
           </button>

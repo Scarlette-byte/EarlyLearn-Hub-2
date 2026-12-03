@@ -165,29 +165,50 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
             navigate('/login', { replace: true });
           }
         } else {
-          let proofPath = null;
+          let proofPayload = {};
           if (proofFile) {
-            const ext = proofFile.name.split('.').pop() || 'pdf';
-            const path = `pending/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-            const { error: upErr } = await supabase.storage
-              .from('teacher-appointments')
-              .upload(path, proofFile, { upsert: false });
-            if (!upErr) proofPath = path;
+            if (proofFile.size > 5 * 1024 * 1024) {
+              throw new Error('Proof of appointment file must be 5 MB or smaller.');
+            }
+            const b64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const raw = String(reader.result || '');
+                const idx = raw.indexOf(',');
+                resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+              };
+              reader.onerror = () => reject(new Error('Could not read proof file.'));
+              reader.readAsDataURL(proofFile);
+            });
+            proofPayload = {
+              proof_base64: b64,
+              proof_filename: proofFile.name,
+              proof_content_type: proofFile.type || 'application/octet-stream',
+            };
           }
 
           const { data, error } = await supabase.functions.invoke('teacher-register', {
             body: {
               full_name: cleanName,
-              email: authEmail,
-              password,
+              auth_email: authEmail,
+              display_identifier: display,
               cdc_id: cdcId,
-              position: position.trim() || 'Child Development Worker',
+              position_title: position.trim() || 'Child Development Worker',
               contact_number: teacherContact.trim() || display,
-              proof_path: proofPath,
+              password,
+              privacy_consent: true,
+              ...proofPayload,
             },
           });
           if (error || data?.error) {
-            throw new Error(data?.error || error?.message || 'Could not submit teacher application.');
+            let detail = data?.error || error?.message || 'Could not submit teacher application.';
+            try {
+              if (error?.context && typeof error.context.json === 'function') {
+                const errJson = await error.context.json();
+                if (errJson?.error) detail = errJson.error;
+              }
+            } catch {}
+            throw new Error(detail);
           }
           setTeacherSubmitted(true);
         }

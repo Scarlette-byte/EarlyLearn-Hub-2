@@ -151,7 +151,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       }
     }
 
-    // Enforce Teacher Approval for Parent/Student accounts
+    // Hydrate Parent/Student link metadata without blocking dashboard onboarding
     if (effectiveRole === 'student' && allowedRoles.includes('student')) {
       const check = await getStudentApprovalStatus(user, resolvedProfile);
       setApprovalInfo(check);
@@ -161,12 +161,6 @@ export default function ProtectedRoute({ allowedRoles, children }) {
       }
       if (check.cdc_name) resolvedProfile.cdc_name = check.cdc_name;
       if (check.barangay) resolvedProfile.barangay = check.barangay;
-
-      if (check.approval_status === 'rejected') {
-        setProfile(resolvedProfile);
-        setStatus('rejected_approval');
-        return;
-      }
     }
 
     setProfile(resolvedProfile);

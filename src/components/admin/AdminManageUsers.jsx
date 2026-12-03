@@ -173,18 +173,33 @@ export default function AdminManageUsers({
   }, [classesList]);
 
   const parentLinkByParentId = useMemo(() => {
-    const map = {};
+    const grouped = new Map();
     parentsLinks.forEach((row) => {
-      if (!row?.parent_id) return;
+      if (!row?.parent_id || !row?.student) return;
       const st = row.student;
-      const enr = Array.isArray(st?.enrollments) ? st.enrollments[0] : null;
+      const enr = Array.isArray(st.enrollments)
+        ? st.enrollments.find((e) => e.status === 'active') || st.enrollments[0]
+        : null;
       const teacherId = enr?.class?.teacher_id || null;
-      const childFullName = [st?.first_name, st?.middle_name, st?.last_name].filter(Boolean).join(' ').trim();
-      map[row.parent_id] = {
-        childName: childFullName,
-        className: enr?.class?.name || '',
-        cdcName: st?.cdcs?.name || '',
-        teacherName: teacherId ? profilesById[teacherId]?.full_name || 'Assigned Teacher' : '',
+      const childFullName = [st.first_name, st.middle_name, st.last_name].filter(Boolean).join(' ').trim();
+      if (!grouped.has(row.parent_id)) {
+        grouped.set(row.parent_id, {
+          childrenNames: [],
+          className: enr?.class?.name || '',
+          cdcName: st.child_development_centers?.name || '',
+          teacherName: teacherId ? profilesById[teacherId]?.full_name || 'Assigned Teacher' : '',
+        });
+      }
+      const entry = grouped.get(row.parent_id);
+      if (childFullName && !entry.childrenNames.includes(childFullName)) {
+        entry.childrenNames.push(childFullName);
+      }
+    });
+    const map = {};
+    grouped.forEach((entry, pid) => {
+      map[pid] = {
+        ...entry,
+        childName: entry.childrenNames.join(', '),
       };
     });
     return map;
@@ -978,21 +993,27 @@ export default function AdminManageUsers({
           </div>
         )}
 
-        {/* Active Admin Invites list (Admins segment) */}
-        {segment === 'admins' && adminInvites.length > 0 && (
+        {/* Admin Invites list (Admins segment) */}
+        {segment === 'admins' && (
           <div className="mt-6 pt-4 border-t border-ui-border">
             <h4 className="text-xs font-bold text-dash-ink uppercase tracking-wider mb-2">
               Recent Admin Invites
             </h4>
+            {adminInvites.length === 0 ? (
+              <p className="text-xs text-dash-ink-soft m-0">
+                No administrator invites issued yet.
+              </p>
+            ) : (
             <div className="space-y-1.5 text-xs">
               {adminInvites.map((inv) => {
                 const statusLabel = inv.used_at
-                  ? 'Used'
+                  ? 'Accepted'
                   : inv.revoked_at
                     ? 'Revoked'
                     : new Date(inv.expires_at).getTime() <= Date.now()
                       ? 'Expired'
-                      : 'Active';
+                      : 'Pending';
+                const canResend = statusLabel === 'Pending' || statusLabel === 'Expired';
                 return (
                   <div
                     key={inv.id}
@@ -1005,64 +1026,65 @@ export default function AdminManageUsers({
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={pillClass(statusLabel === 'Active' ? 'admin' : 'student')}>
+                      <span className={pillClass(statusLabel === 'Pending' || statusLabel === 'Accepted' ? 'admin' : 'student')}>
                         {statusLabel}
                       </span>
-                      {statusLabel === 'Active' && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const { data, error } = await supabase.functions.invoke('admin-invite', {
-                                  body: { action: 'resend', inviteId: inv.id, origin: window.location.origin },
-                                });
-                                if (error || data?.error) {
-                                  throw new Error(await extractEdgeFnError(error, data, 'Failed to resend invite.'));
-                                }
-                                setInviteModal({
-                                  email: inv.email || '',
-                                  hours: 24,
-                                  loading: false,
-                                  result: { ...data.invite, emailSent: data.emailSent, emailError: data.emailError },
-                                  error: '',
-                                });
-                                loadAll();
-                              } catch (err) {
-                                feedback.error({ title: 'Could Not Resend Invite', message: err.message });
+                      {canResend && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const { data, error } = await supabase.functions.invoke('admin-invite', {
+                                body: { action: 'resend', inviteId: inv.id, origin: window.location.origin },
+                              });
+                              if (error || data?.error) {
+                                throw new Error(await extractEdgeFnError(error, data, 'Failed to resend invite.'));
                               }
-                            }}
-                            className="text-brand-forest font-bold bg-transparent border-none cursor-pointer underline"
-                          >
-                            Resend
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const { data, error } = await supabase.functions.invoke('admin-invite', {
-                                  body: { action: 'revoke', inviteId: inv.id },
-                                });
-                                if (error || data?.error) {
-                                  throw new Error(await extractEdgeFnError(error, data, 'Failed to revoke invite.'));
-                                }
-                                loadAll();
-                                feedback.success({ title: 'Invite Revoked', message: 'The administrator invite was revoked.' });
-                              } catch (err) {
-                                feedback.error({ title: 'Could Not Revoke Invite', message: err.message });
+                              setInviteModal({
+                                email: inv.email || '',
+                                hours: 24,
+                                loading: false,
+                                result: { ...data.invite, emailSent: data.emailSent, emailError: data.emailError },
+                                error: '',
+                              });
+                              loadAll();
+                            } catch (err) {
+                              feedback.error({ title: 'Could Not Resend Invite', message: err.message });
+                            }
+                          }}
+                          className="text-brand-forest font-bold bg-transparent border-none cursor-pointer underline"
+                        >
+                          Resend
+                        </button>
+                      )}
+                      {statusLabel === 'Pending' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const { data, error } = await supabase.functions.invoke('admin-invite', {
+                                body: { action: 'revoke', inviteId: inv.id },
+                              });
+                              if (error || data?.error) {
+                                throw new Error(await extractEdgeFnError(error, data, 'Failed to revoke invite.'));
                               }
-                            }}
-                            className="text-rose-700 font-bold bg-transparent border-none cursor-pointer underline"
-                          >
-                            Revoke
-                          </button>
-                        </>
+                              loadAll();
+                              feedback.success({ title: 'Invite Revoked', message: 'The administrator invite was revoked.' });
+                            } catch (err) {
+                              feedback.error({ title: 'Could Not Revoke Invite', message: err.message });
+                            }
+                          }}
+                          className="text-rose-700 font-bold bg-transparent border-none cursor-pointer underline"
+                        >
+                          Revoke
+                        </button>
                       )}
                     </div>
                   </div>
                 );
               })}
             </div>
+            )}
           </div>
         )}
       </div>
