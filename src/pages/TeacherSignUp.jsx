@@ -7,6 +7,7 @@ import PineappleLogo from '../components/PineappleLogo.jsx';
 import Icon from '../components/Icons.jsx';
 import { feedback } from '../components/ui/index.js';
 import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
+import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
 
 export default function TeacherSignUp() {
   const [cdcs, setCdcs] = useState([]);
@@ -345,6 +346,9 @@ export default function TeacherSignUp() {
             </div>
           </form>
         )}
+        <div className="pt-3 border-t border-ui-border">
+          <AppIdentityFooter variant="light" />
+        </div>
       </div>
     </div>
   );
