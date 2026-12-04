@@ -47,16 +47,31 @@ export default function MswdOverview({
 
   useEffect(() => {
     let active = true;
-    supabase
-      .from('teachers')
-      .select('id, status, created_at, profiles(full_name)')
-      .order('created_at', { ascending: false })
-      .then(({ data, error }) => {
+    async function loadPendingTeachers() {
+      try {
+        const { data, error } = await supabase
+          .from('teachers')
+          .select('id, status, created_at')
+          .order('created_at', { ascending: false });
         if (!active || error || !Array.isArray(data)) {
           if (active) setTeacherStats((s) => ({ ...s, loading: false }));
           return;
         }
         const pendingRows = data.filter((t) => t.status === 'pending');
+        const pendingIds = pendingRows.slice(0, 3).map((t) => t.id).filter(Boolean);
+        const nameMap = new Map();
+        if (pendingIds.length > 0) {
+          const { data: profs } = await supabase
+            .from('profiles')
+            .select('id, full_name')
+            .in('id', pendingIds);
+          if (Array.isArray(profs)) {
+            profs.forEach((p) => {
+              if (p?.id) nameMap.set(p.id, p.full_name);
+            });
+          }
+        }
+        if (!active) return;
         setTeacherStats({
           loading: false,
           pending: pendingRows.length,
@@ -64,13 +79,14 @@ export default function MswdOverview({
           suspended: data.filter((t) => t.status === 'suspended').length,
           latestPending: pendingRows.slice(0, 3).map((t) => ({
             id: t.id,
-            name: t.profiles?.full_name || 'Pending Applicant',
+            name: nameMap.get(t.id) || 'Pending Applicant',
           })),
         });
-      })
-      .catch(() => {
+      } catch {
         if (active) setTeacherStats((s) => ({ ...s, loading: false }));
-      });
+      }
+    }
+    loadPendingTeachers();
     fetchAdminProgressSummary()
       .then((res) => {
         if (active && res) setProgressSummary({ loading: false, ...res });
