@@ -5,6 +5,14 @@ import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
 import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
+import {
+  computeChildAge,
+  formatAgeLabel,
+  formatAgeLongLabel,
+  formatBirthdateDisplay,
+  MIN_CHILD_BIRTHDATE,
+  getTodayLocalIso,
+} from '../lib/age.js';
 import ParentOnboarding from '../components/ParentOnboarding.jsx';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import { BILINGUAL_CATEGORIES, playAudioWord } from '../lib/studentLearningData.js';
@@ -62,6 +70,10 @@ export default function StudentDashboard({ profile }) {
   const [studentSummaryLoading, setStudentSummaryLoading] = useState(true);
   const [linkedChildren, setLinkedChildren] = useState([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
+  const [birthdateModalChild, setBirthdateModalChild] = useState(null);
+  const [birthdateDraft, setBirthdateDraft] = useState('');
+  const [birthdateSaving, setBirthdateSaving] = useState(false);
+  const [birthdateError, setBirthdateError] = useState('');
 
   const refreshChildren = useCallback(async () => {
     if (!currentUserId || currentUserId === 'demo-student') {
@@ -123,11 +135,22 @@ export default function StudentDashboard({ profile }) {
       setStudentSummaryLoading(false);
       return;
     }
-    setStudentSummaryLoading(true);
-    fetchStudentDashboardSummary(targetStudentId)
-      .then((data) => setDbStudentSummary(data))
-      .catch(() => {})
-      .finally(() => setStudentSummaryLoading(false));
+    let active = true;
+    async function loadSummary() {
+      setStudentSummaryLoading(true);
+      try {
+        const data = await fetchStudentDashboardSummary(targetStudentId);
+        if (active) setDbStudentSummary(data);
+      } catch {
+        // Optional summary view
+      } finally {
+        if (active) setStudentSummaryLoading(false);
+      }
+    }
+    loadSummary();
+    return () => {
+      active = false;
+    };
   }, [selectedChild?.id, currentUserId]);
   const [backTarget, setBackTarget] = useState('home');
   const navTab = routeInfo.tabKey;
@@ -503,107 +526,82 @@ export default function StudentDashboard({ profile }) {
     }, 'Signing out...');
   }
 
-  // --- Load Announcements from Supabase & LocalStorage (Filtered for this Student / Class) ---
+  // --- Load Announcements from Supabase `announcements` (RLS-scoped to linked child & class) ---
   const loadAnnouncements = useCallback(async () => {
+    if (!approvedChildren.length) {
+      setAnnouncements([]);
+      return;
+    }
+
     const merged = [];
-    const seenKeys = new Set();
+    const seenIds = new Set();
+    const childIds = new Set(approvedChildren.map((c) => String(c.id)));
+    const childNameById = new Map(
+      approvedChildren.map((c) => [String(c.id), getChildDisplayName(c, 'Your child')])
+    );
 
-    const studentTeacherName = (adviserInfo?.adviserName || '').trim().toLowerCase();
-    const studentBarangayLower = (studentBarangay || profile?.barangay || '').trim().toLowerCase();
-    const studentCdcLower = (adviserInfo?.cdcName || profile?.cdc_name || '').trim().toLowerCase();
-    const studentTeacherId = profile?.teacher_id || profile?.assigned_teacher_id || null;
-    const studentNameLower = (greetingName || '').trim().toLowerCase();
-    const fullStudentClean = cleanStudentName(profile?.full_name || '').toLowerCase().trim();
+    // 1. Authoritative Supabase `public.announcements` (RLS enforces child & class ownership)
+    try {
+      const { data, error } = await supabase
+        .from('announcements')
+        .select('id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at')
+        .order('created_at', { ascending: false })
+        .limit(20);
 
-    const isAnnForMe = (ann) => {
-      const tId = ann.target_student_id;
-      const tName = cleanStudentName(ann.target_student_name || '').toLowerCase().trim();
+      if (!error && Array.isArray(data)) {
+        data.forEach((a) => {
+          if (!a?.id || seenIds.has(a.id)) return;
+          if (a.target_type === 'student' && a.target_student_id && !childIds.has(String(a.target_student_id))) {
+            return;
+          }
+          seenIds.add(a.id);
+          const isPersonal = a.target_type === 'student' && Boolean(a.target_student_id);
+          merged.push({
+            id: a.id,
+            title: a.title,
+            message: a.body || '',
+            target_type: isPersonal ? 'student' : a.target_type || 'class',
+            target_student_id: a.target_student_id || 'all',
+            target_student_name: isPersonal
+              ? childNameById.get(String(a.target_student_id)) || 'Your child'
+              : 'All Class Learners',
+            created_at: a.created_at,
+          });
+        });
+      }
+    } catch { }
 
-      // 1. Targeted to a specific student
-      if (tId && tId !== 'all') {
-        if (String(tId) === String(currentUserId)) return true;
-        if (
-          tName &&
-          !tName.startsWith('all class') &&
-          ((studentNameLower && tName.includes(studentNameLower)) ||
-            (fullStudentClean &&
-              (tName === fullStudentClean ||
-                tName.includes(fullStudentClean) ||
-                fullStudentClean.includes(tName))))
-        ) {
-          return true;
-        }
-        return false;
-      }
-
-      // 2. Targeted to All Class Learners — check if from this student's teacher / CDC / Barangay
-      if (!ann.teacher_name && !ann.cdc_name && !ann.barangay && !ann.teacher_id) {
-        return true;
-      }
-      if (!studentTeacherName && !studentBarangayLower && !studentCdcLower && !studentTeacherId) {
-        return true;
-      }
-      if (studentTeacherId && ann.teacher_id && String(studentTeacherId).trim() === String(ann.teacher_id).trim()) {
-        return true;
-      }
-      const normTch = (ann.teacher_name || '').toLowerCase().trim();
-      if (
-        studentTeacherName &&
-        normTch &&
-        (normTch.includes(studentTeacherName) || studentTeacherName.includes(normTch))
-      ) {
-        return true;
-      }
-      const normCdc = (ann.cdc_name || '').toLowerCase().trim();
-      if (
-        studentCdcLower &&
-        normCdc &&
-        (normCdc === studentCdcLower ||
-          normCdc.includes(studentCdcLower) ||
-          studentCdcLower.includes(normCdc))
-      ) {
-        return true;
-      }
-      const normBrgy = (ann.barangay || '').toLowerCase().trim();
-      if (studentBarangayLower && normBrgy && normBrgy === studentBarangayLower) {
-        return true;
-      }
-      return false;
-    };
-
-    const addIfRelevant = (item) => {
-      if (!item || !item.title) return;
-      if (!isAnnForMe(item)) return;
-      const key = `${String(item.title).trim().toLowerCase()}::${String(item.message || '').trim().toLowerCase()}`;
-      if (!seenKeys.has(key)) {
-        seenKeys.add(key);
-        merged.push(item);
-      }
-    };
-
-    // 1. Load from Supabase `materials` (`[TEACHER_ANNOUNCEMENT]`)
+    // 2. Legacy `materials` `[TEACHER_ANNOUNCEMENT]` fallback (matched strictly by linked child student ID, never parent UID)
     try {
       const { data: matAnns } = await supabase
         .from('materials')
         .select('id, title, content_text, created_by, created_at')
         .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(10);
 
       if (Array.isArray(matAnns)) {
         matAnns.forEach((row) => {
           try {
             const parsed = JSON.parse(row.content_text || '{}');
-            if (parsed && parsed.__teacher_announcement) {
-              addIfRelevant({
+            if (!parsed?.__teacher_announcement || !parsed.title) return;
+            const tId = parsed.target_student_id;
+            const isSpecific = tId && tId !== 'all';
+            if (isSpecific && !childIds.has(String(tId))) return;
+            const key = `${String(parsed.title).trim().toLowerCase()}::${String(parsed.message || '').trim().toLowerCase()}`;
+            const duplicate = merged.some(
+              (m) => `${String(m.title).trim().toLowerCase()}::${String(m.message || '').trim().toLowerCase()}` === key
+            );
+            if (!duplicate) {
+              merged.push({
                 id: parsed.id || row.id,
                 title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
                 message: parsed.message || '',
-                target_student_id: parsed.target_student_id || 'all',
-                target_student_name: parsed.target_student_name || 'All Class Learners',
-                teacher_id: parsed.teacher_id || row.created_by,
-                teacher_name: parsed.teacher_name || '',
-                cdc_name: parsed.cdc_name || '',
-                barangay: parsed.barangay || '',
+                target_type: isSpecific ? 'student' : 'class',
+                target_student_id: tId || 'all',
+                target_student_name: isSpecific
+                  ? childNameById.get(String(tId)) || parsed.target_student_name || 'Your child'
+                  : 'All Class Learners',
                 created_at: parsed.created_at || row.created_at,
               });
             }
@@ -612,56 +610,11 @@ export default function StudentDashboard({ profile }) {
       }
     } catch { }
 
-    // 2. Load from Supabase `announcements`
-    try {
-      const { data, error } = await supabase
-        .from('announcements')
-        .select('id, title, message, created_at')
-        .order('created_at', { ascending: false })
-        .limit(10);
-      if (!error && Array.isArray(data)) {
-        data.forEach((a) => {
-          let cleanMsg = a.message || '';
-          let targetId = 'all';
-          let targetName = 'All Class Learners';
-          if (cleanMsg.trim().startsWith('{')) {
-            try {
-              const p = JSON.parse(cleanMsg);
-              if (p && p.__teacher_announcement) {
-                cleanMsg = p.message || '';
-                targetId = p.target_student_id || 'all';
-                targetName = p.target_student_name || 'All Class Learners';
-              }
-            } catch { }
-          }
-          addIfRelevant({
-            id: a.id,
-            title: a.title,
-            message: cleanMsg,
-            target_student_id: targetId,
-            target_student_name: targetName,
-            created_at: a.created_at,
-          });
-        });
-      }
-    } catch { }
-
-    // 3. Load from localStorage `earlylearn_announcements`
-    try {
-      const saved = localStorage.getItem('earlylearn_announcements');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((loc) => addIfRelevant(loc));
-        }
-      }
-    } catch { }
-
     merged.sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
-    setAnnouncements(merged.slice(0, 6));
-  }, [adviserInfo, studentBarangay, profile, currentUserId, greetingName]);
+    setAnnouncements(merged.slice(0, 10));
+  }, [approvedChildren]);
 
   const selectedChildTeacherId = useMemo(() => {
     const enr = (selectedChild?.enrollments || []).find((e) => e?.status === 'active' && e?.classes?.teacher_id)
@@ -1790,6 +1743,102 @@ export default function StudentDashboard({ profile }) {
             >
               <NotificationEmailSettings userId={currentUserId} />
             </Modal>
+
+            <Modal
+              open={Boolean(birthdateModalChild)}
+              onClose={() => setBirthdateModalChild(null)}
+              title={`Update Birthdate: ${getChildDisplayName(birthdateModalChild, 'Your child')}`}
+              subtitle="Updating the birthdate recalculates your child's current age and notifies your teacher."
+              maxWidth="max-w-md"
+            >
+              {birthdateModalChild && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const ageCheck = computeChildAge(birthdateDraft);
+                    if (!ageCheck.valid || !ageCheck.inPreKRange) {
+                      setBirthdateError(ageCheck.eligibilityMessage);
+                      return;
+                    }
+                    setBirthdateSaving(true);
+                    setBirthdateError('');
+                    try {
+                      const { error: rpcErr } = await supabase.rpc('parent_update_child_birthdate', {
+                        p_student_id: birthdateModalChild.id,
+                        p_birthdate: ageCheck.birthdate,
+                      });
+                      if (rpcErr) throw rpcErr;
+                      setBirthdateModalChild(null);
+                      await refreshChildren();
+                      feedback.success({
+                        title: 'Birthdate Updated',
+                        message: 'Your child’s birthdate and age were saved and your teacher has been notified.',
+                      });
+                    } catch (err) {
+                      setBirthdateError(err?.message || 'Could not update child birthdate.');
+                    } finally {
+                      setBirthdateSaving(false);
+                    }
+                  }}
+                  className="space-y-4 text-xs"
+                >
+                  <div>
+                    <label htmlFor="parent-edit-child-bdate" className="block font-bold text-[#1E3F2B] mb-1">
+                      Child&apos;s Birthdate *
+                    </label>
+                    <input
+                      id="parent-edit-child-bdate"
+                      type="date"
+                      required
+                      min={MIN_CHILD_BIRTHDATE}
+                      max={getTodayLocalIso()}
+                      value={birthdateDraft}
+                      onChange={(e) => {
+                        setBirthdateDraft(e.target.value);
+                        setBirthdateError('');
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-[#DCE6DB] bg-white text-sm"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#FAF5EC] border border-[#E5DCC9] flex items-center justify-between">
+                    <span className="font-semibold text-[#4A594C]">Current Age (calculated):</span>
+                    <span className="font-bold text-[#1E3F2B]">
+                      {birthdateDraft ? formatAgeLongLabel(birthdateDraft) : 'Select birthdate'}
+                    </span>
+                  </div>
+
+                  {birthdateDraft && !computeChildAge(birthdateDraft).inPreKRange && (
+                    <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                      {computeChildAge(birthdateDraft).eligibilityMessage}
+                    </div>
+                  )}
+
+                  {birthdateError && (
+                    <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                      {birthdateError}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBirthdateModalChild(null)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold border-none cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={birthdateSaving}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1E3F2B] text-white font-bold border-none cursor-pointer disabled:opacity-50"
+                    >
+                      {birthdateSaving ? 'Saving...' : 'Save Birthdate'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </Modal>
             {/* ======================================================== */}
             {/* TABS VIEW SWITCHER (BASED ON navTab)                     */}
             {/* ======================================================== */}
@@ -1812,7 +1861,13 @@ export default function StudentDashboard({ profile }) {
                         <h2 className="font-baloo text-xl sm:text-2xl font-black text-[#2D2A3E] m-0 mt-1 mb-0.5 leading-tight truncate">
                           {greetingName}
                         </h2>
-                        <p className="text-xs sm:text-[13px] font-bold text-[#7A748A] m-0 flex items-center gap-1.5 truncate">
+                        <p className="text-xs sm:text-[13px] font-bold text-[#4A594C] m-0">
+                          Age: <span className="text-[#1E3F2B]">{formatAgeLabel(selectedChild?.birthdate)}</span>
+                          {computeChildAge(selectedChild?.birthdate).valid
+                            ? ` • Born ${formatBirthdateDisplay(selectedChild?.birthdate)}`
+                            : ''}
+                        </p>
+                        <p className="text-xs sm:text-[13px] font-bold text-[#7A748A] m-0 flex items-center gap-1.5 truncate mt-0.5">
                           <PlayfulIcon name="school" size={16} blob={false} />
                           <span className="truncate">{adviserInfo.cdcName || 'EarlyLearn Child Development Center'}</span>
                         </p>
@@ -1870,7 +1925,7 @@ export default function StudentDashboard({ profile }) {
                         </div>
                         <div className="min-w-0">
                           <h3 className="font-baloo text-base sm:text-lg font-black text-[#1E3F2B] m-0 truncate">
-                            Teacher Announcements ({studentSummaryLoading ? '…' : (dbStudentSummary?.announcements_count ?? announcements.length)})
+                            Teacher Announcements ({announcements.length})
                           </h3>
                           {announcements[0]?.created_at && (
                             <span className="text-xs font-bold text-[#4A594C]">
@@ -1898,8 +1953,15 @@ export default function StudentDashboard({ profile }) {
 
                     {announcements.length > 0 ? (
                       <div className="pt-2 border-t border-blue-100/70">
-                        <div className="font-bold text-sm text-[#1E293B]">
-                          {announcements[0].title}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-[#1E293B]">
+                            {announcements[0].title}
+                          </span>
+                          {announcements[0].target_type === 'student' && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold">
+                              For {announcements[0].target_student_name}
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs sm:text-[13px] text-[#475569] mt-1 m-0 leading-relaxed line-clamp-2">
                           {announcements[0].message}
@@ -2412,6 +2474,31 @@ export default function StudentDashboard({ profile }) {
                         {greetingName}
                       </h2>
                       <div className="text-xs sm:text-[13px] font-bold text-[#7A748A] space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[#1E3F2B]">
+                          <span>
+                            Age: {formatAgeLongLabel(selectedChild?.birthdate)}
+                            {computeChildAge(selectedChild?.birthdate).valid
+                              ? ` (${formatBirthdateDisplay(selectedChild?.birthdate)})`
+                              : ''}
+                          </span>
+                          {selectedChild?.id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBirthdateModalChild(selectedChild);
+                                setBirthdateDraft(
+                                  computeChildAge(selectedChild.birthdate).valid
+                                    ? selectedChild.birthdate.slice(0, 10)
+                                    : ''
+                                );
+                                setBirthdateError('');
+                              }}
+                              className="min-h-[32px] px-2.5 py-0.5 rounded-full bg-white border border-[#DCE6DB] text-[#1E3F2B] text-[11px] font-bold cursor-pointer hover:bg-[#E8F1E7]"
+                            >
+                              {computeChildAge(selectedChild?.birthdate).valid ? 'Edit Birthdate' : 'Add Birthdate'}
+                            </button>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1.5">
                           <PlayfulIcon name="school" size={16} blob={false} />
                           <span>{adviserInfo.cdcName}</span>
@@ -2982,9 +3069,16 @@ export default function StudentDashboard({ profile }) {
                           className="p-4 sm:p-5 rounded-2xl bg-white border border-blue-100/80 shadow-2xs space-y-2 text-left"
                         >
                           <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <h4 className="font-baloo font-bold text-base text-[#1E293B] m-0">
-                              {ann.title}
-                            </h4>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="font-baloo font-bold text-base text-[#1E293B] m-0">
+                                {ann.title}
+                              </h4>
+                              {ann.target_type === 'student' && (
+                                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
+                                  Personal Update for {ann.target_student_name}
+                                </span>
+                              )}
+                            </div>
                             <span className="inline-flex items-center gap-1 text-xs font-bold text-[#64748B]">
                               <PlayfulIcon name="calendar" size={14} blob={false} />
                               <span>{ann.created_at ? new Date(ann.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent'}</span>
