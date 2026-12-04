@@ -1,6 +1,8 @@
 // Canonical ECCD Age-Bracket Computation (mirrors SQL `public.compute_eccd_age_bracket`)
 // Used across all dashboard stat cards, rosters, charts, and reports so figures never disagree.
 
+import { computeChildAge } from './age.js';
+
 export const AGE_BRACKET_ITED = 'ITED (0-2 y/o)';
 export const AGE_BRACKET_PREK1 = 'Pre-K1 (3-3.11 y/o)';
 export const AGE_BRACKET_PREK2 = 'Pre-K2 (4-4.11 y/o)';
@@ -8,22 +10,11 @@ export const AGE_BRACKET_KINDER = 'Kindergarten (5+ y/o)';
 
 /**
  * Computes exact completed calendar months since `birthdate` (matching PostgreSQL `age(current_date, birthdate)`),
- * or returns `null` when `birthdate` is missing or not an ISO/parseable date.
+ * or returns `null` when `birthdate` is missing or not a valid local YYYY-MM-DD date.
  */
 export function computeAgeMonths(birthdate, referenceDate = new Date()) {
-  if (!birthdate) return null;
-  const str = String(birthdate).trim();
-  if (!/^\d{4}-\d{2}-\d{2}/.test(str)) return null;
-  const [y, m, d] = str.slice(0, 10).split('-').map(Number);
-  if (!y || !m || !d) return null;
-
-  const refY = referenceDate.getFullYear();
-  const refM = referenceDate.getMonth() + 1;
-  const refD = referenceDate.getDate();
-
-  let months = (refY - y) * 12 + (refM - m);
-  if (refD < d) months -= 1;
-  return Math.max(0, months);
+  const info = computeChildAge(birthdate, referenceDate);
+  return info.valid ? info.totalMonths : null;
 }
 
 /**
