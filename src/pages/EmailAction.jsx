@@ -20,11 +20,11 @@ export default function EmailAction() {
       return undefined;
     }
 
-    supabase.functions
-      .invoke('notification-email-preferences', {
-        body: { action: mode, token },
-      })
-      .then(async ({ data, error }) => {
+    async function processEmailAction() {
+      try {
+        const { data, error } = await supabase.functions.invoke('notification-email-preferences', {
+          body: { action: mode, token },
+        });
         if (!active) return;
         if (error || data?.error) {
           let detail = data?.error || error?.message || 'Action failed.';
@@ -40,12 +40,13 @@ export default function EmailAction() {
         }
         setStatus('ok');
         setMessage(data?.message || 'Your email preference has been updated.');
-      })
-      .catch((err) => {
+      } catch (err) {
         if (!active) return;
         setStatus('error');
         setMessage(err.message || 'Could not process request.');
-      });
+      }
+    }
+    processEmailAction();
 
     return () => {
       active = false;
