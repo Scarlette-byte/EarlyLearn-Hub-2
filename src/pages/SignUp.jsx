@@ -39,10 +39,10 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
   useEffect(() => {
     if (accountType !== 'teacher' || cdcs.length > 0) return;
     let active = true;
-    setLoadingCdcs(true);
-    supabase
-      .rpc('list_public_cdcs')
-      .then(({ data, error }) => {
+    async function loadPublicCdcs() {
+      setLoadingCdcs(true);
+      try {
+        const { data, error } = await supabase.rpc('list_public_cdcs');
         if (!active) return;
         if (error) {
           console.error('list_public_cdcs error:', error);
@@ -53,10 +53,19 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
           return;
         }
         if (Array.isArray(data)) setCdcs(data);
-      })
-      .finally(() => {
+      } catch (err) {
+        if (active) {
+          console.error('list_public_cdcs error:', err);
+          feedback.error({
+            title: 'Unable to Load Centers',
+            message: 'Could not load Child Development Centers right now. Please try again.',
+          });
+        }
+      } finally {
         if (active) setLoadingCdcs(false);
-      });
+      }
+    }
+    loadPublicCdcs();
     return () => {
       active = false;
     };
@@ -156,7 +165,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
               throw new Error('Your login was created, but we could not finish setting up your profile right now. Please try again.');
             }
             await supabase.auth.refreshSession();
-            navigate('/parent/onboarding', { replace: true });
+            navigate('/parent/home', { replace: true });
           } else {
             feedback.info({
               title: 'Account Created',
