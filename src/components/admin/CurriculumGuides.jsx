@@ -26,6 +26,7 @@ import {
   softDeleteCurriculumInDb,
   permanentlyDeleteCurriculumInDb,
   uploadCurriculumGuideFile,
+  validateCurriculumGuideFile,
   saveCurriculumGuideAssignments,
   removeCurriculumGuideAssignment,
 } from '../../lib/curriculumService.js';
@@ -667,7 +668,7 @@ export default function CurriculumGuides({
                     <div className="font-bold text-slate-900 truncate">{g.title}</div>
                     <div className="text-[11px] text-slate-500">
                       {g.level} • SY {g.school_year}
-                      {g.file_path ? ' • File attached' : ''}
+                      {g.file_path ? ' • File attached' : ' • No file attached'}
                       {' • '}
                       <span className="font-semibold text-ui-ink">
                         {topicsCount} {topicsCount === 1 ? 'topic' : 'topics'}
@@ -677,6 +678,11 @@ export default function CurriculumGuides({
                         {asgCount} {asgCount === 1 ? 'assignment' : 'assignments'}
                       </span>
                     </div>
+                    {asgCount === 0 && (
+                      <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-bold">
+                        <span>Not assigned to any teacher yet</span>
+                      </div>
+                    )}
                     {g.description && (
                       <div className="text-[11px] text-slate-600 mt-1 line-clamp-2">{g.description}</div>
                     )}
@@ -704,7 +710,7 @@ export default function CurriculumGuides({
                       }
                       className="px-2.5 py-1 rounded-lg bg-brand-forest text-white border-none font-semibold cursor-pointer"
                     >
-                      Assign / Details
+                      {asgCount === 0 ? 'Assign' : 'Assign / Details'}
                     </button>
                     {g.file_path && (
                       <button
@@ -789,12 +795,17 @@ export default function CurriculumGuides({
                 e.preventDefault();
                 setGuideModal((p) => ({ ...p, saving: true, error: '' }));
                 try {
+                  let savedGuide = null;
                   let filePath;
                   if (guideModal.file) {
+                    const validation = validateCurriculumGuideFile(guideModal.file);
+                    if (!validation.valid) {
+                      throw new Error(validation.error);
+                    }
                     filePath = await uploadCurriculumGuideFile(guideModal.file);
                   }
                   if (guideModal.id) {
-                    await updateCurriculumInDb(guideModal.id, {
+                    savedGuide = await updateCurriculumInDb(guideModal.id, {
                       title: guideModal.title,
                       level: guideModal.level,
                       schoolYear: guideModal.schoolYear,
@@ -802,7 +813,7 @@ export default function CurriculumGuides({
                       filePath,
                     });
                   } else {
-                    await createCurriculumInDb({
+                    savedGuide = await createCurriculumInDb({
                       title: guideModal.title,
                       level: guideModal.level,
                       schoolYear: guideModal.schoolYear,
@@ -811,11 +822,33 @@ export default function CurriculumGuides({
                     });
                   }
                   await reloadDbCurricula();
+                  const isCreate = !guideModal.id;
+                  const savedTitle = guideModal.title;
                   setGuideModal(null);
-                  feedback.success({
-                    title: guideModal.id ? 'Curriculum Guide Updated' : 'Curriculum Guide Saved',
-                    message: `"${guideModal.title}" has been saved to the database.`,
-                  });
+                  if (isCreate && savedGuide?.id) {
+                    const shouldOpenAssign = await feedback.confirm({
+                      title: 'Curriculum Guide Saved',
+                      message: `"${savedTitle}" was saved and is NOT assigned to any teacher yet. Would you like to assign it to teachers now?`,
+                      confirmLabel: 'Assign to Teachers',
+                      cancelLabel: 'Later',
+                    });
+                    if (shouldOpenAssign) {
+                      setGuideDetailModal({
+                        guide: savedGuide,
+                        teacherIds: [],
+                        cdcIds: [],
+                        classIds: [],
+                        notes: '',
+                        saving: false,
+                        error: '',
+                      });
+                    }
+                  } else {
+                    feedback.success({
+                      title: 'Curriculum Guide Updated',
+                      message: `"${savedTitle}" has been updated in the database.`,
+                    });
+                  }
                 } catch (err) {
                   setGuideModal((p) => ({ ...p, saving: false, error: err.message }));
                 }
@@ -866,13 +899,36 @@ export default function CurriculumGuides({
                 />
               </div>
               <div>
-                <label className="block font-bold mb-1">Guide File (PDF/DOCX, Private Storage)</label>
+                <label className="block font-bold mb-1">Guide File (PDF/DOCX, optional)</label>
                 <input
                   type="file"
                   accept=".pdf,.doc,.docx"
-                  onChange={(e) => setGuideModal((p) => ({ ...p, file: e.target.files?.[0] || null }))}
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] || null;
+                    if (picked) {
+                      const check = validateCurriculumGuideFile(picked);
+                      if (!check.valid) {
+                        setGuideModal((p) => ({ ...p, file: null, error: check.error }));
+                        e.target.value = '';
+                        return;
+                      }
+                    }
+                    setGuideModal((p) => ({ ...p, file: picked, error: '' }));
+                  }}
                   className="w-full text-xs"
                 />
+                {guideModal.file && (
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-600">
+                    <span className="truncate">Selected: {guideModal.file.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setGuideModal((p) => ({ ...p, file: null }))}
+                      className="text-rose-700 font-bold bg-transparent border-none cursor-pointer ml-2"
+                    >
+                      Remove file
+                    </button>
+                  </div>
+                )}
               </div>
               {guideModal.error && <p className="text-rose-700 font-semibold m-0">{guideModal.error}</p>}
               <div className="flex justify-end gap-2">
@@ -952,7 +1008,7 @@ export default function CurriculumGuides({
                 <div className="flex flex-wrap gap-2">
                   {(guideDetailModal.guide.curriculum_guide_assignments || []).map((a) => {
                     const label = a.teacher_id
-                      ? `Teacher: ${a.teacher?.profiles?.full_name || a.teacher_id}`
+                      ? `Teacher: ${a.teacher?.full_name || a.teacher?.profiles?.full_name || 'Day Care Teacher'}`
                       : a.cdc_id
                         ? `CDC: ${a.cdc?.name || a.cdc_id}`
                         : `Class: ${a.cls?.name || a.class_id}`;
@@ -1010,7 +1066,34 @@ export default function CurriculumGuides({
               }}
               className="space-y-3 border-t border-slate-200 pt-3"
             >
-              <div className="font-bold text-slate-800">Assign to Teachers, CDCs, or Classes</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-800">Assign to Teachers, CDCs, or Classes</div>
+                {assignmentTargets.teachers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGuideDetailModal((p) => {
+                        if (!p) return p;
+                        const assignedIds = new Set(
+                          (p.guide?.curriculum_guide_assignments || []).map((a) => a.teacher_id).filter(Boolean)
+                        );
+                        const unassignedIds = assignmentTargets.teachers
+                          .map((t) => t.id)
+                          .filter((id) => !assignedIds.has(id));
+                        const allSelected =
+                          unassignedIds.length > 0 && unassignedIds.every((id) => p.teacherIds.includes(id));
+                        return {
+                          ...p,
+                          teacherIds: allSelected ? [] : unassignedIds,
+                        };
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-[#FAF5EC] border border-[#D8CEB8] text-[#1E3F2B] font-bold text-[11px] cursor-pointer hover:bg-[#EFE7D6]"
+                  >
+                    Assign to All Approved Teachers
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1">
                   <div className="font-bold text-[11px] text-slate-600 mb-1">Teachers</div>
