@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabaseClient.js';
 import {
   fetchTeacherUnlockedCurricula,
   fetchTeacherOwnedClasses,
@@ -161,14 +162,35 @@ export default function TeacherAssignedCurriculumPanel({
               );
               return (
                 <div key={guide.id} className="rounded-xl border border-[#E5DCC9] bg-[#FAF5EC]/50 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5DCC9] pb-2.5">
-                    <div>
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#E5DCC9] pb-2.5">
+                    <div className="min-w-0">
                       <h4 className="font-bold text-sm text-[#1E3F2B] m-0">{guide.title}</h4>
                       <div className="text-[11px] text-slate-600">
                         {guide.level} • SY {guide.school_year} • {filteredTopics.length}{' '}
                         {filteredTopics.length === 1 ? 'topic' : 'topics'} shown
                       </div>
+                      {guide.description && (
+                        <p className="text-xs text-slate-600 m-0 mt-1">{guide.description}</p>
+                      )}
                     </div>
+                    {guide.file_path && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const { data, error: urlErr } = await supabase.storage
+                            .from('teacher-materials')
+                            .createSignedUrl(guide.file_path, 300);
+                          if (urlErr) {
+                            feedback.error({ title: 'Could Not Open Guide', message: urlErr.message });
+                            return;
+                          }
+                          if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener');
+                        }}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#1E3F2B] text-white font-bold text-xs border-none cursor-pointer shrink-0"
+                      >
+                        Open Guide File
+                      </button>
+                    )}
                   </div>
 
                   {filteredTopics.length === 0 ? (
