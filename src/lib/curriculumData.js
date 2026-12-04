@@ -1082,13 +1082,19 @@ export async function fetchSyncedTeachersList(supabaseClient) {
         teachersData.forEach((t) => {
           if (isDummyTeacherAccount(t)) {
             if (t.id) {
-              supabaseClient.from('teachers').delete().eq('id', t.id).then(() => {}).catch(() => {});
+              (async () => {
+                try {
+                  await supabaseClient.from('teachers').delete().eq('id', t.id);
+                } catch {
+                  // Best-effort dummy cleanup
+                }
+              })();
             }
             return;
           }
           applyUpdateToRoster({
             ...t,
-            cdc_name: t.cdcs?.name || t.cdc_name || null,
+            cdc_name: t.child_development_centers?.name || t.cdc_name || null,
           });
         });
       }
