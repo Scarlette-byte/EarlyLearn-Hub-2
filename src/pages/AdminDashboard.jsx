@@ -2,7 +2,8 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
 import { ADMIN_TAB_TO_PATH, resolveAdminRoute } from '../lib/routes.js';
-import { computeAgeBracket, computeAgeYears, isPreK3To4Bracket } from '../lib/ageBrackets.js';
+import { computeAgeBracket, isPreK3To4Bracket } from '../lib/ageBrackets.js';
+import { computeChildAge } from '../lib/age.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import MswdOverview from '../components/admin/MswdOverview.jsx';
 import EnrolleePopulation from '../components/admin/EnrolleePopulation.jsx';
@@ -174,58 +175,110 @@ export default function AdminDashboard({ profile }) {
       const { data, error } = await supabase
         .from('students')
         .select(
-          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year))'
+          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year, teacher_id))'
         )
         .order('last_name', { ascending: true });
 
       if (error) throw error;
 
-      const formatted = (data || [])
-        .map((s) => {
-          const fullName = [s.first_name, s.middle_name, s.last_name].filter(Boolean).join(' ').trim();
-          const primaryLink =
-            (s.student_parents || []).find((sp) => sp.is_primary_contact) ||
-            (s.student_parents || [])[0] ||
-            null;
-          const activeEnrollment =
-            (s.enrollments || []).find((e) => e.status === 'active') ||
-            (s.enrollments || [])[0] ||
-            null;
-          const classLevel = activeEnrollment?.class?.level || 'Pre-K1';
-          const ageBracket = computeAgeBracket(s.birthdate, classLevel);
-          return {
-            id: s.id,
-            lrn: s.lrn || '',
-            first_name: s.first_name || '',
-            middle_name: s.middle_name || '',
-            last_name: s.last_name || '',
-            full_name: fullName,
-            birthdate: s.birthdate || '',
-            sex: s.sex || 'F',
-            gender: s.sex === 'M' ? 'Male' : 'Female',
-            age: computeAgeYears(s.birthdate, classLevel),
-            age_bracket: ageBracket,
-            age_level: ageBracket,
-            level: classLevel,
-            school_year: activeEnrollment?.class?.school_year || '2026-2027',
-            class_id: activeEnrollment?.class_id || null,
-            barangay_id: s.barangay_id || '',
-            barangay: s.barangays?.name || '',
-            cdc_id: s.cdc_id || '',
-            cdc_name: s.cdcs?.name || '',
-            approval_status: s.approval_status || 'approved',
-            enrollment_id: activeEnrollment?.id || null,
-            enrollment_status: activeEnrollment?.status || 'active',
-            parent_id: primaryLink?.parent?.id || null,
-            parent_name: primaryLink?.parent?.profile?.full_name || '',
-            parent_contact: primaryLink?.parent?.profile?.phone_number || '',
-            address: primaryLink?.parent?.address || '',
-            relationship: primaryLink?.relationship || 'parent',
-          };
-        })
-        .filter((l) => !isPlaceholderStudentName(l.full_name));
+      const rawRows = Array.isArray(data) ? data : [];
+      const teacherIds = Array.from(
+        new Set(
+          rawRows
+            .flatMap((s) => (s.enrollments || []).map((e) => e?.class?.teacher_id))
+            .filter(Boolean)
+        )
+      );
+      const teacherNameById = new Map();
+      if (teacherIds.length > 0) {
+        const { data: tProfs } = await supabase
+          .from('profiles')
+          .select('id, full_name')
+          .in('id', teacherIds);
+        if (Array.isArray(tProfs)) {
+          tProfs.forEach((p) => {
+            if (p?.id) teacherNameById.set(p.id, p.full_name || '');
+          });
+        }
+      }
 
-      setLearners(formatted);
+      const byStudentId = new Map();
+      rawRows.forEach((s) => {
+        if (!s?.id || byStudentId.has(s.id)) return;
+        const fullName = [s.first_name, s.middle_name, s.last_name].filter(Boolean).join(' ').trim();
+        if (isPlaceholderStudentName(fullName)) return;
+
+        const guardians = (s.student_parents || []).map((sp) => {
+          const p = sp?.parent?.profile;
+          return {
+            id: sp?.parent?.id || null,
+            full_name: p?.full_name || '',
+            contact_number: p?.phone_number || p?.contact_number || '',
+            relationship: sp?.relationship || 'Parent',
+            is_primary_contact: Boolean(sp?.is_primary_contact),
+          };
+        });
+        const primaryGuardian =
+          guardians.find((g) => g.is_primary_contact) || guardians[0] || null;
+        const primaryLink =
+          (s.student_parents || []).find((sp) => sp.is_primary_contact) ||
+          (s.student_parents || [])[0] ||
+          null;
+        const activeEnrollment =
+          (s.enrollments || []).find((e) => e.status === 'active') ||
+          (s.enrollments || [])[0] ||
+          null;
+        const classLevel = activeEnrollment?.class?.level || 'Pre-K1';
+        const ageInfo = computeChildAge(s.birthdate);
+        const ageBracket = computeAgeBracket(s.birthdate, classLevel);
+        const teacherId = activeEnrollment?.class?.teacher_id || null;
+
+        byStudentId.set(s.id, {
+          id: s.id,
+          student_id: s.id,
+          lrn: s.lrn || '',
+          first_name: s.first_name || '',
+          middle_name: s.middle_name || '',
+          last_name: s.last_name || '',
+          full_name: fullName,
+          birthdate: s.birthdate || '',
+          sex: s.sex || 'F',
+          gender: s.sex === 'M' ? 'Male' : 'Female',
+          age: ageInfo.valid ? ageInfo.years : null,
+          age_label: ageInfo.label,
+          age_long_label: ageInfo.longLabel,
+          age_needs_review: ageInfo.needsReview,
+          age_review_reason: !ageInfo.valid
+            ? ageInfo.eligibilityMessage
+            : !ageInfo.inPreKRange
+              ? ageInfo.eligibilityMessage
+              : '',
+          age_bracket: ageBracket,
+          age_level: ageBracket,
+          level: classLevel,
+          school_year: activeEnrollment?.class?.school_year || '2026-2027',
+          class_id: activeEnrollment?.class_id || null,
+          class_name: activeEnrollment?.class?.name || '',
+          teacher_id: teacherId,
+          teacher_name: teacherId ? teacherNameById.get(teacherId) || '' : '',
+          barangay_id: s.barangay_id || '',
+          barangay: s.barangays?.name || '',
+          cdc_id: s.cdc_id || '',
+          cdc_name: s.child_development_centers?.name || '',
+          approval_status: s.approval_status || 'approved',
+          enrollment_id: activeEnrollment?.id || null,
+          enrollment_status: activeEnrollment?.status || 'active',
+          guardians,
+          parent_id: primaryGuardian?.id || null,
+          parent_name: guardians.map((g) => g.full_name).filter(Boolean).join(', '),
+          parent_contact: primaryGuardian?.contact_number || '',
+          address: primaryLink?.parent?.address || '',
+          relationship: primaryGuardian?.relationship || 'parent',
+          created_at: s.created_at,
+        });
+      });
+
+      setLearners(Array.from(byStudentId.values()));
     } catch (err) {
       console.warn('Could not load normalized students:', err);
       setLearnersError(err?.message || 'Unable to load registered children count');
@@ -551,12 +604,20 @@ export default function AdminDashboard({ profile }) {
   }, [loadLearners, loadTeachers, loadAssessments]);
 
   useEffect(() => {
-    setSummaryLoading(true);
-    setSummaryError('');
-    fetchAdminDashboardSummary()
-      .then((data) => setDbSummary(data))
-      .catch((err) => setSummaryError(err?.message || 'Summary view unavailable'))
-      .finally(() => setSummaryLoading(false));
+    let active = true;
+    async function loadSummary() {
+      setSummaryLoading(true);
+      setSummaryError('');
+      try {
+        const data = await fetchAdminDashboardSummary();
+        if (active) setDbSummary(data);
+      } catch (err) {
+        if (active) setSummaryError(err?.message || 'Summary view unavailable');
+      } finally {
+        if (active) setSummaryLoading(false);
+      }
+    }
+    loadSummary();
     loadCdcs();
     loadLearners();
     loadTeachers();
@@ -565,6 +626,9 @@ export default function AdminDashboard({ profile }) {
     loadCategories();
     loadMaterials();
     loadApprovals();
+    return () => {
+      active = false;
+    };
   }, [
     loadCdcs,
     loadLearners,
