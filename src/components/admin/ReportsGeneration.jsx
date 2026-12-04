@@ -327,7 +327,7 @@ export default function Reports({
             <Table
               columns={activeReport.columns}
               data={rows}
-              keyField={activeReport.columns[0]?.key || 'id'}
+              keyField={rows.some((r) => r?.id) ? 'id' : activeReport.columns[0]?.key || 'id'}
             />
           )}
         </div>
