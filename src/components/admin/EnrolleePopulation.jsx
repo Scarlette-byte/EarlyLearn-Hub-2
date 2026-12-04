@@ -7,6 +7,14 @@ import {
 } from '../../lib/enrolleePopulationData.js';
 import { barangays } from '../../lib/supabaseClient';
 import { computeAgeBracket } from '../../lib/ageBrackets.js';
+import {
+  computeChildAge,
+  formatAgeLabel,
+  formatAgeLongLabel,
+  formatBirthdateDisplay,
+  MIN_CHILD_BIRTHDATE,
+  getTodayLocalIso,
+} from '../../lib/age.js';
 import Icon from '../Icons.jsx';
 import { feedback } from '../ui/index.js';
 
@@ -53,6 +61,7 @@ export default function EnrolleePopulation({
   const [viewingLearner, setViewingLearner] = useState(null);
   const [savingLearner, setSavingLearner] = useState(false);
   const [formError, setFormError] = useState('');
+  const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
 
   const [formData, setFormData] = useState({
     full_name: '',
@@ -99,9 +108,15 @@ export default function EnrolleePopulation({
     );
   }, [filteredPopulation]);
 
+  const needsReviewCount = useMemo(
+    () => learners.filter((l) => computeChildAge(l.birthdate).needsReview).length,
+    [learners]
+  );
+
   // Filter enrolled real students
   const filteredLearners = useMemo(() => {
     return learners.filter((l) => {
+      if (onlyNeedsReview && !computeChildAge(l.birthdate).needsReview) return false;
       const matchBarangay =
         selectedBarangay === 'ALL' ||
         (l.barangay || '').toUpperCase() === selectedBarangay.toUpperCase();
@@ -112,7 +127,7 @@ export default function EnrolleePopulation({
         (l.parent_name || '').toLowerCase().includes(searchTerm.toLowerCase());
       return matchBarangay && matchSearch;
     });
-  }, [learners, selectedBarangay, searchTerm]);
+  }, [learners, selectedBarangay, searchTerm, onlyNeedsReview]);
 
   function handleOpenAdd() {
     setFormData({
@@ -506,9 +521,24 @@ export default function EnrolleePopulation({
                 Enrolled Students Register
               </div>
               <div className="text-[11px] text-dash-ink-soft">
-                Showing {filteredLearners.length} active registered learner(s).
+                Showing {filteredLearners.length} registered child learner(s).
               </div>
             </div>
+            {needsReviewCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyNeedsReview((v) => !v)}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  onlyNeedsReview
+                    ? 'bg-amber-600 text-white border-amber-700'
+                    : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                {onlyNeedsReview
+                  ? `Showing Needs Review (${needsReviewCount}) — Show All`
+                  : `Needs Review: ${needsReviewCount} birthdate${needsReviewCount === 1 ? '' : 's'}`}
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -542,7 +572,9 @@ export default function EnrolleePopulation({
                     </td>
                   </tr>
                 ) : (
-                  filteredLearners.map((student) => (
+                  filteredLearners.map((student) => {
+                    const ageInfo = computeChildAge(student.birthdate);
+                    return (
                     <tr
                       key={student.id}
                       className="hover:bg-[#FFFDF8] transition-colors"
@@ -551,13 +583,25 @@ export default function EnrolleePopulation({
                         <div className="font-bold text-dash-ink text-sm">
                           {student.full_name}
                         </div>
-                        <div className="text-[11px] text-dash-ink-soft flex items-center gap-2 mt-0.5">
+                        <div className="text-[11px] text-dash-ink-soft flex flex-wrap items-center gap-2 mt-0.5">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
                             {student.age_bracket || computeAgeBracket(student.birthdate, student.level)}
                           </span>
-                          <span>Age: {student.age} y/o</span>
+                          <span className={!ageInfo.valid ? 'text-rose-700 font-bold' : ''}>
+                            Age: {ageInfo.label}
+                          </span>
+                          <span>•</span>
+                          <span>Birthdate: {formatBirthdateDisplay(student.birthdate)}</span>
                           <span>•</span>
                           <span>{student.gender}</span>
+                          {ageInfo.needsReview && (
+                            <span
+                              title={ageInfo.eligibilityMessage || 'Birthdate missing, invalid, or outside Pre-K (3–4 yrs 11 mos)'}
+                              className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 font-bold"
+                            >
+                              Needs review
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -616,7 +660,8 @@ export default function EnrolleePopulation({
                         )}
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 )}
               </tbody>
             </table>
@@ -671,10 +716,15 @@ export default function EnrolleePopulation({
                   <label className="block font-bold text-dash-ink mb-1">Birthdate</label>
                   <input
                     type="date"
+                    min={MIN_CHILD_BIRTHDATE}
+                    max={getTodayLocalIso()}
                     value={formData.birthdate}
                     onChange={(e) => setFormData({ ...formData, birthdate: e.target.value })}
                     className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent"
                   />
+                  <div className="text-[11px] text-dash-ink-soft mt-1">
+                    Age: <strong>{formatAgeLongLabel(formData.birthdate)}</strong>
+                  </div>
                 </div>
                 <div>
                   <label className="block font-bold text-dash-ink mb-1">Gender</label>
@@ -871,7 +921,7 @@ export default function EnrolleePopulation({
                   {viewingLearner.full_name}
                 </div>
                 <div className="text-dash-ink-soft">
-                  Level: <span className="font-bold text-accent">{viewingLearner.level || 'PRE-K 1 (3-3.11)'}</span> • Age: {viewingLearner.age} y/o • {viewingLearner.gender}
+                  Level: <span className="font-bold text-accent">{viewingLearner.level || 'PRE-K 1'}</span> • Age: {formatAgeLabel(viewingLearner.birthdate)} • Birthdate: {formatBirthdateDisplay(viewingLearner.birthdate)} • {viewingLearner.gender}
                 </div>
               </div>
 

@@ -1,19 +1,10 @@
 import { useMemo } from 'react';
 import { OFFICIAL_TEMPLATES, downloadOfficialTemplate } from '../../lib/templateExport.js';
 import { cleanStudentName, isPlaceholderStudentName } from '../../lib/learnersService.js';
+import { formatAgeLabel } from '../../lib/age.js';
 
 export function formatAgeInYears(learner) {
-  const raw = String(learner?.birthdate || learner?.child_age || learner?.age || '').trim();
-  if (raw) {
-    const fixed = raw.replace(/\bmonths\b/gi, 'years');
-    if (fixed.toLowerCase().includes('years') || /^\d{4}-\d{2}-\d{2}$/.test(fixed)) {
-      return fixed;
-    }
-    if (fixed.includes('4-4.11') || fixed.includes('5-6') || fixed === '4') {
-      return '4 to 4.11 years (Pre-K2)';
-    }
-  }
-  return '3 to 3.11 years (Pre-K1)';
+  return formatAgeLabel(learner?.birthdate);
 }
 
 export function getRatingBadgeClass(rating) {

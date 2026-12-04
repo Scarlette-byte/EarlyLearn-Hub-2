@@ -228,7 +228,7 @@ export default function AdminManageUsers({
         const t = teachersById[p.id] || {};
         const cls = classByTeacherId[p.id] || null;
         const resolvedCdcId = t.cdc_id || cls?.cdc_id || '';
-        const cdc = resolvedCdcId ? cdcsById[resolvedCdcId] || cls?.cdcs : null;
+        const cdc = resolvedCdcId ? cdcsById[resolvedCdcId] || cls?.child_development_centers : null;
         const resolvedCdcName = cdc?.name || t.cdc_name || p.cdc_name || '';
         return {
           ...p,

@@ -5,36 +5,67 @@
  */
 
 import { computeAgeBracket } from './ageBrackets.js';
+import { formatAgeLabel, formatBirthdateDisplay } from './age.js';
+
+function dedupeChildrenOnly(learners = []) {
+  const byId = new Map();
+  (learners || []).forEach((l) => {
+    if (!l) return;
+    if (l.approval_status === 'rejected') return;
+    if (l.role === 'student' && !l.first_name && !l.birthdate) return;
+    const key = String(l.student_id || l.id || '').trim();
+    if (!key || byId.has(key)) return;
+    byId.set(key, l);
+  });
+  return Array.from(byId.values());
+}
 
 export const REPORT_REGISTRY = [
   {
     id: 'class_enrollment',
     title: 'Class Enrollment Report',
-    description: 'Enrolled learners grouped by Barangay, CDC, and Class/Age Level.',
+    description: 'Active and pending enrolled children grouped by Barangay, CDC, and Teacher / Class (one row per child).',
     allowedRoles: ['admin', 'teacher'],
     columns: [
-      { key: 'full_name', label: 'Learner Name' },
+      { key: 'full_name', label: 'Child Name' },
+      { key: 'birthdate', label: 'Birthdate' },
+      { key: 'computed_age', label: 'Age' },
       { key: 'barangay', label: 'Barangay' },
       { key: 'cdc_name', label: 'Child Development Center' },
-      { key: 'age_level', label: 'Class / Age Level' },
+      { key: 'teacher_class', label: 'Teacher / Class' },
       { key: 'enrollment_status', label: 'Status' },
       { key: 'parent_name', label: 'Parent / Guardian' },
     ],
     buildRows: ({ learners = [] }, filters) => {
-      return applyCommonFilters(learners, filters, (l) => ({
+      const uniqueChildren = dedupeChildrenOnly(learners);
+      return applyCommonFilters(uniqueChildren, filters, (l) => ({
         barangay: l.barangay,
         cdcId: l.cdc_id,
         cdcName: l.cdc_name,
         classId: l.class_id,
         date: l.created_at,
-      })).map((l) => ({
-        full_name: l.full_name || '—',
-        barangay: l.barangay || '—',
-        cdc_name: l.cdc_name || '—',
-        age_level: l.age_bracket || computeAgeBracket(l.birthdate, l.age_level || l.level),
-        enrollment_status: l.enrollment_status || 'Enrolled',
-        parent_name: l.parent_name || '—',
-      }));
+      })).map((l) => {
+        const classLabel = l.class_name || l.age_bracket || computeAgeBracket(l.birthdate, l.level);
+        const teacherLabel = l.teacher_name || l.adviser_name || '';
+        const teacherClass = teacherLabel ? `${teacherLabel} (${classLabel})` : classLabel;
+        const statusDisplay =
+          l.approval_status === 'pending'
+            ? 'Pending Link Confirmation'
+            : l.enrollment_status === 'active' || !l.enrollment_status
+              ? 'Enrolled'
+              : l.enrollment_status;
+        return {
+          id: l.student_id || l.id,
+          full_name: l.full_name || '—',
+          birthdate: formatBirthdateDisplay(l.birthdate),
+          computed_age: formatAgeLabel(l.birthdate),
+          barangay: l.barangay || '—',
+          cdc_name: l.cdc_name || '—',
+          teacher_class: teacherClass || '—',
+          enrollment_status: statusDisplay,
+          parent_name: l.parent_name || '—',
+        };
+      });
     },
   },
   {
@@ -113,7 +144,7 @@ export const REPORT_REGISTRY = [
           assessMap.set(a.student_id || a.learner_id, a);
         }
       });
-      return applyCommonFilters(learners, filters, (l) => ({
+      return applyCommonFilters(dedupeChildrenOnly(learners), filters, (l) => ({
         barangay: l.barangay,
         cdcId: l.cdc_id,
         cdcName: l.cdc_name,
@@ -121,6 +152,7 @@ export const REPORT_REGISTRY = [
       })).map((l) => {
         const latest = assessMap.get(l.id);
         return {
+          id: l.student_id || l.id,
           full_name: l.full_name || '—',
           barangay: l.barangay || '—',
           cdc_name: l.cdc_name || '—',

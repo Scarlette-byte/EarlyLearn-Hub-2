@@ -36,6 +36,14 @@ import {
 } from '../lib/learnersService.js';
 import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
 import {
+  computeChildAge,
+  formatAgeLabel,
+  formatAgeLongLabel,
+  formatBirthdateDisplay,
+  MIN_CHILD_BIRTHDATE,
+  getTodayLocalIso,
+} from '../lib/age.js';
+import {
   fetchTeacherAssignmentSubmissions,
   fetchTeacherClassProgressSummary,
   getSkillLevelMeta,
@@ -133,11 +141,22 @@ export default function TeacherDashboard({ profile }) {
       setTeacherSummaryLoading(false);
       return;
     }
-    setTeacherSummaryLoading(true);
-    fetchTeacherDashboardSummary(profile.id)
-      .then((data) => setDbTeacherSummary(data))
-      .catch(() => {})
-      .finally(() => setTeacherSummaryLoading(false));
+    let active = true;
+    async function loadSummary() {
+      setTeacherSummaryLoading(true);
+      try {
+        const data = await fetchTeacherDashboardSummary(profile.id);
+        if (active) setDbTeacherSummary(data);
+      } catch {
+        // Summary view is optional
+      } finally {
+        if (active) setTeacherSummaryLoading(false);
+      }
+    }
+    loadSummary();
+    return () => {
+      active = false;
+    };
   }, [profile?.id]);
 
   // MSWD Admin Assigned Topics & Tasks state (Real MSWDO deployments only)
@@ -334,12 +353,15 @@ const [learnerActionMsg, setLearnerActionMsg] = useState({ text: '', type: '' })
 const [approvingLearnerId, setApprovingLearnerId] = useState(null);
 const [learnerDetailModal, setLearnerDetailModal] = useState(null);
 const [declineLinkModal, setDeclineLinkModal] = useState(null); // { learner, reason, loading, error }
+const [openLearnerActionId, setOpenLearnerActionId] = useState(null);
+const [myClassId, setMyClassId] = useState(null);
+const [myClassName, setMyClassName] = useState('');
 
 // Create Parent Account Modal state (Teacher directly creates Parent & Child account)
 const [createParentModalOpen, setCreateParentModalOpen] = useState(false);
 const [newParentName, setNewParentName] = useState('');
 const [newChildName, setNewChildName] = useState('');
-const [newChildAge, setNewChildAge] = useState('3-3.11');
+const [newChildBirthdate, setNewChildBirthdate] = useState('');
 const [newParentIdentifier, setNewParentIdentifier] = useState('');
 const [creatingParent, setCreatingParent] = useState(false);
 const [createdParentCredentials, setCreatedParentCredentials] = useState(null);
@@ -784,12 +806,13 @@ const combinedUploadedMaterials = useMemo(() => {
   });
 
   if (staleDupIds.length > 0) {
-    supabase
-      .from('materials')
-      .delete()
-      .in('id', staleDupIds)
-      .then(() => { })
-      .catch(() => { });
+    (async () => {
+      try {
+        await supabase.from('materials').delete().in('id', staleDupIds);
+      } catch {
+        // Best-effort cleanup
+      }
+    })();
   }
 
   return Array.from(byTitleMap.values());
@@ -1894,24 +1917,51 @@ const handleFileSelected = async (file) => {
   // --- Announcements (Supports All Class Learners or Specific Student + Cross-Device Sync via Supabase) ---
   const loadAnnouncements = useCallback(async () => {
     const mergedMap = new Map();
-    const normMyTeacher = normalizeTeacherName(myFullName || profile?.full_name || '');
 
-    // 1. Load from localStorage
-    let localAnns = [];
+    // 1. Authoritative announcements from `public.announcements` (class or specific student)
     try {
-      const saved = localStorage.getItem('earlylearn_announcements');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) localAnns = parsed;
+      const { data, error } = await supabase
+        .from('announcements')
+        .select(
+          'id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at, ' +
+          'students:target_student_id(id, first_name, middle_name, last_name), classes(name)'
+        )
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        data.forEach((a) => {
+          const studentFull = a.students
+            ? [a.students.first_name, a.students.middle_name, a.students.last_name].filter(Boolean).join(' ').trim()
+            : '';
+          const matchedRosterChild =
+            a.target_student_id &&
+            (myLearnersRef.current || []).find((l) => String(l.id) === String(a.target_student_id));
+          const isStudentTarget = a.target_type === 'student' && Boolean(a.target_student_id);
+          const resolvedTargetName = isStudentTarget
+            ? `Student: ${studentFull || matchedRosterChild?.full_name || 'Specific Student'}`
+            : `All Class Learners (${a.classes?.name || myClassName || myCdcName || 'My Class'})`;
+
+          mergedMap.set(a.id, {
+            id: a.id,
+            _sbAnnouncementId: a.id,
+            title: a.title,
+            message: a.body || '',
+            target_type: isStudentTarget ? 'student' : 'class',
+            target_student_id: isStudentTarget ? a.target_student_id : 'all',
+            target_student_name: resolvedTargetName,
+            created_at: a.created_at || new Date().toISOString(),
+          });
+        });
       }
     } catch { }
 
-    // 2. Load from Supabase `materials` sync records (`[TEACHER_ANNOUNCEMENT]`)
+    // 2. Include legacy `materials` announcements if not already superseded
     try {
       const { data: matAnns } = await supabase
         .from('materials')
         .select('id, title, content_text, created_by, created_at')
         .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
+        .eq('created_by', currentUserId)
         .order('created_at', { ascending: false });
 
       if (Array.isArray(matAnns)) {
@@ -1919,30 +1969,19 @@ const handleFileSelected = async (file) => {
           try {
             const parsed = JSON.parse(row.content_text || '{}');
             if (parsed && parsed.__teacher_announcement) {
-              const normRowTeacher = normalizeTeacherName(parsed.teacher_name || '');
-              const isMine =
-                !parsed.teacher_id ||
-                parsed.teacher_id === currentUserId ||
-                row.created_by === currentUserId ||
-                (normMyTeacher.length >= 3 &&
-                  normRowTeacher.length >= 3 &&
-                  (normMyTeacher === normRowTeacher ||
-                    normMyTeacher.includes(normRowTeacher) ||
-                    normRowTeacher.includes(normMyTeacher)));
-
-              if (isMine) {
-                const annId = parsed.id || row.id;
-                mergedMap.set(annId, {
-                  id: annId,
+              const key = `${(parsed.title || '').trim().toLowerCase()}::${(parsed.message || '').trim().toLowerCase()}`;
+              const exists = Array.from(mergedMap.values()).some(
+                (x) => `${(x.title || '').trim().toLowerCase()}::${(x.message || '').trim().toLowerCase()}` === key
+              );
+              if (!exists) {
+                mergedMap.set(row.id, {
+                  id: row.id,
                   _sbMaterialId: row.id,
                   title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
                   message: parsed.message || '',
+                  target_type: parsed.target_student_id && parsed.target_student_id !== 'all' ? 'student' : 'class',
                   target_student_id: parsed.target_student_id || 'all',
                   target_student_name: parsed.target_student_name || 'All Class Learners',
-                  teacher_id: parsed.teacher_id || row.created_by,
-                  teacher_name: parsed.teacher_name || myFullName || profile?.full_name || 'Teacher',
-                  cdc_name: parsed.cdc_name || myCdcName || profile?.cdc_name || '',
-                  barangay: parsed.barangay || myBarangay || profile?.barangay || '',
                   created_at: parsed.created_at || row.created_at || new Date().toISOString(),
                 });
               }
@@ -1952,77 +1991,11 @@ const handleFileSelected = async (file) => {
       }
     } catch { }
 
-    // 3. Also load from Supabase `announcements` table (if any exist)
-    try {
-      const { data, error } = await supabase
-        .from('announcements')
-        .select('id, title, message, created_at')
-        .order('created_at', { ascending: false });
-      if (!error && Array.isArray(data)) {
-        data.forEach((a) => {
-          let cleanMsg = a.message || '';
-          let targetId = 'all';
-          let targetName = 'All Class Learners';
-          if (cleanMsg.trim().startsWith('{')) {
-            try {
-              const p = JSON.parse(cleanMsg);
-              if (p && p.__teacher_announcement) {
-                cleanMsg = p.message || '';
-                targetId = p.target_student_id || 'all';
-                targetName = p.target_student_name || 'All Class Learners';
-              }
-            } catch { }
-          }
-          const key = `${(a.title || '').trim().toLowerCase()}::${cleanMsg.trim().toLowerCase()}`;
-          const alreadyExists = Array.from(mergedMap.values()).some(
-            (existing) =>
-              `${(existing.title || '').trim().toLowerCase()}::${(existing.message || '').trim().toLowerCase()}` === key
-          );
-          if (!alreadyExists) {
-            mergedMap.set(a.id, {
-              id: a.id,
-              _sbAnnouncementId: a.id,
-              title: a.title,
-              message: cleanMsg,
-              target_student_id: targetId,
-              target_student_name: targetName,
-              created_at: a.created_at || new Date().toISOString(),
-            });
-          }
-        });
-      }
-    } catch { }
-
-    // 4. Merge local announcements
-    localAnns.forEach((loc) => {
-      if (!loc || !loc.title) return;
-      const normLocTeacher = normalizeTeacherName(loc.teacher_name || '');
-      const isMine =
-        !loc.teacher_id ||
-        loc.teacher_id === currentUserId ||
-        (normMyTeacher.length >= 3 &&
-          normLocTeacher.length >= 3 &&
-          (normMyTeacher === normLocTeacher ||
-            normMyTeacher.includes(normLocTeacher) ||
-            normLocTeacher.includes(normMyTeacher)));
-      if (!isMine) return;
-
-      const key = `${(loc.title || '').trim().toLowerCase()}::${(loc.message || '').trim().toLowerCase()}`;
-      const existing = Array.from(mergedMap.values()).find(
-        (e) =>
-          e.id === loc.id ||
-          `${(e.title || '').trim().toLowerCase()}::${(e.message || '').trim().toLowerCase()}` === key
-      );
-      if (!existing) {
-        mergedMap.set(loc.id, loc);
-      }
-    });
-
     const finalList = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
     setAnnouncements(finalList);
-  }, [currentUserId, myFullName, myCdcName, myBarangay, profile]);
+  }, [currentUserId, myClassName, myCdcName]);
 
   async function postAnnouncement() {
     if (!annTitle.trim() || !annMessage.trim()) {
@@ -2035,67 +2008,61 @@ const handleFileSelected = async (file) => {
         ? myLearners.find((l) => String(l.id) === String(annTargetStudentId))
         : null;
 
-    const targetStudentIdToSave = chosenLearner ? chosenLearner.id : 'all';
+    if (annTargetStudentId !== 'all' && !chosenLearner) {
+      setAnnStatusMsg({ text: 'Please select an enrolled learner from your class.', type: 'error' });
+      return;
+    }
+
+    let targetClassId = chosenLearner?.class_id || myClassId;
+    if (!targetClassId && currentUserId) {
+      const { data: clsRows } = await supabase
+        .from('classes')
+        .select('id, name')
+        .eq('teacher_id', currentUserId)
+        .eq('is_active', true)
+        .limit(1);
+      if (clsRows?.[0]?.id) {
+        targetClassId = clsRows[0].id;
+        setMyClassId(clsRows[0].id);
+        setMyClassName(clsRows[0].name || '');
+      }
+    }
+
+    if (!targetClassId) {
+      setAnnStatusMsg({
+        text: 'No active class is assigned to your teacher account yet. Contact MSWDO before posting announcements.',
+        type: 'error',
+      });
+      return;
+    }
+
+    const isSpecificStudent = Boolean(chosenLearner);
     const targetStudentNameToSave = chosenLearner
       ? chosenLearner.studentDisplayName || cleanStudentName(chosenLearner.full_name) || chosenLearner.full_name
-      : `All Class Learners (${myCdcName || profile?.cdc_name || 'Class'})`;
+      : `All Class Learners (${myClassName || myCdcName || 'Class'})`;
 
-    const nowIso = new Date().toISOString();
-    const newAnnId = 'ann-' + Date.now();
-    const annPayload = {
-      __teacher_announcement: true,
-      id: newAnnId,
+    const { error } = await supabase.from('announcements').insert({
       title: annTitle.trim(),
-      message: annMessage.trim(),
-      target_student_id: targetStudentIdToSave,
-      target_student_name: targetStudentNameToSave,
-      teacher_id: currentUserId,
-      teacher_name: myFullName || profile?.full_name || 'Teacher',
-      cdc_name: myCdcName || profile?.cdc_name || 'Manolo Fortich CDC',
-      barangay: myBarangay || profile?.barangay || 'Manolo Fortich',
-      created_at: nowIso,
-    };
+      body: annMessage.trim(),
+      author_id: currentUserId,
+      cdc_id: chosenLearner?.cdc_id || myCdcId || null,
+      class_id: targetClassId,
+      target_type: isSpecificStudent ? 'student' : 'class',
+      target_student_id: isSpecificStudent ? chosenLearner.id : null,
+    });
 
-    // 1. Save immediately to localStorage for instant responsiveness
-    try {
-      const saved = localStorage.getItem('earlylearn_announcements');
-      const existing = saved ? JSON.parse(saved) : [];
-      const updated = [annPayload, ...(Array.isArray(existing) ? existing : [])];
-      localStorage.setItem('earlylearn_announcements', JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('earlylearn_announcements_updated', { detail: updated }));
-    } catch { }
-
-    // 2. Sync to Supabase `materials` table (`[TEACHER_ANNOUNCEMENT]`) for cross-device student access without RLS block
-    try {
-      let catId = categoryOptions?.[0]?.id || null;
-      if (!catId) {
-        const { data: cats } = await supabase.from('categories').select('id').limit(1);
-        catId = cats?.[0]?.id || null;
-      }
-      await supabase.from('materials').insert({
-        category_id: catId,
-        type: 'story',
-        title: `[TEACHER_ANNOUNCEMENT] ${annTitle.trim()}`,
-        age_range: '3-5',
-        status: 'approved',
-        content_text: JSON.stringify(annPayload),
+    if (error) {
+      setAnnStatusMsg({
+        text: error.message || 'Could not post announcement. Please check your class assignment and try again.',
+        type: 'error',
       });
-    } catch { }
-
-    // 3. Best-effort insert into `announcements` table if RLS permits
-    try {
-      await supabase.from('announcements').insert({
-        title: annTitle.trim(),
-        message: annMessage.trim(),
-        created_by: currentUserId,
-      });
-    } catch { }
+      return;
+    }
 
     setAnnStatusMsg({
-      text:
-        targetStudentIdToSave === 'all'
-          ? `Announcement posted to ${targetStudentNameToSave}!`
-          : `Announcement posted specifically to ${targetStudentNameToSave}'s Student Dashboard!`,
+      text: isSpecificStudent
+        ? `Announcement posted and sent directly to ${targetStudentNameToSave}'s confirmed parent/guardian.`
+        : `Announcement posted to ${targetStudentNameToSave}!`,
       type: 'ok',
     });
     setAnnTitle('');
@@ -2107,46 +2074,22 @@ const handleFileSelected = async (file) => {
   async function deleteAnnouncement(annOrId) {
     const ok = await feedback.confirm({
       title: 'Delete Announcement?',
-      message: 'This announcement will be removed for all parents in your class.',
+      message: 'This announcement will be removed for the recipients.',
       confirmLabel: 'Delete',
     });
     if (!ok) return;
     const targetId = typeof annOrId === 'object' ? annOrId.id : annOrId;
     const sbMatId = typeof annOrId === 'object' ? annOrId._sbMaterialId : null;
     const sbAnnId = typeof annOrId === 'object' ? annOrId._sbAnnouncementId : targetId;
-    const annTitleToMatch = typeof annOrId === 'object' ? annOrId.title : null;
 
-    // 1. Remove from localStorage
-    try {
-      const saved = localStorage.getItem('earlylearn_announcements');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          const filtered = parsed.filter(
-            (a) => a.id !== targetId && (!annTitleToMatch || a.title !== annTitleToMatch)
-          );
-          localStorage.setItem('earlylearn_announcements', JSON.stringify(filtered));
-          window.dispatchEvent(new CustomEvent('earlylearn_announcements_updated', { detail: filtered }));
-        }
-      }
-    } catch { }
-
-    // 2. Remove from Supabase `materials` (`[TEACHER_ANNOUNCEMENT]`)
-    try {
-      if (sbMatId) {
-        await supabase.from('materials').delete().eq('id', sbMatId);
-      } else if (annTitleToMatch) {
-        await supabase
-          .from('materials')
-          .delete()
-          .eq('title', `[TEACHER_ANNOUNCEMENT] ${annTitleToMatch}`);
-      }
-    } catch { }
-
-    // 3. Remove from Supabase `announcements`
     try {
       if (sbAnnId) {
         await supabase.from('announcements').delete().eq('id', sbAnnId);
+      }
+    } catch { }
+    try {
+      if (sbMatId) {
+        await supabase.from('materials').delete().eq('id', sbMatId);
       }
     } catch { }
 
@@ -3163,6 +3106,19 @@ const handleFileSelected = async (file) => {
       feedback.warning({ title: 'Missing Details', message: 'Please enter both the Parent/Guardian name and the Child/Learner name.' });
       return;
     }
+    if (!newChildBirthdate) {
+      feedback.warning({ title: 'Missing Birthdate', message: 'Please select the child’s birthdate.' });
+      return;
+    }
+    const ageCheck = computeChildAge(newChildBirthdate);
+    if (!ageCheck.valid) {
+      feedback.warning({ title: 'Invalid Birthdate', message: ageCheck.eligibilityMessage });
+      return;
+    }
+    if (!ageCheck.inPreKRange) {
+      feedback.warning({ title: 'Age Eligibility Notice', message: ageCheck.eligibilityMessage });
+      return;
+    }
     if (!newParentIdentifier.trim()) {
       feedback.warning({ title: 'Missing Contact', message: 'Please enter a mobile phone number or email address for the parent.' });
       return;
@@ -3182,7 +3138,7 @@ const handleFileSelected = async (file) => {
         const created = await createParentAccountByTeacher({
           parentName: newParentName.trim(),
           childName: newChildName.trim(),
-          childAge: newChildAge,
+          birthdate: ageCheck.birthdate,
           identifier: newParentIdentifier.trim(),
           teacherId: currentUserId,
           teacherName: effectiveTeacherName,
@@ -3199,6 +3155,7 @@ const handleFileSelected = async (file) => {
       setCreateParentModalOpen(false);
       setNewParentName('');
       setNewChildName('');
+      setNewChildBirthdate('');
       setNewParentIdentifier('');
       setCreatedParentCredentials(res.credentials);
       setLearnerActionMsg({
@@ -3245,19 +3202,26 @@ const handleFileSelected = async (file) => {
   // Live synchronization: auto-reload admin-assigned curriculum topics, guides, and modules
   useEffect(() => {
     if (currentUserId && currentUserId !== 'demo-teacher') {
-      Promise.all([
-        supabase
-          .from('teachers')
-          .select('status, is_active, cdc_id, registration_code, registration_code_active')
-          .eq('id', currentUserId)
-          .maybeSingle(),
-        supabase
-          .from('classes')
-          .select('id', { count: 'exact', head: true })
-          .eq('teacher_id', currentUserId)
-          .eq('is_active', true),
-      ])
-        .then(([tRes, cRes]) => {
+      (async () => {
+        try {
+          const [tRes, cRes] = await Promise.all([
+            supabase
+              .from('teachers')
+              .select('status, is_active, cdc_id, registration_code, registration_code_active')
+              .eq('id', currentUserId)
+              .maybeSingle(),
+            supabase
+              .from('classes')
+              .select('id, name')
+              .eq('teacher_id', currentUserId)
+              .eq('is_active', true)
+              .order('created_at', { ascending: false }),
+          ]);
+          const clsList = Array.isArray(cRes.data) ? cRes.data : [];
+          if (clsList[0]?.id) {
+            setMyClassId(clsList[0].id);
+            setMyClassName(clsList[0].name || '');
+          }
           const tRow = tRes.data;
           if (!tRow) return;
           const dbCode = normalizeRegistrationCode(tRow.registration_code);
@@ -3282,7 +3246,7 @@ const handleFileSelected = async (file) => {
               reason: 'You disabled this registration code. Click "Enable Code" to accept new parent link requests.',
               dbCode,
             });
-          } else if (!tRow.cdc_id || (cRes.count || 0) === 0) {
+          } else if (!tRow.cdc_id || clsList.length === 0) {
             setTeacherCodeStatus({
               checked: true,
               active: false,
@@ -3299,11 +3263,20 @@ const handleFileSelected = async (file) => {
           } else {
             setTeacherCodeStatus({ checked: true, active: true, reason: '', dbCode });
           }
-        })
-        .catch(() => {});
+        } catch {
+          // Non-blocking status check
+        }
+      })();
     }
     setAssignments(getCleanCurriculumAssignments());
-    fetchCurriculaFromDb().then(setAssignedGuides).catch(() => setAssignedGuides([]));
+    (async () => {
+      try {
+        const guides = await fetchCurriculaFromDb();
+        setAssignedGuides(guides);
+      } catch {
+        setAssignedGuides([]);
+      }
+    })();
 
     function handleAssignmentsSync(e) {
       if (
@@ -4379,7 +4352,7 @@ const handleFileSelected = async (file) => {
                           <strong>Parent/Guardian:</strong> {guardianSummary}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {req.birthdate ? `Birthdate: ${req.birthdate} • ` : ''}
+                          Age: {formatAgeLabel(req.birthdate)} ({formatBirthdateDisplay(req.birthdate)}) •{' '}
                           {req.class_name ? `Class: ${req.class_name}` : req.cdc_name}
                         </div>
                       </div>
@@ -4464,21 +4437,36 @@ const handleFileSelected = async (file) => {
                   <table className={table}>
                     <thead>
                       <tr>
-                        <th className={th}>CHILD / LEARNER NAME</th>
-                        <th className={th}>BIRTHDATE / AGE</th>
+                        <th className={`${th} sticky left-0 z-10 bg-[#FAF5EC] min-w-[210px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]`}>
+                          CHILD / LEARNER NAME
+                        </th>
+                        <th className={th}>AGE / BIRTHDATE</th>
                         <th className={th}>BARANGAY</th>
                         <th className={th}>GUARDIAN CONTACT</th>
                         <th className={th}>STATUS</th>
                         <th className={th}>TOPIC PROGRESS</th>
-                        <th className={th}>ACTIONS</th>
+                        <th className={`${th} text-right`}>ACTIONS</th>
                       </tr>
                     </thead>
                     <tbody>
                       {myLearners.map((l) => {
                         const guardians = l.guardians || [];
+                        const ageInfo = computeChildAge(l.birthdate);
+                        const rawContact = String(l.parent_contact || '').split('||META:')[0].split('||CODE:')[0].trim();
+                        const realStatus =
+                          l.approval_status === 'pending'
+                            ? 'Pending'
+                            : l.approval_status === 'rejected'
+                              ? 'Declined'
+                              : l.enrollment_status && l.enrollment_status !== 'active'
+                                ? l.enrollment_status.charAt(0).toUpperCase() + l.enrollment_status.slice(1)
+                                : 'Enrolled';
+                        const isEnrolled = realStatus === 'Enrolled';
+                        const isMenuOpen = openLearnerActionId === l.id;
+
                         return (
-                          <tr key={l.id}>
-                            <td className={td}>
+                          <tr key={l.id} className="group">
+                            <td className={`${td} sticky left-0 z-10 bg-white group-hover:bg-[#FFFDF9] min-w-[210px] shadow-[2px_0_4px_-2px_rgba(0,0,0,0.08)]`}>
                               <div className="flex items-start gap-2">
                                 <span className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
                                   <Icon name="child" size={15} />
@@ -4495,13 +4483,34 @@ const handleFileSelected = async (file) => {
                                 </div>
                               </div>
                             </td>
-                            <td className={td}>{l.birthdate || l.child_age || '-'}</td>
-                            <td className={td}>{l.barangay || myBarangay || '-'}</td>
-                            <td className={td}>{l.parent_contact || '-'}</td>
+                            <td className={`${td} whitespace-nowrap`}>
+                              <div className={`font-bold text-xs ${ageInfo.valid ? 'text-slate-900' : 'text-rose-700'}`}>
+                                {ageInfo.label}
+                              </div>
+                              {ageInfo.valid && (
+                                <div className="text-[11px] text-slate-500">{ageInfo.birthdate}</div>
+                              )}
+                            </td>
+                            <td className={td}>{l.barangay || myBarangay || '—'}</td>
+                            <td className={`${td} whitespace-nowrap`}>
+                              {rawContact ? (
+                                <span className="font-mono text-slate-800">{rawContact}</span>
+                              ) : (
+                                <span className="text-slate-400 italic">No contact number</span>
+                              )}
+                            </td>
                             <td className={td}>
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap">
-                                <Icon name="check" size={11} />
-                                <span>Enrolled</span>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${
+                                  isEnrolled
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : realStatus === 'Pending'
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : 'bg-slate-100 text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                <Icon name={isEnrolled ? 'check' : 'clock'} size={11} />
+                                <span>{realStatus}</span>
                               </span>
                             </td>
                             <td className={td}>
@@ -4547,38 +4556,71 @@ const handleFileSelected = async (file) => {
                                 );
                               })()}
                             </td>
-                            <td className={`${td} whitespace-nowrap`}>
-                              <div className="flex items-center gap-1.5 flex-nowrap">
+                            <td className={`${td} text-right whitespace-nowrap relative`}>
+                              <div className="inline-block text-left">
                                 <button
                                   type="button"
-                                  onClick={() => setLearnerDetailModal(l)}
-                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-colors cursor-pointer border-none"
+                                  aria-haspopup="menu"
+                                  aria-expanded={isMenuOpen}
+                                  onClick={() => setOpenLearnerActionId(isMenuOpen ? null : l.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setOpenLearnerActionId(null);
+                                  }}
+                                  className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs border border-slate-200 cursor-pointer inline-flex items-center gap-1.5"
                                 >
-                                  Details
+                                  <span>Actions</span>
+                                  <span aria-hidden="true">▾</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setWithdrawModal({
-                                      learner: l,
-                                      status: 'withdrawn',
-                                      reason: '',
-                                      loading: false,
-                                      error: '',
-                                    })
-                                  }
-                                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-bold text-xs transition-colors cursor-pointer"
-                                >
-                                  Withdraw
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('child_development')}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-bold text-xs transition-colors cursor-pointer inline-flex items-center gap-1 shrink-0"
-                                >
-                                  <Icon name="seedling" size={12} />
-                                  <span>Assess ECCD</span>
-                                </button>
+                                {isMenuOpen && (
+                                  <div
+                                    role="menu"
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') setOpenLearnerActionId(null);
+                                    }}
+                                    className="absolute right-0 mt-1 w-44 rounded-xl bg-white border border-slate-200 shadow-lg z-30 py-1 overflow-hidden"
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenLearnerActionId(null);
+                                        setLearnerDetailModal(l);
+                                      }}
+                                      className="w-full min-h-[44px] px-3.5 py-2 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 bg-transparent border-none cursor-pointer"
+                                    >
+                                      View Details
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenLearnerActionId(null);
+                                        setActiveTab('child_development');
+                                      }}
+                                      className="w-full min-h-[44px] px-3.5 py-2 text-left text-xs font-bold text-emerald-800 hover:bg-emerald-50 bg-transparent border-none cursor-pointer flex items-center gap-1.5"
+                                    >
+                                      <Icon name="seedling" size={13} />
+                                      <span>Assess ECCD</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenLearnerActionId(null);
+                                        setWithdrawModal({
+                                          learner: l,
+                                          status: 'withdrawn',
+                                          reason: '',
+                                          loading: false,
+                                          error: '',
+                                        });
+                                      }}
+                                      className="w-full min-h-[44px] px-3.5 py-2 text-left text-xs font-bold text-rose-700 hover:bg-rose-50 bg-transparent border-none cursor-pointer"
+                                    >
+                                      Withdraw / Transfer
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -4622,29 +4664,42 @@ const handleFileSelected = async (file) => {
                 </div>
 
                 <div className="space-y-2">
-                  <div><strong>Birthdate / Age:</strong> {learnerDetailModal.birthdate || learnerDetailModal.child_age || '-'}</div>
-                  <div><strong>Barangay:</strong> {learnerDetailModal.barangay || myBarangay || '-'}</div>
+                  <div>
+                    <strong>Age:</strong> {formatAgeLabel(learnerDetailModal.birthdate)}
+                    {computeChildAge(learnerDetailModal.birthdate).valid
+                      ? ` (${computeChildAge(learnerDetailModal.birthdate).birthdate})`
+                      : ''}
+                  </div>
+                  <div><strong>Barangay:</strong> {learnerDetailModal.barangay || myBarangay || '—'}</div>
                   <div className="pt-2 border-t border-slate-100">
                     <div className="font-bold text-slate-800 mb-1.5">
                       Parent / Guardian Contact{(learnerDetailModal.guardians || []).length > 1 ? 's' : ''}
                     </div>
                     {(learnerDetailModal.guardians || []).length === 0 ? (
-                      <p className="text-slate-500 m-0">No parent/guardian contact recorded.</p>
+                      <p className="text-slate-500 m-0">No contact number recorded.</p>
                     ) : (
                       <ul className="space-y-1.5 list-none p-0 m-0">
-                        {learnerDetailModal.guardians.map((g) => (
-                          <li key={g.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                            <div className="font-bold text-slate-900">
-                              {g.full_name}{' '}
-                              <span className="text-[10.5px] font-semibold text-slate-500">
-                                ({g.relationship || 'Parent/Guardian'})
-                              </span>
-                            </div>
-                            <div className="text-slate-600 mt-0.5">
-                              Contact: {g.contact_number || 'Not provided'}
-                            </div>
-                          </li>
-                        ))}
+                        {learnerDetailModal.guardians.map((g) => {
+                          const cleanGContact = String(g.contact_number || '').split('||META:')[0].split('||CODE:')[0].trim();
+                          return (
+                            <li key={g.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                              <div className="font-bold text-slate-900">
+                                {g.full_name}{' '}
+                                <span className="text-[10.5px] font-semibold text-slate-500">
+                                  ({g.relationship || 'Parent/Guardian'})
+                                </span>
+                              </div>
+                              <div className="text-slate-600 mt-0.5">
+                                Contact:{' '}
+                                {cleanGContact ? (
+                                  <span className="font-mono text-slate-800">{cleanGContact}</span>
+                                ) : (
+                                  <span className="text-slate-400 italic">No contact number</span>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
@@ -4770,17 +4825,31 @@ const handleFileSelected = async (file) => {
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-slate-800 mb-1">
-                      Learner Age Level
+                    <label htmlFor="teacher-create-child-bdate" className="block text-xs font-bold text-slate-800 mb-1">
+                      Child Birthdate *
                     </label>
-                    <select
-                      value={newChildAge}
-                      onChange={(e) => setNewChildAge(e.target.value)}
+                    <input
+                      id="teacher-create-child-bdate"
+                      type="date"
+                      required
+                      min={MIN_CHILD_BIRTHDATE}
+                      max={getTodayLocalIso()}
+                      value={newChildBirthdate}
+                      onChange={(e) => setNewChildBirthdate(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white outline-none focus:border-slate-800"
-                    >
-                      <option value="3-3.11">3 to 3.11 years (Pre-K1)</option>
-                      <option value="4-4.11">4 to 4.11 years (Pre-K2)</option>
-                    </select>
+                    />
+                    {newChildBirthdate && (
+                      <div className="mt-1 text-[11px]">
+                        <span className="font-bold text-slate-700">
+                          Current Age: {formatAgeLongLabel(newChildBirthdate)}
+                        </span>
+                        {!computeChildAge(newChildBirthdate).inPreKRange && (
+                          <div className="text-rose-700 font-semibold mt-0.5">
+                            {computeChildAge(newChildBirthdate).eligibilityMessage}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div>

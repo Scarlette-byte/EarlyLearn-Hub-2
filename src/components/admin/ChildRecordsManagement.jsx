@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { barangays } from '../../lib/supabaseClient';
+import { computeChildAge, formatAgeLabel } from '../../lib/age.js';
 import Icon from '../Icons.jsx';
 import { feedback } from '../ui/index.js';
 
@@ -15,6 +16,7 @@ export default function ChildRecordsManagement({
   const [selectedCdc, setSelectedCdc] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
   const [selectedAge, setSelectedAge] = useState('');
+  const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
 
   // Modals state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -37,33 +39,31 @@ export default function ChildRecordsManagement({
     enrollment_status: 'Pending Verification',
   });
 
-  // Calculate age from birthdate if available
-  function calculateAge(bday) {
-    if (!bday) return 3;
-    const diff = Date.now() - new Date(bday).getTime();
-    const ageDate = new Date(diff);
-    const calculated = Math.abs(ageDate.getUTCFullYear() - 1970);
-    return calculated >= 3 && calculated <= 4 ? calculated : 3;
-  }
+  const needsReviewCount = learners.filter((l) => computeChildAge(l.birthdate).needsReview).length;
 
   // Filter learners
   const filteredLearners = learners.filter((l) => {
+    const ageInfo = computeChildAge(l.birthdate);
+    if (onlyNeedsReview && !ageInfo.needsReview) return false;
+
     const matchesSearch =
       l.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       l.parent_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (l.cdcs?.name || l.cdc_name || '').toLowerCase().includes(searchTerm.toLowerCase());
+      (l.child_development_centers?.name || l.cdcs?.name || l.cdc_name || '')
+        .toLowerCase()
+        .includes(searchTerm.toLowerCase());
 
     const matchesBarangay = !selectedBarangay || l.barangay === selectedBarangay;
     const matchesCdc =
       !selectedCdc ||
       l.cdc_id === selectedCdc ||
-      (l.cdcs?.name || l.cdc_name) === selectedCdc;
+      (l.child_development_centers?.name || l.cdcs?.name || l.cdc_name) === selectedCdc;
 
     const currentStatus = l.enrollment_status || 'Enrolled';
     const matchesStatus = !selectedStatus || currentStatus === selectedStatus;
 
-    const childAge = l.age || calculateAge(l.birthdate);
-    const matchesAge = !selectedAge || childAge.toString() === selectedAge;
+    const matchesAge =
+      !selectedAge || (ageInfo.valid && String(ageInfo.years) === selectedAge);
 
     return matchesSearch && matchesBarangay && matchesCdc && matchesStatus && matchesAge;
   });
@@ -102,9 +102,9 @@ export default function ChildRecordsManagement({
     setEditingLearner(learner);
     setFormData({
       full_name: learner.full_name || '',
-      birthdate: learner.birthdate || '2023-04-10',
+      birthdate: learner.birthdate || '',
       gender: learner.gender || 'Female',
-      age: learner.age || calculateAge(learner.birthdate),
+      age: computeChildAge(learner.birthdate).years,
       barangay: learner.barangay || 'Tankulan (Poblacion)',
       cdc_id: learner.cdc_id || '',
       cdc_name: learner.cdcs?.name || learner.cdc_name || '',
@@ -260,6 +260,23 @@ export default function ChildRecordsManagement({
               <option value="4">Age 4 Years Old</option>
             </select>
           </div>
+          {needsReviewCount > 0 && (
+            <div className="sm:col-span-2 lg:col-span-5">
+              <button
+                type="button"
+                onClick={() => setOnlyNeedsReview((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                  onlyNeedsReview
+                    ? 'bg-amber-600 text-white border-amber-700'
+                    : 'bg-amber-50 text-amber-900 border-amber-300'
+                }`}
+              >
+                {onlyNeedsReview
+                  ? `Showing Needs Review (${needsReviewCount}) — Show All`
+                  : `Needs Review: ${needsReviewCount} missing/out-of-range birthdate${needsReviewCount === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -285,10 +302,10 @@ export default function ChildRecordsManagement({
                 </tr>
               ) : (
                 filteredLearners.map((learner) => {
-                  const age = learner.age || calculateAge(learner.birthdate);
+                  const ageInfo = computeChildAge(learner.birthdate);
                   const status = learner.enrollment_status || 'Enrolled';
                   const cdcDisplayName =
-                    learner.cdcs?.name || learner.cdc_name || 'Unassigned CDC';
+                    learner.child_development_centers?.name || learner.cdcs?.name || learner.cdc_name || 'Unassigned CDC';
 
                   return (
                     <tr key={learner.id} className="hover:bg-[#FFFDF9] transition-colors">
@@ -302,11 +319,16 @@ export default function ChildRecordsManagement({
                             <div className="font-bold text-sm text-dash-ink">
                               {learner.full_name}
                             </div>
-                            <div className="text-[11px] text-dash-ink-soft flex items-center gap-1.5 mt-0.5">
-                              <span className="px-1.5 py-0.2 rounded bg-[#FAF5EC] font-semibold text-[#8C6D1F]">
-                                Age {age} y/o
+                            <div className="text-[11px] text-dash-ink-soft flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className={`px-1.5 py-0.2 rounded font-semibold ${ageInfo.valid ? 'bg-[#FAF5EC] text-[#8C6D1F]' : 'bg-rose-50 text-rose-700'}`}>
+                                {formatAgeLabel(learner.birthdate)}
                               </span>
                               <span>• {learner.gender || 'Child'}</span>
+                              {ageInfo.needsReview && (
+                                <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 font-bold">
+                                  Needs review
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

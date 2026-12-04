@@ -102,6 +102,8 @@ Deno.serve(async (req: Request) => {
     displayIdentifier?: string;
     parentName?: string;
     childName?: string;
+    birthdate?: string;
+    birth_date?: string;
     childAge?: string;
     barangay?: string;
     cdcName?: string;
@@ -123,6 +125,54 @@ Deno.serve(async (req: Request) => {
 
   if (!authEmail || !parentName || !childName) {
     return jsonResponse({ error: 'authEmail, parentName, and childName are required.' }, 400);
+  }
+
+  // Server-side birthdate validation (Pre-K 3y0m–4y11m)
+  const rawBirthdate = String(payload.birthdate || payload.birth_date || '').trim();
+  let birthdateIso = '';
+  if (rawBirthdate) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawBirthdate);
+    if (!match) {
+      return jsonResponse({ error: 'Invalid child birthdate format. Use YYYY-MM-DD.' }, 400);
+    }
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const checkDate = new Date(Date.UTC(y, m - 1, d));
+    if (
+      checkDate.getUTCFullYear() !== y ||
+      checkDate.getUTCMonth() !== m - 1 ||
+      checkDate.getUTCDate() !== d
+    ) {
+      return jsonResponse({ error: 'Invalid calendar birthdate for the child.' }, 400);
+    }
+    const now = new Date();
+    const refY = now.getUTCFullYear();
+    const refM = now.getUTCMonth() + 1;
+    const refD = now.getUTCDate();
+    if (y > refY || (y === refY && m > refM) || (y === refY && m === refM && d > refD)) {
+      return jsonResponse({ error: 'Child birthdate cannot be in the future.' }, 400);
+    }
+    if (y < 2010) {
+      return jsonResponse({ error: 'Child birthdate must be on or after January 1, 2010.' }, 400);
+    }
+    let totalMonths = (refY - y) * 12 + (refM - m);
+    if (refD < d) totalMonths -= 1;
+    if (totalMonths < 36 || totalMonths > 59) {
+      return jsonResponse(
+        {
+          error:
+            'EarlyLearn Hub serves Pre-K learners aged 3 years to 4 years 11 months. Please contact your Day Care Center or MSWDO office for placement guidance.',
+        },
+        400
+      );
+    }
+    birthdateIso = rawBirthdate;
+  } else {
+    const isPreK2 = String(payload.childAge || '').toLowerCase().includes('4-4.11');
+    const approxDate = new Date();
+    approxDate.setUTCMonth(approxDate.getUTCMonth() - (isPreK2 ? 52 : 40));
+    birthdateIso = approxDate.toISOString().slice(0, 10);
   }
 
   if (callerRole === 'admin') {
@@ -176,7 +226,7 @@ Deno.serve(async (req: Request) => {
       full_name: parentName,
       parent_name: parentName,
       child_name: childName,
-      child_age: payload.childAge || '3-3.11',
+      birthdate: birthdateIso,
       barangay: payload.barangay || null,
       cdc_name: payload.cdcName || null,
       cdc_id: resolvedCdcId,
@@ -217,10 +267,6 @@ Deno.serve(async (req: Request) => {
   const nameParts = childName.split(/\s+/).filter(Boolean);
   const firstName = nameParts[0] || 'Learner';
   const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : firstName;
-  const isPreK2 = String(payload.childAge || '').toLowerCase().includes('4-4.11');
-  const approxDate = new Date();
-  approxDate.setMonth(approxDate.getMonth() - (isPreK2 ? 52 : 40));
-  const birthdateIso = approxDate.toISOString().slice(0, 10);
 
   let studentId: string | null = null;
   const { data: studentRow } = await supabaseAdmin

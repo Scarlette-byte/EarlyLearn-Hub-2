@@ -324,14 +324,18 @@ export default function DaycareCenterMonitoring({
         a.download = `CDC-Monitoring-${selectedCdc.name.replace(/\s+/g, '_')}-${report.monitoring_date}.docx`;
         a.click();
         URL.revokeObjectURL(url);
-        await supabase.rpc('log_event', {
-          p_event_type: 'report_exported',
-          p_metadata: {
-            report_id: report.id,
-            template: 'cdc_monitoring',
-            cdc_id: selectedCdc.id,
-          },
-        }).catch(() => {});
+        try {
+          await supabase.rpc('log_event', {
+            p_event_type: 'report_exported',
+            p_metadata: {
+              report_id: report.id,
+              template: 'cdc_monitoring',
+              cdc_id: selectedCdc.id,
+            },
+          });
+        } catch {
+          // Non-blocking audit log
+        }
       });
     } catch (err) {
       feedback.error({
