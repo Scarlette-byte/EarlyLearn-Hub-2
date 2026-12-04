@@ -249,12 +249,13 @@ export default function ProgramMonitoring({
           }
         });
         if (staleDbIds.length > 0) {
-          supabase
-            .from('materials')
-            .delete()
-            .in('id', staleDbIds)
-            .then(() => {})
-            .catch(() => {});
+          (async () => {
+            try {
+              await supabase.from('materials').delete().in('id', staleDbIds);
+            } catch {
+              // Best-effort duplicate cleanup
+            }
+          })();
         }
 
         setModules(() => {
