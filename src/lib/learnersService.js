@@ -169,14 +169,14 @@ export async function saveTeacherRegistrationCode({ teacherId, contactNumber, re
   const cleanCode = normalizeRegistrationCode(registrationCode);
   if (!cleanCode) return null;
 
-  const packedContact = packTeacherContactAndCode(contactNumber, cleanCode);
+  const cleanPhone = parseTeacherContactAndCode(contactNumber).contactNumber || null;
 
   if (teacherId && isValidUuid(teacherId)) {
     const { error: updErr } = await supabase
       .from('teachers')
       .update({
         registration_code: cleanCode,
-        contact_number: packedContact,
+        contact_number: cleanPhone,
         updated_at: new Date().toISOString(),
       })
       .eq('id', teacherId);
@@ -268,21 +268,14 @@ export function formatLearnerAgeLabel(ageVal) {
 }
 
 /**
- * Packs learner metadata (approval_status, teacher_id, adviser_name, cdc_name, child_age, registration_code)
- * into `parent_contact` so all fields persist in the existing Supabase `learners` table across devices.
+ * Strips any legacy `||META:` / `||CODE:` payload from a contact number string.
+ * Never appends metadata onto contact numbers anymore.
  */
-export function packLearnerContactMeta(cleanContact, metaObj = {}) {
-  const baseContact = String(cleanContact || '').split('||META:')[0].trim();
-  const payload = {
-    status: metaObj.approval_status || metaObj.status || 'approved',
-    teacher_id: metaObj.teacher_id || null,
-    adviser_name: metaObj.adviser_name || null,
-    cdc_name: metaObj.cdc_name || null,
-    child_age: metaObj.child_age || '3-3.11',
-    registration_code: metaObj.registration_code || null,
-    ...(metaObj.eccd_assessment ? { eccd_assessment: metaObj.eccd_assessment } : {}),
-  };
-  return `${baseContact} ||META:${JSON.stringify(payload)}`.trim();
+export function packLearnerContactMeta(cleanContact) {
+  return String(cleanContact || '')
+    .split('||META:')[0]
+    .split('||CODE:')[0]
+    .trim();
 }
 
 /**
@@ -307,6 +300,11 @@ export function unpackLearnerRow(row) {
     }
   }
 
+  const { contactNumber: strippedCodeContact } = parseTeacherContactAndCode(
+    cleanContact.split('||META:')[0]
+  );
+  cleanContact = strippedCodeContact;
+
   const approvalStatus =
     row.approval_status ||
     meta.status ||
@@ -318,10 +316,6 @@ export function unpackLearnerRow(row) {
     row.cdc_name ||
     meta.cdc_name ||
     (barangay ? `${barangay} Child Development Center` : '');
-
-  const rawAge = row.child_age || meta.child_age || (row.birthdate?.includes('4') || row.birthdate?.includes('5') ? '4-4.11' : '3-3.11');
-  const normalizedAgeCode =
-    String(rawAge).includes('4-4.11') || String(rawAge).includes('5-6') ? '4-4.11' : '3-3.11';
 
   return {
     ...row,
@@ -337,11 +331,10 @@ export function unpackLearnerRow(row) {
     teacher_id: row.teacher_id || meta.teacher_id || null,
     adviser_name: row.adviser_name || meta.adviser_name || '',
     cdc_name: cdcName,
-    child_age: normalizedAgeCode,
     birthdate:
-      row.birthdate && /^\d{4}-\d{2}-\d{2}$/.test(String(row.birthdate))
-        ? row.birthdate
-        : formatLearnerAgeLabel(normalizedAgeCode),
+      row.birthdate && /^\d{4}-\d{2}-\d{2}/.test(String(row.birthdate))
+        ? String(row.birthdate).slice(0, 10)
+        : '',
     registration_code: row.registration_code || meta.registration_code || null,
     eccd_assessment: row.eccd_assessment || meta.eccd_assessment || null,
   };
@@ -386,7 +379,7 @@ export async function getTeachersForBarangay(barangay) {
             ...t,
             contact_number: contactNumber,
             registration_code: registrationCode || buildDefaultTeacherCode(t),
-            cdc_name: t.cdcs?.name || `${barangay} Child Development Center`,
+            cdc_name: t.child_development_centers?.name || `${barangay} Child Development Center`,
           };
         }),
         ...nonDuplicateBaseline,
@@ -466,13 +459,12 @@ export async function recordRegisteredLearner(learnerData) {
     id: learnerData.id || `lrn-${Date.now()}`,
     full_name: cleanedFullName,
     birthdate:
-      learnerData.birthdate && /^\d{4}-\d{2}-\d{2}$/.test(String(learnerData.birthdate))
-        ? learnerData.birthdate
-        : formatLearnerAgeLabel(learnerData.child_age || unpackedInput.child_age || '3-3.11'),
-    child_age: learnerData.child_age || unpackedInput.child_age || '3-3.11',
+      learnerData.birthdate && /^\d{4}-\d{2}-\d{2}/.test(String(learnerData.birthdate))
+        ? String(learnerData.birthdate).slice(0, 10)
+        : '',
     barangay: learnerData.barangay || '',
     parent_name: (learnerData.parent_name || '').trim(),
-    parent_contact: unpackedInput.parent_contact || '',
+    parent_contact: packLearnerContactMeta(unpackedInput.parent_contact || ''),
     adviser_name: (learnerData.adviser_name || unpackedInput.adviser_name || '').trim(),
     teacher_id: learnerData.teacher_id || unpackedInput.teacher_id || null,
     cdc_name:
@@ -492,17 +484,9 @@ export async function recordRegisteredLearner(learnerData) {
     updated_at: new Date().toISOString(),
   };
 
-  // 1. Primary persistence: Save directly to Supabase `learners` table
+  // 1. Primary persistence: Save directly to Supabase `learners` table with clean columns (no `||META:`)
   try {
-    const packedContact = packLearnerContactMeta(record.parent_contact, {
-      approval_status: record.approval_status,
-      teacher_id: record.teacher_id,
-      adviser_name: record.adviser_name,
-      cdc_name: record.cdc_name,
-      child_age: record.child_age,
-      registration_code: record.registration_code,
-    });
-
+    const cleanPhone = packLearnerContactMeta(record.parent_contact);
     const isDateIso = /^\d{4}-\d{2}-\d{2}$/.test(String(record.birthdate || ''));
     const sbPayload = {
       full_name: record.full_name,
@@ -510,7 +494,12 @@ export async function recordRegisteredLearner(learnerData) {
       barangay: record.barangay || null,
       cdc_id: isValidUuid(record.cdc_id) ? record.cdc_id : null,
       parent_name: record.parent_name || null,
-      parent_contact: packedContact,
+      parent_contact: cleanPhone || null,
+      approval_status: record.approval_status,
+      teacher_id: isValidUuid(record.teacher_id) ? record.teacher_id : null,
+      adviser_name: record.adviser_name || null,
+      cdc_name: record.cdc_name || null,
+      registration_code: record.registration_code || null,
     };
 
     if (isValidUuid(record.id)) {
@@ -687,23 +676,19 @@ export async function updateParentApprovalStatus(learner, newStatus = 'approved'
   }
 
   // Legacy local fallback only when no normalized `students.id` exists
-  const updatedMeta = {
-    approval_status: newStatus,
-    teacher_id: unpacked.teacher_id || null,
-    adviser_name: unpacked.adviser_name || null,
-    cdc_name: unpacked.cdc_name || null,
-    child_age: unpacked.child_age || '3-4',
-    registration_code: unpacked.registration_code || null,
-  };
-  const packedContact = packLearnerContactMeta(unpacked.parent_contact, updatedMeta);
+  const cleanPhone = packLearnerContactMeta(unpacked.parent_contact);
   if (unpacked.full_name) {
     await supabase
       .from('learners')
-      .update({ parent_contact: packedContact })
+      .update({
+        parent_contact: cleanPhone || null,
+        approval_status: newStatus,
+      })
       .ilike('full_name', unpacked.full_name);
   }
   return recordRegisteredLearner({
     ...unpacked,
+    parent_contact: cleanPhone,
     approval_status: newStatus,
   });
 }
@@ -715,7 +700,7 @@ export async function updateParentApprovalStatus(learner, newStatus = 'approved'
 export async function createParentAccountByTeacher({
   parentName,
   childName,
-  childAge = '3-3.11',
+  birthdate = null,
   identifier,
   teacherId,
   teacherName,
@@ -740,7 +725,7 @@ export async function createParentAccountByTeacher({
       displayIdentifier: display,
       parentName: cleanParent,
       childName: cleanChild,
-      childAge,
+      birthdate: birthdate || null,
       barangay: barangay || null,
       cdcName: effectiveCdcName || null,
       cdcId: isValidUuid(cdcId) ? cdcId : null,
@@ -768,8 +753,7 @@ export async function createParentAccountByTeacher({
   const learnerRecord = await recordRegisteredLearner({
     id: createdUserId,
     full_name: cleanChild,
-    birthdate: formatLearnerAgeLabel(childAge),
-    child_age: childAge,
+    birthdate: birthdate || '',
     barangay,
     parent_name: cleanParent,
     parent_contact: display,
@@ -884,11 +868,13 @@ export async function getTeacherClassRoster({ teacherId, teacherName, barangay, 
       .select('id, full_name, phone_number, contact_number')
       .in('id', parentIds);
     (pRows || []).forEach((p) => {
-      const { contactNumber } = parseTeacherContactAndCode(p.contact_number);
+      const { contactNumber } = parseTeacherContactAndCode(
+        String(p.phone_number || p.contact_number || '').split('||META:')[0]
+      );
       parentMap.set(p.id, {
         id: p.id,
         full_name: cleanStudentName(p.full_name) || 'Parent/Guardian',
-        contact_number: p.phone_number || contactNumber || '',
+        contact_number: contactNumber || '',
       });
     });
   }
@@ -934,10 +920,11 @@ export async function getTeacherClassRoster({ teacherId, teacherName, barangay, 
       cdc_name: s.child_development_centers?.name || cdcName || '',
       class_id: activeEnr?.class_id || null,
       class_name: activeEnr?.classes?.name || '',
+      enrollment_status: activeEnr?.status || 'active',
       guardians,
       parent_id: primaryGuardian?.id || null,
       parent_name: guardians.map((g) => g.full_name).join(', '),
-      parent_contact: primaryGuardian?.contact_number || '',
+      parent_contact: packLearnerContactMeta(primaryGuardian?.contact_number || ''),
       teacher_id: strTeacherId,
       adviser_name: teacherName || '',
       approval_status: s.approval_status || 'pending',
@@ -1208,34 +1195,7 @@ async function upsertSingleAssessmentInSupabase(normRecord) {
     // Fallback below if `eccd_assessments` table is not yet created in Supabase
   }
 
-  // 2. Sync into `public.learners` row metadata if the learner already exists in `public.learners`
-  try {
-    const { data: existingLearnerRows } = await supabase
-      .from('learners')
-      .select('*')
-      .ilike('full_name', normRecord.child_name)
-      .limit(1);
-
-    if (Array.isArray(existingLearnerRows) && existingLearnerRows.length > 0) {
-      const row = existingLearnerRows[0];
-      const unpacked = unpackLearnerRow(row);
-      const updatedPackedContact = packLearnerContactMeta(unpacked.parent_contact, {
-        approval_status: unpacked.approval_status || 'approved',
-        teacher_id: unpacked.teacher_id || normRecord.teacher_id || null,
-        adviser_name: unpacked.adviser_name || normRecord.teacher_name || null,
-        cdc_name: unpacked.cdc_name || normRecord.cdc_name || null,
-        child_age: unpacked.child_age || (normRecord.level?.includes('2') ? '4-4.11' : '3-3.11'),
-        registration_code: unpacked.registration_code || null,
-        eccd_assessment: savedRecord,
-      });
-      await supabase
-        .from('learners')
-        .update({ parent_contact: updatedPackedContact })
-        .eq('id', row.id);
-    }
-  } catch {
-    // Ignore learners sync note
-  }
+  // 2. Legacy `public.learners` metadata no longer written with ||META: (stored cleanly in `eccd_assessments`)
 
   // 3. Cross-Device Sync Bridge via `public.materials` (`[ECCD_ASSESSMENT] <child_name>`)
   try {
