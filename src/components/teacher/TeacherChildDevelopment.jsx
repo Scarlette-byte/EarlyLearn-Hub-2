@@ -7,6 +7,7 @@ import {
   saveEccdAssessmentToSupabase,
   canTeacherManageLearnerAssessment,
 } from '../../lib/learnersService.js';
+import { computeChildAge, formatAgeLabel } from '../../lib/age.js';
 import TeacherReportSheet, {
   formatAgeInYears,
   getRatingBadgeClass,
@@ -211,6 +212,9 @@ export default function TeacherChildDevelopment({
 
     const normName = (learner.full_name || '').trim().toLowerCase();
     const existing = (learner.id && assessmentMap.get(String(learner.id))) || assessmentMap.get(normName);
+    const ageInfo = computeChildAge(learner.birthdate);
+    const ageYears = ageInfo.valid ? ageInfo.years : 3;
+    const derivedLevel = ageInfo.valid && ageInfo.years >= 4 ? 'Pre-K2' : 'Pre-K1';
 
     setEvaluatingLearner(learner);
     if (existing) {
@@ -218,8 +222,9 @@ export default function TeacherChildDevelopment({
         id: existing.id,
         child_id: learner.id,
         child_name: learner.full_name,
-        age: learner.age || learner.child_age || 3,
-        level: existing.level || (String(learner.child_age || '').includes('4') ? 'Pre-K2' : 'Pre-K1'),
+        age: ageYears,
+        age_label: formatAgeLabel(learner.birthdate),
+        level: existing.level || derivedLevel,
         date: existing.date || new Date().toISOString().split('T')[0],
         cognitive_status: existing.cognitive_status || 'Developing as Expected',
         physical_status: existing.physical_status || 'Developing as Expected',
@@ -234,8 +239,9 @@ export default function TeacherChildDevelopment({
         id: null,
         child_id: learner.id,
         child_name: learner.full_name,
-        age: learner.age || learner.child_age || 3,
-        level: String(learner.child_age || '').includes('4') ? 'Pre-K2' : 'Pre-K1',
+        age: ageYears,
+        age_label: formatAgeLabel(learner.birthdate),
+        level: derivedLevel,
         date: new Date().toISOString().split('T')[0],
         cognitive_status: 'Developing as Expected',
         physical_status: 'Developing as Expected',
