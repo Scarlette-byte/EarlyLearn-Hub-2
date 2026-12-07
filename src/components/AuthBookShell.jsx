@@ -166,7 +166,7 @@ export default function AuthBookShell({ mode = 'login' }) {
               </div>
               <div className="relative z-10 space-y-4">
                 <PineappleLogo size={48} showText />
-                <h1 className="font-baloo text-3xl font-extrabold leading-tight">Welcome Back</h1>
+                <h2 className="font-baloo text-3xl font-extrabold leading-tight">Welcome Back</h2>
                 <p className="text-sm text-white/80 leading-relaxed">
                   Sign in to access your Manolo Fortich MSWDO Early Childhood Care &amp; Development dashboard.
                 </p>
@@ -204,7 +204,7 @@ export default function AuthBookShell({ mode = 'login' }) {
               </div>
               <div className="relative z-10 space-y-4">
                 <PineappleLogo size={48} showText />
-                <h1 className="font-baloo text-3xl font-extrabold leading-tight">Join EarlyLearn Hub</h1>
+                <h2 className="font-baloo text-3xl font-extrabold leading-tight">Join EarlyLearn Hub</h2>
                 <p className="text-sm text-white/80 leading-relaxed">
                   Create your parent or teacher account for the Manolo Fortich MSWDO Early Childhood Care &amp; Development Portal.
                 </p>

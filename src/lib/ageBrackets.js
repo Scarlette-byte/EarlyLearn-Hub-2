@@ -25,8 +25,8 @@ export function computeAgeMonths(birthdate, referenceDate = new Date()) {
  *   - >= 60 months -> 'Kindergarten (5+ y/o)'
  * Falls back to `fallbackLevel` when `birthdate` is null/non-date.
  */
-export function computeAgeBracket(birthdate, fallbackLevel = '') {
-  const months = computeAgeMonths(birthdate);
+export function computeAgeBracket(birthdate, fallbackLevel = '', referenceDate = new Date()) {
+  const months = computeAgeMonths(birthdate, referenceDate);
   if (months !== null) {
     if (months < 36) return AGE_BRACKET_ITED;
     if (months <= 47) return AGE_BRACKET_PREK1;
@@ -43,8 +43,8 @@ export function computeAgeBracket(birthdate, fallbackLevel = '') {
   return AGE_BRACKET_PREK1;
 }
 
-export function computeAgeYears(birthdate, fallbackLevel = '') {
-  const months = computeAgeMonths(birthdate);
+export function computeAgeYears(birthdate, fallbackLevel = '', referenceDate = new Date()) {
+  const months = computeAgeMonths(birthdate, referenceDate);
   if (months !== null) return Math.floor(months / 12);
   const bracket = computeAgeBracket(null, fallbackLevel);
   if (bracket === AGE_BRACKET_ITED) return 2;

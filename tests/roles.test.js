@@ -23,9 +23,9 @@ describe('Role resolution & route matrix (server-trusted app_metadata)', () => {
   });
 
   it('maps each role to its canonical dashboard route', () => {
-    expect(getRoleDashboardPath(ROLE_ADMIN)).toBe('/admin-dashboard');
-    expect(getRoleDashboardPath(ROLE_TEACHER)).toBe('/teacher-dashboard');
-    expect(getRoleDashboardPath(ROLE_STUDENT)).toBe('/student-dashboard');
+    expect(getRoleDashboardPath(ROLE_ADMIN)).toBe('/admin/overview');
+    expect(getRoleDashboardPath(ROLE_TEACHER)).toBe('/teacher/overview');
+    expect(getRoleDashboardPath(ROLE_STUDENT)).toBe('/parent/home');
     expect(getRoleDashboardPath('superadmin')).toBe('/login');
     expect(getRoleDashboardPath(null)).toBe('/login');
   });

@@ -1,0 +1,986 @@
+{
+  "info": {
+    "name": "EarlyLearn Hub API & Security Suite",
+    "_postman_id": "earlylearn-hub-api-suite-v1",
+    "description": "End-to-end API, RLS, RPC, and Edge Function verification against an isolated TEST Supabase project only. Never run against production.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "admin_jwt", "value": "" },
+    { "key": "teacher1_jwt", "value": "" },
+    { "key": "teacher2_jwt", "value": "" },
+    { "key": "parent1_jwt", "value": "" },
+    { "key": "parent2_jwt", "value": "" },
+    { "key": "norole_jwt", "value": "" },
+    { "key": "test_guide_id", "value": "" },
+    { "key": "test_topic_id", "value": "" },
+    { "key": "test_skill1_id", "value": "" },
+    { "key": "test_skill2_id", "value": "" },
+    { "key": "test_assignment_id", "value": "" },
+    { "key": "pending_student_id", "value": "" },
+    { "key": "submission1_id", "value": "" },
+    { "key": "submission2_id", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Sign in Admin",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.test('Has access_token and admin role', () => {",
+                "  pm.expect(j.access_token).to.be.a('string').and.not.empty;",
+                "  pm.expect(j.user?.app_metadata?.role).to.eql('admin');",
+                "});",
+                "pm.collectionVariables.set('admin_jwt', j.access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{admin_email}}\",\"password\":\"{{admin_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Teacher 1",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.expect(j.user?.app_metadata?.role).to.eql('teacher');",
+                "pm.collectionVariables.set('teacher1_jwt', j.access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{teacher1_email}}\",\"password\":\"{{teacher1_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Teacher 2",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "pm.collectionVariables.set('teacher2_jwt', pm.response.json().access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{teacher2_email}}\",\"password\":\"{{teacher2_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Parent 1",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.expect(j.user?.app_metadata?.role).to.eql('student');",
+                "pm.collectionVariables.set('parent1_jwt', j.access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{parent1_email}}\",\"password\":\"{{parent1_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Parent 2",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "pm.collectionVariables.set('parent2_jwt', pm.response.json().access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{parent2_email}}\",\"password\":\"{{parent2_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Zero-Role User",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.expect(j.user?.app_metadata?.role).to.be.undefined;",
+                "pm.collectionVariables.set('norole_jwt', j.access_token);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{norole_email}}\",\"password\":\"{{norole_password}}\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "Sign in Invalid Password (Neutral Error)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 400 invalid_grant', () => pm.response.to.have.status(400));",
+                "const msg = String(pm.response.json().error_description || pm.response.json().msg || '').toLowerCase();",
+                "pm.expect(msg).to.include('invalid');"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{parent1_email}}\",\"password\":\"WrongPassword!999\"}" },
+            "url": { "raw": "{{supabase_url}}/auth/v1/token?grant_type=password", "host": ["{{supabase_url}}"], "path": ["auth", "v1", "token"], "query": [{ "key": "grant_type", "value": "password" }] }
+          }
+        },
+        {
+          "name": "complete_google_signup Rejects admin Role",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Rejected 400/403', () => pm.expect(pm.response.code).to.be.oneOf([400, 403]));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{norole_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"p_account_type\":\"admin\",\"p_full_name\":\"NEWMAN_TEST Evil\",\"p_privacy_accepted_at\":\"2026-12-04T00:00:00Z\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/complete_google_signup", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "complete_google_signup"] }
+          }
+        },
+        {
+          "name": "complete_google_signup Rejects Unknown Role",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Rejected 400/403', () => pm.expect(pm.response.code).to.be.oneOf([400, 403]));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{norole_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"p_account_type\":\"superadmin\",\"p_full_name\":\"NEWMAN_TEST Unknown\",\"p_privacy_accepted_at\":\"2026-12-04T00:00:00Z\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/complete_google_signup", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "complete_google_signup"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {
+          "name": "Create Curriculum Guide Without File",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Created 201', () => pm.response.to.have.status(201));",
+                "const rows = pm.response.json();",
+                "pm.expect(rows).to.be.an('array').with.lengthOf(1);",
+                "pm.expect(rows[0].file_path).to.be.null;",
+                "pm.collectionVariables.set('test_guide_id', rows[0].id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{admin_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Prefer", "value": "return=representation" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"title\":\"NEWMAN_TEST Guide No File\",\"level\":\"Pre-K1\",\"school_year\":\"2026-2027\",\"description\":\"Created without attachment\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/curricula", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "curricula"] }
+          }
+        },
+        {
+          "name": "Create Topic Inside Curriculum Guide",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Created 201', () => pm.response.to.have.status(201));",
+                "const rows = pm.response.json();",
+                "pm.collectionVariables.set('test_topic_id', rows[0].id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{admin_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Prefer", "value": "return=representation" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"curriculum_id\":\"{{test_guide_id}}\",\"quarter\":1,\"title\":\"NEWMAN_TEST Knowing My Name\",\"theme\":\"Self\",\"week_label\":\"Week 1\",\"sort_order\":1}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/topics", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "topics"] }
+          }
+        },
+        {
+          "name": "Add 2 Skills to Topic",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Created 201', () => pm.response.to.have.status(201));",
+                "const rows = pm.response.json();",
+                "pm.expect(rows).to.have.lengthOf(2);",
+                "pm.collectionVariables.set('test_skill1_id', rows[0].id);",
+                "pm.collectionVariables.set('test_skill2_id', rows[1].id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{admin_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Prefer", "value": "return=representation" }
+            ],
+            "body": { "mode": "raw", "raw": "[{\"topic_id\":\"{{test_topic_id}}\",\"title\":\"Says own name\",\"sort_order\":1},{\"topic_id\":\"{{test_topic_id}}\",\"title\":\"Recognizes name tag\",\"sort_order\":2}]" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/topic_skills", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "topic_skills"] }
+          }
+        },
+        {
+          "name": "Assign Guide to Teacher 1",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Created 201', () => pm.response.to.have.status(201));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{admin_jwt}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"curriculum_id\":\"{{test_guide_id}}\",\"teacher_id\":\"{{teacher1_id}}\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/curriculum_guide_assignments", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "curriculum_guide_assignments"] }
+          }
+        },
+        {
+          "name": "Enrollment Query Returns Children Only",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const rows = pm.response.json();",
+                "pm.expect(rows).to.be.an('array').and.not.empty;",
+                "rows.forEach(r => {",
+                "  pm.expect(r.first_name).to.be.a('string');",
+                "  pm.expect(r).to.not.have.property('role');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{admin_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/students?select=id,first_name,last_name,birthdate,approval_status&first_name=like.NEWMAN_TEST%25", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "students"], "query": [{ "key": "select", "value": "id,first_name,last_name,birthdate,approval_status" }, { "key": "first_name", "value": "like.NEWMAN_TEST%25" }] }
+          }
+        },
+        {
+          "name": "Admin Progress Summary RPC",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.expect(j).to.have.property('checked_count');"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{admin_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/get_admin_progress_summary", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "get_admin_progress_summary"] }
+          }
+        },
+        {
+          "name": "Edge Function: send-notification-emails self_check (Admin JWT)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200 ok', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().ok).to.eql(true);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{admin_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"action\":\"self_check\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/send-notification-emails", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "send-notification-emails"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Teacher",
+      "item": [
+        {
+          "name": "Teacher 1 Reads Assigned Guide (Read-Only)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200 with assigned guide', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json()).to.have.lengthOf(1);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/curricula?id=eq.{{test_guide_id}}&select=id,title,file_path", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "curricula"], "query": [{ "key": "id", "value": "eq.{{test_guide_id}}" }, { "key": "select", "value": "id,title,file_path" }] }
+          }
+        },
+        {
+          "name": "Teacher 1 Assigns Topic to Own Class",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status 200 assignment created', () => pm.response.to.have.status(200));",
+                "const j = pm.response.json();",
+                "pm.expect(j.id).to.be.a('string');",
+                "pm.collectionVariables.set('test_assignment_id', j.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_topic_id\":\"{{test_topic_id}}\",\"p_class_id\":\"{{class1_id}}\",\"p_title\":\"NEWMAN_TEST Week 1 Name Activity\",\"p_instructions\":\"Practice saying your name\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/assign_topic_to_class", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "assign_topic_to_class"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Posts Class Announcement",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Created 201', () => pm.response.to.have.status(201));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"cdc_id\":\"{{cdc_id}}\",\"class_id\":\"{{class1_id}}\",\"author_id\":\"{{teacher1_id}}\",\"target_type\":\"class\",\"title\":\"NEWMAN_TEST Class Announcement\",\"body\":\"Class-wide notice\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/announcements", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "announcements"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Posts Personal Student-Targeted Announcement",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Created 201', () => pm.response.to.have.status(201));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"cdc_id\":\"{{cdc_id}}\",\"class_id\":\"{{class1_id}}\",\"author_id\":\"{{teacher1_id}}\",\"target_type\":\"student\",\"target_student_id\":\"{{student1_id}}\",\"title\":\"NEWMAN_TEST Personal ChildOne\",\"body\":\"Private update for ChildOne\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/announcements", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "announcements"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Parent",
+      "item": [
+        {
+          "name": "Verify Valid Teacher Registration Code",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Valid code returns valid=true', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const rows = pm.response.json();",
+                "  pm.expect(rows[0].valid).to.eql(true);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_code\":\"{{teacher1_code}}\",\"p_client_key\":\"newman-valid\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/verify_teacher_registration_code", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "verify_teacher_registration_code"] }
+          }
+        },
+        {
+          "name": "Verify Invalid & Disabled Teacher Code",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Disabled code returns valid=false', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json()[0].valid).to.eql(false);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_code\":\"{{teacher_off_code}}\",\"p_client_key\":\"newman-disabled\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/verify_teacher_registration_code", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "verify_teacher_registration_code"] }
+          }
+        },
+        {
+          "name": "Parent 1 Creates Pending Child Link Request",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Link request created 200', () => pm.response.to.have.status(200));",
+                "const rows = pm.response.json();",
+                "pm.expect(rows).to.be.an('array').with.lengthOf(1);",
+                "pm.collectionVariables.set('pending_student_id', rows[0].student_id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_registration_code\":\"{{teacher1_code}}\",\"p_children\":[{\"full_name\":\"NEWMAN_TEST PendingKid\",\"birthdate\":\"2022-04-10\"}]}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/link_parent_children_with_code", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "link_parent_children_with_code"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Lists Pending Child Link Requests",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Teacher 1 sees pending child', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const ids = pm.response.json().map(s => s.id);",
+                "  pm.expect(ids).to.include(pm.collectionVariables.get('pending_student_id'));",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/students?approval_status=eq.pending&select=id,first_name", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "students"], "query": [{ "key": "approval_status", "value": "eq.pending" }, { "key": "select", "value": "id,first_name" }] }
+          }
+        },
+        {
+          "name": "Wrong Teacher Cannot Confirm Pending Child",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Wrong teacher denied 400/403', () => pm.expect(pm.response.code).to.be.oneOf([400, 403]));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher2_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_student_id\":\"{{pending_student_id}}\",\"p_decision\":\"approved\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/teacher_review_child_link", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "teacher_review_child_link"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Confirms Pending Child Link",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Approved 200', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().approval_status).to.eql('approved');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_student_id\":\"{{pending_student_id}}\",\"p_decision\":\"approved\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/teacher_review_child_link", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "teacher_review_child_link"] }
+          }
+        },
+        {
+          "name": "Parent 1 Submits Activity (Attempt 1)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Submitted 200', () => pm.response.to.have.status(200));",
+                "const sub = pm.response.json();",
+                "pm.expect(sub.status).to.eql('submitted');",
+                "pm.collectionVariables.set('submission1_id', sub.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_assignment_id\":\"{{test_assignment_id}}\",\"p_student_id\":\"{{student1_id}}\",\"p_notes\":\"NEWMAN_TEST first attempt note\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/submit_child_activity", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "submit_child_activity"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Requests Redo",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Redo requested 200', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().status).to.eql('redo_requested');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_submission_id\":\"{{submission1_id}}\",\"p_reason\":\"Please attach clearer output\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/ask_submission_redo", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "ask_submission_redo"] }
+          }
+        },
+        {
+          "name": "Parent 1 Resubmits After Redo (Attempt 2)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Resubmitted attempt 2', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const sub = pm.response.json();",
+                "  pm.expect(sub.attempt_number).to.eql(2);",
+                "  pm.collectionVariables.set('submission2_id', sub.id);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_assignment_id\":\"{{test_assignment_id}}\",\"p_student_id\":\"{{student1_id}}\",\"p_notes\":\"NEWMAN_TEST second attempt note\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/submit_child_activity", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "submit_child_activity"] }
+          }
+        },
+        {
+          "name": "Teacher 1 Checks & Rates Skills Mastered (Awards Badges)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Checked 200', () => {",
+                "  pm.response.to.have.status(200);",
+                "  pm.expect(pm.response.json().status).to.eql('checked');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_submission_id\":\"{{submission2_id}}\",\"p_ratings\":[{\"skill_id\":\"{{test_skill1_id}}\",\"level\":\"mastered\"},{\"skill_id\":\"{{test_skill2_id}}\",\"level\":\"mastered\"}],\"p_comment\":\"Excellent mastery!\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/review_submission_and_rate", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "review_submission_and_rate"] }
+          }
+        },
+        {
+          "name": "Parent 1 Fetches Progress & Server Badges",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Progress includes server-awarded badges', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const j = pm.response.json();",
+                "  pm.expect(j.badges).to.be.an('array').and.not.empty;",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_student_id\":\"{{student1_id}}\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/get_child_progress_overview", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "get_child_progress_overview"] }
+          }
+        },
+        {
+          "name": "Parent 1 Sees Targeted Personal Announcement",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Parent 1 sees personal post', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const titles = pm.response.json().map(a => a.title);",
+                "  pm.expect(titles).to.include('NEWMAN_TEST Personal ChildOne');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/announcements?title=like.NEWMAN_TEST%25&select=id,title,target_type", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "announcements"], "query": [{ "key": "title", "value": "like.NEWMAN_TEST%25" }, { "key": "select", "value": "id,title,target_type" }] }
+          }
+        },
+        {
+          "name": "Parent 2 (Same Class) Cannot See Parent 1 Personal Announcement",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Parent 2 excluded from ChildOne personal post', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const titles = pm.response.json().map(a => a.title);",
+                "  pm.expect(titles).to.include('NEWMAN_TEST Class Announcement');",
+                "  pm.expect(titles).to.not.include('NEWMAN_TEST Personal ChildOne');",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent2_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/announcements?title=like.NEWMAN_TEST%25&select=id,title,target_type", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "announcements"], "query": [{ "key": "title", "value": "like.NEWMAN_TEST%25" }, { "key": "select", "value": "id,title,target_type" }] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cross-role denial",
+      "item": [
+        {
+          "name": "Teacher Cannot Create/Edit Curricula",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Denied 401/403', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"title\":\"NEWMAN_TEST Illegal Teacher Guide\",\"level\":\"Pre-K1\",\"school_year\":\"2026-2027\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/curricula", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "curricula"] }
+          }
+        },
+        {
+          "name": "Parent Cannot Insert Skill Ratings",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Denied 401/403', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"submission_id\":\"{{submission2_id}}\",\"student_id\":\"{{student1_id}}\",\"topic_id\":\"{{test_topic_id}}\",\"skill_id\":\"{{test_skill1_id}}\",\"level\":\"mastered\",\"rated_by\":\"{{parent1_id}}\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/topic_skill_ratings", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "topic_skill_ratings"] }
+          }
+        },
+        {
+          "name": "Parent Cannot Insert Badges",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Denied 401/403', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"student_id\":\"{{student1_id}}\",\"badge_code\":\"fake_client_badge\",\"title\":\"Fake Badge\",\"description\":\"Should be blocked by RLS\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/student_badges", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "student_badges"] }
+          }
+        },
+        {
+          "name": "email_outbox Not Readable by Parent or Teacher",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Parent gets 401/403 or empty array', () => {",
+                "  if (pm.response.code === 200) pm.expect(pm.response.json()).to.be.an('array').that.is.empty;",
+                "  else pm.expect(pm.response.code).to.be.oneOf([401, 403]);",
+                "});"
+              ]
+            }
+          }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }],
+            "url": { "raw": "{{supabase_url}}/rest/v1/email_outbox?select=id", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "email_outbox"], "query": [{ "key": "select", "value": "id" }] }
+          }
+        },
+        {
+          "name": "Edge Function create-parent Rejects Parent JWT (403)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 403', () => pm.response.to.have.status(403));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/create-parent", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "create-parent"] }
+          }
+        },
+        {
+          "name": "Edge Function admin-reset-password Rejects Parent JWT (403)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 403', () => pm.response.to.have.status(403));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"userId\":\"{{teacher1_id}}\",\"reason\":\"Unauthorized attempt\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/admin-reset-password", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "admin-reset-password"] }
+          }
+        },
+        {
+          "name": "Edge Function admin-account-action Rejects Missing JWT (401)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 401', () => pm.response.to.have.status(401));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"targetUserId\":\"{{teacher1_id}}\",\"action\":\"deactivate\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/admin-account-action", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "admin-account-action"] }
+          }
+        },
+        {
+          "name": "Edge Function admin-invite Issue Rejects Teacher JWT (403)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 403', () => pm.response.to.have.status(403));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{teacher1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"action\":\"issue\",\"email\":\"evil@earlylearn.test\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/admin-invite", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "admin-invite"] }
+          }
+        },
+        {
+          "name": "Edge Function delete-teacher Rejects Missing JWT (401)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 401', () => pm.response.to.have.status(401));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/delete-teacher", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "delete-teacher"] }
+          }
+        },
+        {
+          "name": "Edge Function teacher-approval Rejects Parent JWT (403)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 403', () => pm.response.to.have.status(403));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/teacher-approval", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "teacher-approval"] }
+          }
+        },
+        {
+          "name": "Edge Function complete-password-change Rejects Missing JWT (401)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 401', () => pm.response.to.have.status(401));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/complete-password-change", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "complete-password-change"] }
+          }
+        },
+        {
+          "name": "Edge Function notification-email-preferences Rejects Missing JWT on set_email (401)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 401', () => pm.response.to.have.status(401));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"action\":\"set_email\",\"email\":\"test@example.com\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/notification-email-preferences", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "notification-email-preferences"] }
+          }
+        },
+        {
+          "name": "Edge Function send-notification-emails Rejects Invalid Secret / Parent (401/403)",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 401 or 403', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "apikey", "value": "{{anon_key}}" },
+              { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" },
+              { "key": "x-webhook-secret", "value": "wrong-secret" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/send-notification-emails", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "send-notification-emails"] }
+          }
+        },
+        {
+          "name": "Edge Function brevo-webhook Rejects Invalid Secret",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Rejects 401 or 500 unconfigured', () => pm.expect(pm.response.code).to.be.oneOf([401, 500]));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "x-brevo-secret", "value": "wrong-secret" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"event\":\"hard_bounce\",\"email\":\"nobody@earlylearn.test\"}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/brevo-webhook", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "brevo-webhook"] }
+          }
+        },
+        {
+          "name": "Edge Function create-admin Returns 410 Gone",
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": ["pm.test('Status 410 Gone', () => pm.response.to.have.status(410));"] }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{admin_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": { "raw": "{{supabase_url}}/functions/v1/create-admin", "host": ["{{supabase_url}}"], "path": ["functions", "v1", "create-admin"] }
+          }
+        },
+        {
+          "name": "Rate Limit on verify_teacher_registration_code",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const key = 'newman-rl-' + Date.now();",
+                "const url = pm.environment.get('supabase_url') + '/rest/v1/rpc/verify_teacher_registration_code';",
+                "const headers = { 'apikey': pm.environment.get('anon_key'), 'Authorization': 'Bearer ' + pm.collectionVariables.get('parent1_jwt'), 'Content-Type': 'application/json' };",
+                "let attempts = 0;",
+                "function fireNext() {",
+                "  attempts += 1;",
+                "  pm.sendRequest({ url, method: 'POST', header: headers, body: { mode: 'raw', raw: JSON.stringify({ p_code: 'BAD-CODE', p_client_key: key }) } }, (err, res) => {",
+                "    if (err) { pm.expect.fail(err.message); return; }",
+                "    const reason = (res.json() && res.json()[0] && res.json()[0].reason) || '';",
+                "    if (attempts < 16) {",
+                "      fireNext();",
+                "    } else {",
+                "      pm.test('16th call hits rate_limited', () => pm.expect(reason).to.eql('rate_limited'));",
+                "    }",
+                "  });",
+                "}",
+                "fireNext();"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "apikey", "value": "{{anon_key}}" }, { "key": "Authorization", "value": "Bearer {{parent1_jwt}}" }, { "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"p_code\":\"{{teacher1_code}}\",\"p_client_key\":\"newman-rl-warmup\"}" },
+            "url": { "raw": "{{supabase_url}}/rest/v1/rpc/verify_teacher_registration_code", "host": ["{{supabase_url}}"], "path": ["rest", "v1", "rpc", "verify_teacher_registration_code"] }
+          }
+        }
+      ]
+    }
+  ]
+}

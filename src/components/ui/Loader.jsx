@@ -27,6 +27,23 @@ function DotsFallback({ size = 'md', animated = true }) {
   );
 }
 
+function decodeDataUriToArrayBuffer(dataUri) {
+  const commaIdx = dataUri.indexOf(',');
+  if (commaIdx === -1) return null;
+  const meta = dataUri.slice(0, commaIdx);
+  const payload = dataUri.slice(commaIdx + 1);
+  if (!meta.includes(';base64')) {
+    const text = decodeURIComponent(payload);
+    return new TextEncoder().encode(text).buffer;
+  }
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 /**
  * Shared DotLottie Loader (.lottie).
  * Lazy-loads @lottiefiles/dotlottie-react and src/assets/lottie/loader.lottie.
@@ -35,6 +52,7 @@ function DotsFallback({ size = 'md', animated = true }) {
 export default function Loader({ size = 'md', label, className = '' }) {
   const [DotLottieComp, setDotLottieComp] = useState(null);
   const [lottieSrc, setLottieSrc] = useState(null);
+  const [lottieData, setLottieData] = useState(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const playerRef = useRef(null);
 
@@ -56,7 +74,15 @@ export default function Loader({ size = 'md', label, className = '' }) {
         }
         const Comp = mod.DotLottieReact || mod.default?.DotLottieReact || mod.default;
         if (Comp) setDotLottieComp(() => Comp);
-        setLottieSrc(urlMod.default || urlMod);
+        const resolvedUrl = urlMod.default || urlMod;
+        if (typeof resolvedUrl === 'string' && resolvedUrl.startsWith('data:')) {
+          const buf = decodeDataUriToArrayBuffer(resolvedUrl);
+          if (buf) {
+            setLottieData(buf);
+            return;
+          }
+        }
+        setLottieSrc(resolvedUrl);
       })
       .catch(() => {});
 
@@ -100,11 +126,12 @@ export default function Loader({ size = 'md', label, className = '' }) {
       <div className={`relative overflow-hidden flex items-center justify-center ${SIZE_MAP[size] || SIZE_MAP.md}`}>
         {reducedMotion ? (
           <DotsFallback size={size} animated={false} />
-        ) : !DotLottieComp || !lottieSrc ? (
+        ) : !DotLottieComp || (!lottieSrc && !lottieData) ? (
           <DotsFallback size={size} animated />
         ) : (
           <DotLottieComp
-            src={lottieSrc}
+            src={lottieData ? undefined : lottieSrc}
+            data={lottieData || undefined}
             loop
             autoplay
             layout={{ fit: 'cover', align: [0.5, 0.5] }}

@@ -139,13 +139,32 @@ export async function getMediaBlobFromIndexedDB() {
 }
 
 /**
+ * Validates non-storage URLs so unsafe schemes (e.g., `javascript:`, `vbscript:`, `data:text/html`)
+ * are never rendered inside `<iframe>` previews or opened via links.
+ */
+export function isSafeMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('storage://')) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (/^blob:https?:\/\//i.test(trimmed)) return true;
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  if (/^data:(image\/(png|jpe?g|gif|webp)|application\/pdf|audio\/[a-z0-9.+-]+|video\/(mp4|webm|quicktime));base64,/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Resolves a `storage://<bucket>/<path>` reference to a fresh signed URL,
- * or returns external/blob URLs as-is.
+ * or returns validated external/blob URLs as-is.
  */
 export async function resolveViewableMediaUrl(rawUrl, _fallbackFileName = '', _fallbackTitle = '') {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
-  if (rawUrl.startsWith('storage://')) {
-    const withoutScheme = rawUrl.slice('storage://'.length);
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('storage://')) {
+    const withoutScheme = trimmed.slice('storage://'.length);
     const slashIdx = withoutScheme.indexOf('/');
     if (slashIdx === -1) return '';
     const bucket = withoutScheme.slice(0, slashIdx);
@@ -156,5 +175,5 @@ export async function resolveViewableMediaUrl(rawUrl, _fallbackFileName = '', _f
     if (error || !data?.signedUrl) return '';
     return data.signedUrl;
   }
-  return rawUrl;
+  return isSafeMediaUrl(trimmed) ? trimmed : '';
 }

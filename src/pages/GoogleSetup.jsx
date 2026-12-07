@@ -79,18 +79,30 @@ export default function GoogleSetup() {
           setPrivacyAccepted(true);
         }
       }
+    }).catch(() => {
+      navigate('/login', { replace: true });
     });
   }, [navigate]);
 
   useEffect(() => {
     if (accountType !== 'teacher' || cdcs.length > 0) return;
+    let active = true;
     setLoadingCdcs(true);
-    supabase
-      .rpc('list_public_cdcs')
-      .then(({ data }) => {
-        if (Array.isArray(data)) setCdcs(data);
-      })
-      .finally(() => setLoadingCdcs(false));
+    (async () => {
+      try {
+        const { data, error } = await supabase.rpc('list_public_cdcs');
+        if (!error && active && Array.isArray(data)) {
+          setCdcs(data);
+        }
+      } catch {
+        // Non-blocking fallback when offline
+      } finally {
+        if (active) setLoadingCdcs(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [accountType, cdcs.length]);
 
   async function handleSubmit(e) {

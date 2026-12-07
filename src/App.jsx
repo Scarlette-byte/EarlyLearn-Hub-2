@@ -2,9 +2,6 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient.js';
-import Login from './pages/Login.jsx';
-import SignUp from './pages/SignUp.jsx';
-import TeacherSignUp from './pages/TeacherSignUp.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import EmailAction from './pages/EmailAction.jsx';
 import PrivacyNotice from './pages/PrivacyNotice.jsx';
@@ -54,6 +51,8 @@ function NotFoundRedirect() {
       } else {
         setTarget('/login');
       }
+    }).catch(() => {
+      if (active) setTarget('/login');
     });
     return () => {
       active = false;

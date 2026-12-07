@@ -476,9 +476,15 @@ CREATE TRIGGER trg_notify_announcement_created
 -- 3. Safe Idempotent Data Migration: Split `||META:` & `||CODE:` into Structured Columns + Backups
 -- ============================================================
 ALTER TABLE public.teachers
+  ADD COLUMN IF NOT EXISTS full_name text,
+  ADD COLUMN IF NOT EXISTS email text,
+  ADD COLUMN IF NOT EXISTS barangay text,
+  ADD COLUMN IF NOT EXISTS contact_number text,
   ADD COLUMN IF NOT EXISTS legacy_contact_backup text;
 
 ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS contact_number text,
+  ADD COLUMN IF NOT EXISTS phone_number text,
   ADD COLUMN IF NOT EXISTS legacy_contact_backup text;
 
 DO $$
