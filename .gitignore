@@ -4,9 +4,16 @@ dist
 .env.local
 *.log
 supabase/.temp
+supabase/.local-workdir/
 
-# E2E / Playwright
+# E2E / API / Newman / Local Supabase
 .env.test
+.env.test.local
+supabase/.env
+supabase/.env.local
 playwright-report/
 test-results/
 .auth/
+tests/api/reports/
+tests/api/newman.env.json
+tests/api/*.local.postman_environment.json
