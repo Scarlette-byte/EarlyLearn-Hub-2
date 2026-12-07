@@ -32,7 +32,6 @@ import {
   updateParentApprovalStatus,
   createParentAccountByTeacher,
   parseTeacherContactAndCode,
-  packTeacherContactAndCode,
 } from '../lib/learnersService.js';
 import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
 import {
@@ -2757,7 +2756,7 @@ const handleFileSelected = async (file) => {
         cdc_id: loadedCdcId || null,
         cdc_name: loadedCdcName,
         contact_number: cleanLoadedContact,
-        packed_contact: packTeacherContactAndCode(cleanLoadedContact, loadedRegCode || teacherRegCode),
+        packed_contact: cleanLoadedContact,
         registration_code: loadedRegCode || teacherRegCode,
         bio: loadedBio,
       });
@@ -2787,7 +2786,7 @@ const handleFileSelected = async (file) => {
     setProfileMsg({ text: '', type: '' });
 
     const cleanContact = parseTeacherContactAndCode(myContact).contactNumber;
-    const packedContact = packTeacherContactAndCode(cleanContact, teacherRegCode);
+    const packedContact = cleanContact;
 
     const matchedBaseline =
       baselineTeacherRef.current ||
