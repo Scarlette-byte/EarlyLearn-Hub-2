@@ -70,6 +70,7 @@ export default function StudentDashboard({ profile }) {
   const [studentSummaryLoading, setStudentSummaryLoading] = useState(true);
   const [linkedChildren, setLinkedChildren] = useState([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
+  const hasLoadedChildrenRef = useRef(false);
   const [birthdateModalChild, setBirthdateModalChild] = useState(null);
   const [birthdateDraft, setBirthdateDraft] = useState('');
   const [birthdateSaving, setBirthdateSaving] = useState(false);
@@ -78,15 +79,21 @@ export default function StudentDashboard({ profile }) {
   const refreshChildren = useCallback(async () => {
     if (!currentUserId || currentUserId === 'demo-student') {
       setLinkedChildren([]);
+      hasLoadedChildrenRef.current = true;
       setChildrenLoading(false);
       return;
     }
-    setChildrenLoading(true);
+    if (!hasLoadedChildrenRef.current) {
+      setChildrenLoading(true);
+    }
     try {
       const rows = await fetchLinkedChildrenForParent(currentUserId);
       setLinkedChildren(rows);
+      hasLoadedChildrenRef.current = true;
     } catch {
-      setLinkedChildren([]);
+      if (!hasLoadedChildrenRef.current) {
+        setLinkedChildren([]);
+      }
     } finally {
       setChildrenLoading(false);
     }
@@ -189,17 +196,22 @@ export default function StudentDashboard({ profile }) {
   const [childProgressOverview, setChildProgressOverview] = useState(null);
   const [childProgressLoading, setChildProgressLoading] = useState(false);
   const [childProgressError, setChildProgressError] = useState('');
+  const loadedProgressChildIdRef = useRef(null);
 
   const loadCurriculumFlowForChild = useCallback(async () => {
     const childId = selectedChild?.id;
     if (!childId || selectedChild?.approval_status !== 'approved') {
+      loadedProgressChildIdRef.current = null;
       setAssignedActivities([]);
       setChildProgressOverview(null);
       setChildProgressError('');
       return;
     }
-    setAssignedActivitiesLoading(true);
-    setChildProgressLoading(true);
+    const isInitialForChild = loadedProgressChildIdRef.current !== childId;
+    if (isInitialForChild) {
+      setAssignedActivitiesLoading(true);
+      setChildProgressLoading(true);
+    }
     setChildProgressError('');
     try {
       const [asgs, ov] = await Promise.all([
@@ -208,6 +220,7 @@ export default function StudentDashboard({ profile }) {
       ]);
       setAssignedActivities(asgs || []);
       setChildProgressOverview(ov || null);
+      loadedProgressChildIdRef.current = childId;
     } catch (err) {
       setChildProgressError(err.message || 'Could not load child learning progress.');
     } finally {
