@@ -2,9 +2,8 @@ import { createClient } from '@supabase/supabase-js';
 
 // ============================================================
 // Same Supabase project used across the whole app.
-// Values are read from environment variables (see .env.example).
-// Falls back to the values that were hard-coded in the original
-// static HTML pages, so the app keeps working out of the box.
+// Values are read strictly from Vite environment variables
+// (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`; see `.env.example`).
 // ============================================================
 export const SUPABASE_URL =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
