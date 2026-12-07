@@ -447,7 +447,7 @@ export default function MswdOverview({
             <h2 className="font-baloo text-base font-extrabold text-[#1E3F2B] m-0">
               Municipal Curriculum Progress Overview
             </h2>
-            <p className="text-xs text-dash-muted m-0">
+            <p className="text-xs text-ui-ink-secondary m-0">
               Read-only summary of parent submissions, teacher checking status, and average child topic mastery across Child Development Centers.
             </p>
           </div>
