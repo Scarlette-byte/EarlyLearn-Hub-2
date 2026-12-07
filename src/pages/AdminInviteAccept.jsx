@@ -37,6 +37,8 @@ export default function AdminInviteAccept() {
       if (isGoogle) {
         setSignedInWithGoogle(true);
       }
+    }).catch(() => {
+      // Ignore session read error on public invite page
     });
     return () => {
       active = false;
