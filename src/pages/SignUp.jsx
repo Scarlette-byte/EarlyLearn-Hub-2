@@ -263,7 +263,7 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
   const formPanel = (
     <div className={`${embedded ? 'min-h-[560px]' : 'lg:col-span-7'} p-6 sm:p-8 lg:p-10 bg-ui-surface flex flex-col justify-center`}>
           <div className="mb-5">
-            <h2 className="font-baloo text-2xl font-black text-ui-ink">Create Account</h2>
+            <h1 className="font-baloo text-2xl font-black text-ui-ink">Create Account</h1>
             <p className="text-xs text-ui-muted mt-0.5">Sign up to access EarlyLearn Hub</p>
           </div>
 
