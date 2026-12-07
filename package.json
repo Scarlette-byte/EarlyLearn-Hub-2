@@ -8,6 +8,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:watch": "vitest",
+    "test:seed": "node tests/api/seed.js",
+    "test:cleanup": "node tests/api/cleanup.js",
+    "test:api": "node tests/api/run-api.js",
+    "test:all": "npm test && npm run test:seed && npm run test:api && npm run test:cleanup",
+    "test:local:env": "node tests/api/setup-local.js",
+    "test:local": "npm run test:local:env && npm run test:all",
     "check:palette": "node scripts/check-palette.mjs"
   },
   "dependencies": {
@@ -26,6 +33,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
+    "newman": "^6.2.3",
     "postcss": "^8.4.40",
     "supabase": "^2.116.0",
     "tailwindcss": "^3.4.7",
