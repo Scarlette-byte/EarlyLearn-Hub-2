@@ -6,18 +6,10 @@
 
 import { computeAgeBracket } from './ageBrackets.js';
 import { formatAgeLabel, formatBirthdateDisplay } from './age.js';
+import { filterDistinctRegisteredChildren } from './learnersService.js';
 
 function dedupeChildrenOnly(learners = []) {
-  const byId = new Map();
-  (learners || []).forEach((l) => {
-    if (!l) return;
-    if (l.approval_status === 'rejected') return;
-    if (l.role === 'student' && !l.first_name && !l.birthdate) return;
-    const key = String(l.student_id || l.id || '').trim();
-    if (!key || byId.has(key)) return;
-    byId.set(key, l);
-  });
-  return Array.from(byId.values());
+  return filterDistinctRegisteredChildren(learners);
 }
 
 export const REPORT_REGISTRY = [
