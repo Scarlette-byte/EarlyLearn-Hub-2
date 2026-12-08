@@ -56,6 +56,21 @@ def health():
     return {"status": "ok"}
 
 
+def _filter_valid_learners(learners: list[dict], teachers: list[dict] | None = None) -> list[dict]:
+    teacher_ids = {str(t.get("id")) for t in (teachers or []) if t.get("id")}
+    seen: set[str] = set()
+    result: list[dict] = []
+    for s in learners:
+        sid = str(s.get("id") or "").strip()
+        if not sid or sid in seen or sid in teacher_ids:
+            continue
+        if str(s.get("approval_status") or "").lower() == "rejected":
+            continue
+        seen.add(sid)
+        result.append(s)
+    return result
+
+
 @app.get("/reports/cdc-monitoring")
 async def export_cdc_monitoring(
     request: Request,
@@ -67,7 +82,9 @@ async def export_cdc_monitoring(
 ):
     check_rate_limit(request)
     cdcs = await fetch_supabase_rows("child_development_centers", auth["token"])
-    learners = await fetch_supabase_rows("students", auth["token"])
+    raw_learners = await fetch_supabase_rows("students", auth["token"])
+    teachers = await fetch_supabase_rows("teachers", auth["token"], {"select": "id"})
+    learners = _filter_valid_learners(raw_learners, teachers)
 
     selected_cdc = next(
         (c for c in cdcs if (cdc_id and str(c.get("id")) == cdc_id) or (barangay and str(c.get("barangay", "")).lower() == barangay.lower())),
@@ -126,7 +143,9 @@ async def export_nutritional_status(
     auth: dict = Depends(verify_supabase_jwt),
 ):
     check_rate_limit(request)
-    learners = await fetch_supabase_rows("students", auth["token"])
+    raw_learners = await fetch_supabase_rows("students", auth["token"])
+    teachers = await fetch_supabase_rows("teachers", auth["token"], {"select": "id"})
+    learners = _filter_valid_learners(raw_learners, teachers)
     filtered = [
         s for s in learners
         if (not cdc_id or str(s.get("cdc_id") or "") == cdc_id)
@@ -159,7 +178,9 @@ async def export_community_mapping(
     auth: dict = Depends(verify_supabase_jwt),
 ):
     check_rate_limit(request)
-    learners = await fetch_supabase_rows("students", auth["token"])
+    raw_learners = await fetch_supabase_rows("students", auth["token"])
+    teachers = await fetch_supabase_rows("teachers", auth["token"], {"select": "id"})
+    learners = _filter_valid_learners(raw_learners, teachers)
     target = next((s for s in learners if learner_id and str(s.get("id")) == learner_id), learners[0] if learners else {})
     docx_bytes = generate_community_mapping_docx(
         {

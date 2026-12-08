@@ -29,6 +29,41 @@ export function isPlaceholderStudentName(rawName) {
   return !cleanStudentName(rawName);
 }
 
+const NON_LEARNER_ROLES = new Set(['teacher', 'admin', 'superadmin']);
+
+/**
+ * Returns true only for distinct non-rejected child learner records.
+ * Excludes teachers, admins, placeholder names, and any IDs in `excludedUserIds`.
+ */
+export function isEligibleRegisteredChild(row, excludedUserIds = null) {
+  if (!row) return false;
+  const id = String(row.student_id || row.id || '').trim();
+  if (!id) return false;
+  if (excludedUserIds && excludedUserIds.has(id)) return false;
+  if (row.role && NON_LEARNER_ROLES.has(String(row.role).toLowerCase().trim())) return false;
+  if (row.approval_status === 'rejected') return false;
+  const rawName =
+    row.full_name ||
+    [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ');
+  return !isPlaceholderStudentName(rawName);
+}
+
+/**
+ * Deduplicates learner rows strictly by child `student_id || id`,
+ * keeping only eligible non-rejected child learner records.
+ */
+export function filterDistinctRegisteredChildren(rows = [], excludedUserIds = null) {
+  const byId = new Map();
+  (rows || []).forEach((row) => {
+    if (!isEligibleRegisteredChild(row, excludedUserIds)) return;
+    const key = String(row.student_id || row.id).trim();
+    if (!byId.has(key)) {
+      byId.set(key, row);
+    }
+  });
+  return Array.from(byId.values());
+}
+
 /**
  * Extracts clean contact number and optional embedded registration code from a teacher's contact_number field.
  * Format supported: "09268900411 ||CODE:ELH-DALIRIG-327F"
@@ -879,15 +914,18 @@ export async function getTeacherClassRoster({ teacherId, teacherName, barangay, 
     });
   }
 
+  const excludedTeacherIds = new Set([strTeacherId]);
   const dedupedByStudentId = new Map();
   for (const s of scopedRows) {
     if (!s?.id || dedupedByStudentId.has(s.id)) continue;
+    if (excludedTeacherIds.has(String(s.id))) continue;
+    if (s.approval_status === 'rejected') continue;
 
     const childFullName = [s.first_name, s.middle_name, s.last_name]
       .map((p) => String(p || '').trim())
       .filter(Boolean)
       .join(' ');
-    if (!childFullName) continue;
+    if (isPlaceholderStudentName(childFullName)) continue;
 
     const guardians = (s.student_parents || [])
       .map((sp) => {
