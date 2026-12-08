@@ -31,6 +31,8 @@ import {
   getLocalCachedEccdAssessments,
   fetchEccdAssessmentsFromSupabase,
   isPlaceholderStudentName,
+  isEligibleRegisteredChild,
+  filterDistinctRegisteredChildren,
 } from '../lib/learnersService.js';
 import { fetchAdminDashboardSummary } from '../lib/dashboardService.js';
 import { EmptyState, feedback } from '../components/ui/index.js';
@@ -172,14 +174,25 @@ export default function AdminDashboard({ profile }) {
     setLearnersLoading(true);
     setLearnersError('');
     try {
-      const { data, error } = await supabase
-        .from('students')
-        .select(
-          'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year, teacher_id))'
-        )
-        .order('last_name', { ascending: true });
+      const [{ data, error }, { data: teacherRows }, { data: adultProfileRows }] = await Promise.all([
+        supabase
+          .from('students')
+          .select(
+            'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year, teacher_id))'
+          )
+          .order('last_name', { ascending: true }),
+        supabase.from('teachers').select('id'),
+        supabase.from('profiles').select('id').in('role', ['teacher', 'admin']),
+      ]);
 
       if (error) throw error;
+
+      const excludedAdultIds = new Set(
+        [
+          ...(Array.isArray(teacherRows) ? teacherRows.map((t) => String(t?.id || '')) : []),
+          ...(Array.isArray(adultProfileRows) ? adultProfileRows.map((p) => String(p?.id || '')) : []),
+        ].filter(Boolean)
+      );
 
       const rawRows = Array.isArray(data) ? data : [];
       const teacherIds = Array.from(
@@ -204,7 +217,7 @@ export default function AdminDashboard({ profile }) {
 
       const byStudentId = new Map();
       rawRows.forEach((s) => {
-        if (!s?.id || byStudentId.has(s.id)) return;
+        if (!isEligibleRegisteredChild(s, excludedAdultIds) || byStudentId.has(s.id)) return;
         const fullName = [s.first_name, s.middle_name, s.last_name].filter(Boolean).join(' ').trim();
         if (isPlaceholderStudentName(fullName)) return;
 
@@ -644,7 +657,7 @@ export default function AdminDashboard({ profile }) {
     return <Navigate to={`${routeInfo.redirectTo || '/admin/overview'}${location.search || ''}`} replace />;
   }
 
-  const nonRejectedLearners = learners.filter((l) => l.approval_status !== 'rejected');
+  const nonRejectedLearners = filterDistinctRegisteredChildren(learners);
   const preK3To4Count = nonRejectedLearners.filter((l) =>
     isPreK3To4Bracket(l.age_bracket || computeAgeBracket(l.birthdate, l.level))
   ).length;
@@ -723,7 +736,7 @@ export default function AdminDashboard({ profile }) {
       {/* ---------------------------------------------------- */}
       {(activeTab === 'enrollees' || activeTab === 'children') && (
         <EnrolleePopulation
-          learners={learners}
+          learners={nonRejectedLearners}
           learnersLoading={learnersLoading}
           learnersError={learnersError}
           cdcs={cdcs}
@@ -740,7 +753,7 @@ export default function AdminDashboard({ profile }) {
       {activeTab === 'centers' && (
         <DaycareCenterMonitoring
           cdcs={cdcs}
-          learners={learners}
+          learners={nonRejectedLearners}
           teachers={teachers}
         />
       )}
@@ -750,7 +763,7 @@ export default function AdminDashboard({ profile }) {
       {/* ---------------------------------------------------- */}
       {activeTab === 'reports' && (
         <Reports
-          learners={learners}
+          learners={nonRejectedLearners}
           cdcs={cdcs}
           teachers={teachers}
           assessments={assessments}
