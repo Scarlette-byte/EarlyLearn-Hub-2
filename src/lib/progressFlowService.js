@@ -1,5 +1,15 @@
 import { supabase } from './supabaseClient.js';
 import { uploadMediaToStorage, resolveViewableMediaUrl, validateActivityFile } from './mediaStorage.js';
+import { queryClient, QUERY_KEYS } from './queryClient.js';
+
+export function invalidateSubmissionQueries() {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.submissions }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.teacherSummary }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.studentSummary }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.adminSummary }),
+  ]);
+}
 
 export const SKILL_LEVELS = [
   { code: 'not_yet', label: 'Not yet', score: 0, badgeClass: 'bg-slate-100 text-slate-800 border-slate-300', barClass: 'bg-slate-400' },
@@ -345,51 +355,77 @@ export async function fetchParentAssignedActivities(studentId) {
   }));
 }
 
+export async function fetchChildSubmissionsHistory(studentId) {
+  if (!studentId) return [];
+  const { data, error } = await supabase
+    .from('submissions')
+    .select(
+      'id, assignment_id, student_id, submitted_by, notes, status, attempt_number, is_current, redo_reason, redo_requested_at, feedback, submitted_at, checked_at, ' +
+      'assignments(id, title, quarter, week_label, material_id, topics(id, title, theme)), ' +
+      'submission_files(id, file_url, file_name, mime_type, file_size_bytes)'
+    )
+    .eq('student_id', studentId)
+    .eq('is_current', true)
+    .order('submitted_at', { ascending: false });
+
+  if (error) throw new Error(formatFriendlyProgressError(error, 'Could not load submitted works.'));
+  return data || [];
+}
+
 export async function submitChildActivityWithFile({
   assignmentId,
   studentId,
   notes = '',
   file = null,
 }) {
-  let fileRef = null;
-  let fileName = null;
-  let mimeType = null;
-  let fileSizeBytes = null;
-
-  if (file) {
-    const check = validateActivityFile(file);
-    if (!check.valid) throw new Error(check.error);
-
-    const allowedCategories = new Set(['image', 'video', 'pdf', 'document']);
-    if (!allowedCategories.has(check.category)) {
-      throw new Error('Please upload a photo (JPG, PNG, WebP) or video (MP4, WebM, MOV).');
-    }
-
-    const uploaded = await uploadMediaToStorage({
-      file,
-      bucket: 'student-submissions',
-      folder: `assignment_${assignmentId}`,
-    });
-    fileRef = uploaded.storageRef;
-    fileName = file.name;
-    mimeType = file.type || 'application/octet-stream';
-    fileSizeBytes = file.size;
-  } else if (!String(notes || '').trim()) {
-    throw new Error('Please attach a photo or video (or write a short note) before submitting.');
+  if (!assignmentId || !studentId) {
+    throw new Error('Missing child or activity assignment details.');
+  }
+  if (!file) {
+    throw new Error('Please attach a photo, video, or activity file before submitting.');
   }
 
-  const { data, error } = await supabase.rpc('submit_child_activity', {
-    p_assignment_id: assignmentId,
-    p_student_id: studentId,
-    p_notes: notes || null,
-    p_file_url: fileRef,
-    p_file_name: fileName,
-    p_mime_type: mimeType,
-    p_file_size_bytes: fileSizeBytes,
+  const check = validateActivityFile(file);
+  if (!check.valid) throw new Error(check.error);
+
+  const allowedCategories = new Set(['image', 'video', 'pdf', 'document']);
+  if (!allowedCategories.has(check.category)) {
+    throw new Error('Please upload a photo (JPG, PNG, WebP), document (PDF, Word), or video (MP4, WebM, MOV).');
+  }
+
+  const uploaded = await uploadMediaToStorage({
+    file,
+    bucket: 'student-submissions',
+    folder: `assignment_${assignmentId}`,
   });
 
-  if (error) throw new Error(formatFriendlyProgressError(error, 'Could not submit activity.'));
-  return data;
+  if (!uploaded?.storageRef || !uploaded?.path) {
+    throw new Error('File upload did not return a valid storage location. Please try again.');
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('submit_child_activity', {
+      p_assignment_id: assignmentId,
+      p_student_id: studentId,
+      p_notes: notes || null,
+      p_file_url: uploaded.storageRef,
+      p_file_name: file.name,
+      p_mime_type: file.type || 'application/octet-stream',
+      p_file_size_bytes: file.size,
+    });
+
+    if (error) throw error;
+    if (!data?.id) {
+      throw new Error('Submission record was not confirmed by the server.');
+    }
+
+    await invalidateSubmissionQueries();
+    return data;
+  } catch (err) {
+    // Clean up newly uploaded storage object so failed/rejected RPCs leave no orphans
+    await supabase.storage.from('student-submissions').remove([uploaded.path]).catch(() => {});
+    throw new Error(formatFriendlyProgressError(err, 'Could not submit activity.'));
+  }
 }
 
 export async function fetchChildProgressOverview(studentId) {
