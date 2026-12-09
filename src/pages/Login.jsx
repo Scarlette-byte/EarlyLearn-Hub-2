@@ -245,7 +245,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
     let authSuccessData = null;
     let lastError = null;
 
-    // Try signing in with each candidate email
+    // Try signing in with each candidate email (stop immediately on rate-limit 429)
     for (const email of candidateEmails) {
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
@@ -256,9 +256,23 @@ export default function Login({ embedded = false, isFlipping = false }) {
         break;
       }
       lastError = error;
+      const errMsg = String(error?.message || '').toLowerCase();
+      if (error?.status === 429 || errMsg.includes('rate limit') || errMsg.includes('too many')) {
+        return {
+          status: 'error',
+          message: 'Too many sign-in attempts. Please wait a few minutes and try again.',
+        };
+      }
     }
 
     if (!authSuccessData) {
+      const rawErr = String(lastError?.message || '').toLowerCase();
+      if (rawErr.includes('email not confirmed')) {
+        return {
+          status: 'error',
+          message: 'Please confirm your email address first before signing in.',
+        };
+      }
       return {
         status: 'error',
         message: 'Incorrect email, mobile number or password.',
