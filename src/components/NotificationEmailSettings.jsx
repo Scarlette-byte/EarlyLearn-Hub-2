@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { feedback } from './ui/index.js';
 import Icon from './Icons.jsx';
 
-const CATEGORY_LABELS = [
+const PARENT_CATEGORY_LABELS = [
   {
     key: 'class_updates',
     label: 'Class Activities, Topics & Materials',
@@ -21,6 +21,24 @@ const CATEGORY_LABELS = [
   },
 ];
 
+const TEACHER_CATEGORY_LABELS = [
+  {
+    key: 'class_updates',
+    label: 'Class & Curriculum Updates',
+    desc: 'Receive email updates about curriculum guides or class activity changes.',
+  },
+  {
+    key: 'announcements',
+    label: 'MSWDO & Center Announcements',
+    desc: 'Receive official MSWDO and Child Development Center announcements.',
+  },
+  {
+    key: 'submissions_and_approvals',
+    label: 'Parent Requests, Submissions & Approvals',
+    desc: 'Receive an email when a parent requests to link a child, submits learner work, or your account status changes.',
+  },
+];
+
 async function parseFnError(error, data, fallback) {
   if (data?.error) return data.error;
   if (error) {
@@ -35,10 +53,11 @@ async function parseFnError(error, data, fallback) {
   return fallback;
 }
 
-export default function NotificationEmailSettings({ userId }) {
+export default function NotificationEmailSettings({ userId, role = 'parent' }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [emailInput, setEmailInput] = useState('');
+  const [savedEmail, setSavedEmail] = useState('');
   const [verifiedAt, setVerifiedAt] = useState(null);
   const [unsubscribedAt, setUnsubscribedAt] = useState(null);
   const [deliveryStatus, setDeliveryStatus] = useState('active');
@@ -62,6 +81,7 @@ export default function NotificationEmailSettings({ userId }) {
 
       if (data) {
         setEmailInput(data.notification_email || '');
+        setSavedEmail(data.notification_email || '');
         setVerifiedAt(data.email_verified_at || null);
         setUnsubscribedAt(data.unsubscribed_all_at || null);
         setDeliveryStatus(data.delivery_status || 'active');
@@ -141,6 +161,11 @@ export default function NotificationEmailSettings({ userId }) {
   }
 
   const isVerified = Boolean(verifiedAt);
+  const isTeacher = role === 'teacher';
+  const categoryLabels = isTeacher ? TEACHER_CATEGORY_LABELS : PARENT_CATEGORY_LABELS;
+  const trimmedInput = emailInput.trim();
+  const canClearSavedEmail = Boolean(savedEmail) && !trimmedInput;
+  const submitDisabled = saving || (!trimmedInput && !canClearSavedEmail);
 
   return (
     <div className="bg-white rounded-2xl border border-ui-border p-5 space-y-4">
@@ -175,10 +200,10 @@ export default function NotificationEmailSettings({ userId }) {
         />
         <button
           type="submit"
-          disabled={saving}
+          disabled={submitDisabled}
           className="px-4 py-2 rounded-xl bg-brand-forest text-white text-xs font-bold border-none cursor-pointer disabled:opacity-50"
         >
-          {saving ? 'Saving...' : emailInput.trim() ? 'Save & Send Verification' : 'Clear Email'}
+          {saving ? 'Saving...' : canClearSavedEmail ? 'Clear Email' : 'Save & Send Verification'}
         </button>
       </form>
 
@@ -208,7 +233,7 @@ export default function NotificationEmailSettings({ userId }) {
         <div className="text-xs font-bold text-ui-ink">
           Email Categories {isVerified ? '' : '(Verify your email above to enable)'}
         </div>
-        {CATEGORY_LABELS.map((cat) => (
+        {categoryLabels.map((cat) => (
           <label
             key={cat.key}
             className={`flex items-start gap-2.5 p-2.5 rounded-xl border border-ui-border ${
@@ -231,7 +256,7 @@ export default function NotificationEmailSettings({ userId }) {
       </div>
 
       <p className="text-[11px] text-ui-ink-muted m-0 leading-relaxed">
-        <strong>Privacy Notice:</strong> Verified email notifications are delivered via <strong>Brevo</strong>. Only your email address, first name, role, and class/CDC name are shared with Brevo — never your child&apos;s name, evaluation scores, feedback text, or health details. Every email includes a one-click unsubscribe link.
+        <strong>Privacy Notice:</strong> Verified email notifications are delivered via <strong>Brevo</strong>. Only your email address, first name, role, and class/CDC name are shared with Brevo — never {isTeacher ? "learners' names" : "your child's name"}, evaluation scores, feedback text, or health details. Every email includes a one-click unsubscribe link.
       </p>
     </div>
   );
