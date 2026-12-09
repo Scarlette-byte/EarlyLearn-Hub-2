@@ -1079,6 +1079,32 @@ export default function AdminManageUsers({
                           Revoke
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const confirmed = await feedback.confirm({
+                            title: 'Delete Admin Invite?',
+                            message: `Permanently delete this ${statusLabel.toLowerCase()} invite${inv.email ? ` for ${inv.email}` : ''}?`,
+                            confirmLabel: 'Delete',
+                          });
+                          if (!confirmed) return;
+                          try {
+                            const { data, error } = await supabase.functions.invoke('admin-invite', {
+                              body: { action: 'delete', inviteId: inv.id },
+                            });
+                            if (error || data?.error) {
+                              throw new Error(await extractEdgeFnError(error, data, 'Failed to delete invite.'));
+                            }
+                            loadAll();
+                            feedback.success({ title: 'Invite Deleted', message: 'The administrator invite was deleted.' });
+                          } catch (err) {
+                            feedback.error({ title: 'Could Not Delete Invite', message: err.message });
+                          }
+                        }}
+                        className="text-slate-600 hover:text-rose-700 font-bold bg-transparent border-none cursor-pointer underline"
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
                 );

@@ -515,5 +515,23 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ ok: true });
   }
 
+  if (action === 'delete') {
+    const inviteId = String(payload.inviteId || '').trim();
+    if (!inviteId) return jsonResponse({ error: 'inviteId is required.' }, 400);
+
+    const { error: delErr } = await supabaseAdmin
+      .from('admin_invites')
+      .delete()
+      .eq('id', inviteId);
+
+    if (delErr) return jsonResponse({ error: delErr.message }, 400);
+
+    await logInviteAudit(supabaseAdmin, caller.id, 'admin', 'admin_invite_deleted', {
+      invite_id: inviteId,
+    });
+
+    return jsonResponse({ ok: true });
+  }
+
   return jsonResponse({ error: 'Unsupported action.' }, 400);
 });
