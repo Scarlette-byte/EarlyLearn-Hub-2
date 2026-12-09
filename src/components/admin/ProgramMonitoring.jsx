@@ -4,8 +4,6 @@ import { supabase, barangays } from '../../lib/supabaseClient';
 import { feedback } from '../ui/index.js';
 import {
   initialTeacherModules,
-  realTeachersList,
-  realCdcsList,
   isAuthenticSupabaseMaterial,
   getCleanTeacherModulesList,
   deduplicateTeacherModules,
@@ -684,7 +682,7 @@ export default function ProgramMonitoring({
 
   // Center Upload Compliance calculation
   const cdcComplianceData = useMemo(() => {
-    const list = cdcs.length > 0 ? cdcs : realCdcsList;
+    const list = (cdcs || []).filter((c) => !c.deleted_at);
     return list.map((cdc) => {
       const cdcModules = modules.filter(
         (m) => m.cdc_name === cdc.name || m.barangay === cdc.barangay
@@ -915,7 +913,7 @@ export default function ProgramMonitoring({
                 onChange={(e) => setSelectedBarangay(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] text-xs font-bold text-dash-ink outline-none focus:border-accent"
               >
-                <option value="">All 22 Barangays</option>
+                <option value="">All Barangays</option>
                 {barangays.map((b) => (
                   <option key={b} value={b}>
                     {b}
