@@ -318,15 +318,15 @@ export async function fetchParentAssignedActivities(studentId) {
   const classIds = (enrollments || []).map((e) => e.class_id).filter(Boolean);
   if (classIds.length === 0) return [];
 
-  const [asgRes, subRes] = await Promise.all([
+  const baseSelect =
+    'id, topic_id, class_id, teacher_id, title, instructions, quarter, week_label, due_at, material_id, created_at, ' +
+    'classes(id, name), ' +
+    'topics(id, title, quarter, theme, week_label, suggested_activities, topic_skills(id, title, eccd_reference, sort_order, archived_at))';
+
+  let [asgRes, subRes] = await Promise.all([
     supabase
       .from('assignments')
-      .select(
-        'id, topic_id, class_id, teacher_id, title, instructions, quarter, week_label, due_at, material_id, created_at, ' +
-        'classes(id, name), ' +
-        'topics(id, title, quarter, theme, week_label, suggested_activities, topic_skills(id, title, eccd_reference, sort_order, archived_at)), ' +
-        'materials(id, title, file_url, mime_type, description)'
-      )
+      .select(`${baseSelect}, materials(id, title, content_url, content_text, type)`)
       .in('class_id', classIds)
       .is('archived_at', null)
       .order('created_at', { ascending: false }),
@@ -341,6 +341,16 @@ export async function fetchParentAssignedActivities(studentId) {
       .eq('is_current', true),
   ]);
 
+  if (asgRes.error && (asgRes.status === 400 || asgRes.error.code === '42703' || asgRes.error.code === 'PGRST204')) {
+    // Fallback without materials(...) embed if legacy schema differs
+    asgRes = await supabase
+      .from('assignments')
+      .select(baseSelect)
+      .in('class_id', classIds)
+      .is('archived_at', null)
+      .order('created_at', { ascending: false });
+  }
+
   if (asgRes.error) throw new Error(formatFriendlyProgressError(asgRes.error, 'Could not load assigned activities.'));
   if (subRes.error) throw new Error(formatFriendlyProgressError(subRes.error, 'Could not load submissions.'));
 
@@ -351,6 +361,13 @@ export async function fetchParentAssignedActivities(studentId) {
 
   return (asgRes.data || []).map((a) => ({
     ...a,
+    materials: a.materials
+      ? {
+          ...a.materials,
+          file_url: a.materials.content_url || a.materials.file_url || null,
+          mime_type: a.materials.type || a.materials.mime_type || '',
+        }
+      : null,
     submission: subByAssignment.get(a.id) || null,
   }));
 }
