@@ -175,5 +175,17 @@ export async function resolveViewableMediaUrl(rawUrl, _fallbackFileName = '', _f
     if (error || !data?.signedUrl) return '';
     return data.signedUrl;
   }
+
+  // Re-sign raw or expired private Supabase Storage object URLs so browsers never hit storage without ?token= or apikey
+  const sbStorageMatch = trimmed.match(/supabase\.co\/storage\/v1\/object\/(authenticated|sign)\/([^/?]+)\/([^?]+)/i);
+  if (sbStorageMatch) {
+    const bucket = sbStorageMatch[2];
+    const path = decodeURIComponent(sbStorageMatch[3]);
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrl(path, 3600);
+    if (!error && data?.signedUrl) return data.signedUrl;
+  }
+
   return isSafeMediaUrl(trimmed) ? trimmed : '';
 }
