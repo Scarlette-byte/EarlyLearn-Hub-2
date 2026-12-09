@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/queryClient.js';
+import { lazyWithRetry } from './lib/lazyWithRetry.js';
+import ErrorBoundary from './components/ui/ErrorBoundary.jsx';
 import AdminInviteAccept from './pages/AdminInviteAccept.jsx';
 import EmailAction from './pages/EmailAction.jsx';
 import PrivacyNotice from './pages/PrivacyNotice.jsx';
@@ -16,9 +18,9 @@ import { supabase } from './lib/supabaseClient.js';
 import { getEffectiveRole, getRoleDashboardPath } from './lib/roles.js';
 import { translateLegacyRoute } from './lib/routes.js';
 
-const AdminDashboard = lazy(() => import('./pages/AdminDashboard.jsx'));
-const TeacherDashboard = lazy(() => import('./pages/TeacherDashboard.jsx'));
-const StudentDashboard = lazy(() => import('./pages/StudentDashboard.jsx'));
+const AdminDashboard = lazyWithRetry(() => import('./pages/AdminDashboard.jsx'));
+const TeacherDashboard = lazyWithRetry(() => import('./pages/TeacherDashboard.jsx'));
+const StudentDashboard = lazyWithRetry(() => import('./pages/StudentDashboard.jsx'));
 
 function LegacyRouteRedirect() {
   const location = useLocation();
@@ -83,27 +85,33 @@ export default function App() {
           <Route
             path="/admin/*"
             element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                {(profile) => <AdminDashboard profile={profile} />}
-              </ProtectedRoute>
+              <ErrorBoundary userRole="admin">
+                <ProtectedRoute allowedRoles={['admin']}>
+                  {(profile) => <AdminDashboard profile={profile} />}
+                </ProtectedRoute>
+              </ErrorBoundary>
             }
           />
 
           <Route
             path="/teacher/*"
             element={
-              <ProtectedRoute allowedRoles={['teacher']}>
-                {(profile) => <TeacherDashboard profile={profile} />}
-              </ProtectedRoute>
+              <ErrorBoundary userRole="teacher">
+                <ProtectedRoute allowedRoles={['teacher']}>
+                  {(profile) => <TeacherDashboard profile={profile} />}
+                </ProtectedRoute>
+              </ErrorBoundary>
             }
           />
 
           <Route
             path="/parent/*"
             element={
-              <ProtectedRoute allowedRoles={['student']}>
-                {(profile) => <StudentDashboard profile={profile} />}
-              </ProtectedRoute>
+              <ErrorBoundary userRole="student">
+                <ProtectedRoute allowedRoles={['student']}>
+                  {(profile) => <StudentDashboard profile={profile} />}
+                </ProtectedRoute>
+              </ErrorBoundary>
             }
           />
 
