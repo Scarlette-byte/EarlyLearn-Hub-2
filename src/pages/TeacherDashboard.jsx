@@ -5805,7 +5805,7 @@ const handleFileSelected = async (file) => {
             </div>
           </div>
 
-          <NotificationEmailSettings userId={currentUserId} />
+          <NotificationEmailSettings userId={currentUserId} role="teacher" />
 
           {profileMsg.text && (
             <div
