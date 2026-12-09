@@ -1,35 +1,65 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient.js';
 import { translateLegacyRoute } from '../lib/routes.js';
 import Icon from './Icons.jsx';
 
-function resolveNotificationLink(n) {
+function resolveNotificationLink(n, currentPathname = '') {
   const raw = String(n?.link || '').trim();
   const type = String(n?.type || '').toLowerCase();
-  if (type === 'topic_posted' || type === 'activity_posted' || type === 'assignment_created') {
-    return '/parent/activities';
-  }
-  if (type.startsWith('submission_')) {
-    if (type === 'submission_received') return '/teacher/submissions';
-    return '/parent/activities';
-  }
-  if (type === 'material_uploaded') return '/parent/resources';
-  if (type === 'announcement_posted') {
-    return raw.includes('teacher') ? '/teacher/announcements' : '/parent/messages';
-  }
-  if (type === 'curriculum_assigned') return '/teacher/assigned-topics';
-  if (type === 'parent_pending_approval') return '/teacher/learners';
-  if (type === 'eccd_published' || type === 'learner_added' || type === 'learner_removed' || type.startsWith('enrollment_')) {
-    return '/parent/my-child';
-  }
-  if (type === 'teacher_application') return '/admin/users/teachers';
-  if (type === 'report_generated') return '/admin/reports';
-  if (type.startsWith('admin_invite') || type === 'admin_created') return '/admin/users/admins';
+  const rolePrefix = currentPathname.startsWith('/teacher')
+    ? '/teacher'
+    : currentPathname.startsWith('/admin')
+      ? '/admin'
+      : currentPathname.startsWith('/parent')
+        ? '/parent'
+        : '';
 
-  if (!raw) return null;
-  const [pathname, search = ''] = raw.split('?');
-  return translateLegacyRoute(pathname, search ? `?${search}` : '') || raw;
+  // Translate explicit link first so DB-authored role links (e.g. '/teacher/learners', '/teacher/overview') win
+  let translatedRaw = '';
+  if (raw) {
+    const [pathname, search = ''] = raw.split('?');
+    translatedRaw = translateLegacyRoute(pathname, search ? `?${search}` : '') || raw;
+  }
+
+  let resolved = null;
+  if (type === 'parent_pending_approval' || type === 'enrollment_pending') {
+    resolved = '/teacher/learners';
+  } else if (type === 'topic_posted' || type === 'activity_posted' || type === 'assignment_created') {
+    resolved = '/parent/activities';
+  } else if (type.startsWith('submission_')) {
+    resolved = type === 'submission_received' ? '/teacher/submissions' : '/parent/activities';
+  } else if (type === 'material_uploaded') {
+    resolved = '/parent/resources';
+  } else if (type === 'announcement_posted') {
+    resolved = raw.includes('teacher') || rolePrefix === '/teacher' ? '/teacher/announcements' : '/parent/messages';
+  } else if (type === 'curriculum_assigned') {
+    resolved = '/teacher/assigned-topics';
+  } else if (type === 'eccd_published' || type === 'learner_added' || type === 'learner_removed' || type.startsWith('enrollment_')) {
+    resolved = '/parent/my-child';
+  } else if (type === 'teacher_application') {
+    resolved = '/admin/users/teachers';
+  } else if (type === 'report_generated') {
+    resolved = '/admin/reports';
+  } else if (type.startsWith('admin_invite') || type === 'admin_created') {
+    resolved = '/admin/users/admins';
+  } else if (translatedRaw) {
+    resolved = translatedRaw;
+  }
+
+  // Prefer explicit DB link if it already matches the logged-in user's active role prefix
+  if (rolePrefix && translatedRaw && translatedRaw.startsWith(rolePrefix)) {
+    resolved = translatedRaw;
+  }
+
+  // Never send a teacher/admin/parent into another role's dashboard on click
+  if (rolePrefix && resolved && !resolved.startsWith(rolePrefix)) {
+    if (rolePrefix === '/teacher') return '/teacher/overview';
+    if (rolePrefix === '/admin') return '/admin/overview';
+    if (rolePrefix === '/parent') return '/parent/home';
+  }
+
+  return resolved;
 }
 
 function getNotificationIcon(type) {
@@ -76,6 +106,7 @@ function isToday(iso) {
  */
 export default function NotificationBell({ userId }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState([]);
@@ -169,7 +200,7 @@ export default function NotificationBell({ userId }) {
       setUnreadCount((c) => Math.max(0, c - 1));
       await supabase.from('notifications').update({ read_at: now }).eq('id', n.id);
     }
-    const dest = resolveNotificationLink(n);
+    const dest = resolveNotificationLink(n, location.pathname);
     if (dest) {
       setOpen(false);
       navigate(dest);
