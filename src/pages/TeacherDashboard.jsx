@@ -308,6 +308,7 @@ const [announcements, setAnnouncements] = useState([]);
 const [submissions, setSubmissions] = useState([]);
 const [curriculumSubmissions, setCurriculumSubmissions] = useState([]);
 const [curriculumSubmissionsLoading, setCurriculumSubmissionsLoading] = useState(false);
+const [curriculumSubmissionsError, setCurriculumSubmissionsError] = useState('');
 const [curriculumRefreshTick, setCurriculumRefreshTick] = useState(0);
 
 // Progress tab
@@ -542,6 +543,7 @@ const loadMyMaterials = useCallback(async () => {
 const loadCurriculumProgressData = useCallback(async () => {
   if (!currentUserId) return;
   setCurriculumSubmissionsLoading(true);
+  setCurriculumSubmissionsError('');
   try {
     const [subs, summary] = await Promise.all([
       fetchTeacherAssignmentSubmissions(currentUserId),
@@ -549,8 +551,11 @@ const loadCurriculumProgressData = useCallback(async () => {
     ]);
     setCurriculumSubmissions(subs);
     if (summary) setClassProgressSummary(summary);
-  } catch {
-    // non-fatal if migration 044 is not yet applied
+  } catch (err) {
+    console.warn('Could not load curriculum submissions:', err);
+    setCurriculumSubmissionsError(
+      err?.message || 'Could not load student submissions right now. Please try refreshing.'
+    );
   } finally {
     setCurriculumSubmissionsLoading(false);
   }
@@ -2095,49 +2100,69 @@ const handleFileSelected = async (file) => {
     loadAnnouncements();
   }
 
-  // --- Submissions (1 record per student, strictly scoped to this teacher's enrolled learners & center) ---
+  // --- Submissions (legacy unlinked rows only; curriculum submissions come from fetchTeacherAssignmentSubmissions) ---
   const loadSubmissions = useCallback(async (scopedLearners = null) => {
+    const targetLearners = Array.isArray(scopedLearners)
+      ? scopedLearners
+      : (myLearnersRef.current || []);
+
+    const learnerNameById = new Map();
+    targetLearners.forEach((l) => {
+      const cleanName = cleanStudentName(l.full_name || '');
+      if (!cleanName) return;
+      if (l.id) learnerNameById.set(String(l.id).trim(), cleanName);
+      if (l.student_id) learnerNameById.set(String(l.student_id).trim(), cleanName);
+      if (l.user_id) learnerNameById.set(String(l.user_id).trim(), cleanName);
+      if (l.profile_id) learnerNameById.set(String(l.profile_id).trim(), cleanName);
+    });
+
     let rawList = [];
     try {
       const { data, error } = await supabase
         .from('submissions')
-        .select('id, material_id, student_id, answer_text, status, created_at, profiles(full_name, barangay, cdc_name), materials(id, title, created_by)')
-        .order('created_at', { ascending: false });
-      if (!error && data) {
+        .select('id, assignment_id, student_id, notes, status, submitted_at')
+        .is('assignment_id', null)
+        .order('submitted_at', { ascending: false });
+
+      if (error) {
+        console.warn('Could not load legacy submissions:', error.message);
+      } else if (data) {
         rawList = data.map((s) => {
           let parsedMeta = null;
-          if (s.answer_text && s.answer_text.trim().startsWith('{')) {
+          if (s.notes && String(s.notes).trim().startsWith('{')) {
             try {
-              const p = JSON.parse(s.answer_text);
+              const p = JSON.parse(s.notes);
               if (p && p.__submission_meta) parsedMeta = p;
             } catch { }
           }
           const studentOnlyName = cleanStudentName(
-            s.profiles?.full_name || parsedMeta?.student_name || 'Learner'
+            learnerNameById.get(String(s.student_id || '').trim()) ||
+              parsedMeta?.student_name ||
+              'Learner'
           );
           const isChecked =
             s.status === 'checked' ||
             s.status === 'reviewed' ||
+            s.status === 'approved' ||
             parsedMeta?.teacher_checked === true;
 
           return {
             ...s,
-            raw_answer_text: s.answer_text,
+            raw_answer_text: s.notes || '',
             parsed_meta: parsedMeta,
-            answer_text: parsedMeta ? parsedMeta.answer_text || '' : s.answer_text,
+            answer_text: parsedMeta ? parsedMeta.answer_text || '' : (s.notes || ''),
             status: isChecked ? 'checked' : 'submitted',
             profiles: {
               full_name: studentOnlyName || 'Learner',
-              barangay: s.profiles?.barangay || parsedMeta?.barangay || '',
-              cdc_name: s.profiles?.cdc_name || parsedMeta?.cdc_name || '',
+              barangay: parsedMeta?.barangay || '',
+              cdc_name: parsedMeta?.cdc_name || myCdcName || '',
             },
             materials: {
               title:
-                s.materials?.title ||
                 parsedMeta?.material_title ||
                 parsedMeta?.category ||
                 'Activity Submission',
-              created_by: s.materials?.created_by || null,
+              created_by: null,
             },
             mediaUrl: parsedMeta?.file_url || null,
             fileName: parsedMeta?.file_name || null,
@@ -2148,61 +2173,9 @@ const handleFileSelected = async (file) => {
           };
         });
       }
-    } catch {
-      // fallback
+    } catch (err) {
+      console.warn('Legacy submissions query failed:', err);
     }
-
-    try {
-      const localStudentUploads = JSON.parse(localStorage.getItem('earlylearn_student_uploads') || '[]');
-      const localSubs = localStudentUploads.map((u) => {
-        const studentOnlyName = cleanStudentName(u.studentName || 'Student');
-        const isChecked =
-          u.status === 'Checked' ||
-          String(u.status || '').toLowerCase().includes('checked') ||
-          u.status === 'Reviewed by Teacher' ||
-          u.teacherChecked === true;
-        return {
-          id: u.id,
-          student_id: u.studentId || null,
-          answer_text: u.note || '',
-          status: isChecked ? 'checked' : 'submitted',
-          profiles: {
-            full_name: studentOnlyName || 'Student',
-            barangay: u.barangay || '',
-            cdc_name: u.cdcName || u.cdc_name || '',
-          },
-          materials: {
-            title: u.materialTitle || u.title || 'Activity Submission',
-            created_by: u.teacherId || null,
-          },
-          mediaUrl: u.mediaUrl || null,
-          fileName: u.fileName || null,
-          fileType: u.fileType || null,
-          fileSize: u.fileSize || null,
-          is_deleted: Boolean(u.is_deleted),
-          deleted_at: u.deleted_at || null,
-          isStudentUpload: true,
-          parsed_meta: {
-            student_name: studentOnlyName,
-            barangay: u.barangay || '',
-            cdc_name: u.cdcName || u.cdc_name || '',
-            teacher_id: u.teacherId || null,
-            teacher_name: u.teacherName || null,
-          },
-        };
-      });
-      const existingIds = new Set(rawList.map((s) => s.id));
-      localSubs.forEach((s) => {
-        if (!existingIds.has(s.id)) rawList.push(s);
-      });
-    } catch {
-      // ignore
-    }
-
-    // Determine the active learners for this teacher
-    const targetLearners = Array.isArray(scopedLearners)
-      ? scopedLearners
-      : (myLearnersRef.current || []);
 
     // Build sets of known student IDs and lowercase cleaned student names for this teacher
     const knownStudentIds = new Set();
@@ -2516,9 +2489,14 @@ const handleFileSelected = async (file) => {
       return;
     }
 
-    const { data: subs } = await supabase
+    const { data: subs, error: progErr } = await supabase
       .from('submissions')
-      .select('id, student_id, material_id, answer_text, status');
+      .select('id, student_id, assignment_id, status, is_current')
+      .eq('is_current', true);
+
+    if (progErr) {
+      console.warn('Could not load student progress submissions:', progErr.message);
+    }
 
     // Group students by cleaned student name so there is strictly 1 record per student
     const studentMap = new Map();
@@ -2547,32 +2525,14 @@ const handleFileSelected = async (file) => {
     setTotalStudents(uniqueStudents.length);
 
     const rows = uniqueStudents.map((st) => {
-      const mine = (subs || []).filter((s) => {
-        if (st.studentIds.has(s.student_id)) return true;
-        if (s.answer_text && s.answer_text.trim().startsWith('{')) {
-          try {
-            const p = JSON.parse(s.answer_text);
-            if (p?.student_name && cleanStudentName(p.student_name).toLowerCase() === st.name.toLowerCase()) {
-              return true;
-            }
-          } catch { }
-        }
-        return false;
-      });
+      const mine = (subs || []).filter((s) => s.student_id && st.studentIds.has(s.student_id));
 
-      // Deduplicate by activity title / material_id so 1 activity = 1 count
+      // Deduplicate by assignment_id (or row id) so 1 assignment = 1 count
       const byActivity = new Map();
       mine.forEach((s) => {
-        let meta = null;
-        if (s.answer_text && s.answer_text.trim().startsWith('{')) {
-          try {
-            const p = JSON.parse(s.answer_text);
-            if (p && p.__submission_meta) meta = p;
-          } catch { }
-        }
-        const actKey = (meta?.material_title || s.material_id || s.id || 'activity').toString().toLowerCase().trim();
+        const actKey = String(s.assignment_id || s.id);
         const isChecked =
-          s.status === 'checked' || s.status === 'reviewed' || meta?.teacher_checked === true;
+          s.status === 'checked' || s.status === 'reviewed' || s.status === 'approved';
         if (!byActivity.has(actKey)) {
           byActivity.set(actKey, { isChecked });
         } else if (isChecked) {
@@ -5650,23 +5610,37 @@ const handleFileSelected = async (file) => {
 
       {/* SUBMISSIONS */}
       {activeTab === 'submissions' && (
-        <TeacherSubmissionsCheckingPanel
-          curriculumSubmissions={curriculumSubmissions}
-          curriculumLoading={curriculumSubmissionsLoading}
-          legacySubmissions={submissions}
-          submissionFilter={submissionFilter}
-          setSubmissionFilter={setSubmissionFilter}
-          onOpenLegacyPreview={handleOpenPreviewModal}
-          onMarkLegacyChecked={markChecked}
-          teacherToast={teacherToast}
-          setTeacherToast={setTeacherToast}
-          onRefreshAll={() => {
-            loadSubmissions();
-            loadProgress();
-            return loadCurriculumProgressData();
-          }}
-          tableClasses={{ cardBox, cardBoxTitle, table, th, td, pillClass, btnSmall }}
-        />
+        <div className="space-y-3">
+          {curriculumSubmissionsError && (
+            <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 flex items-center justify-between gap-3">
+              <span>{curriculumSubmissionsError}</span>
+              <button
+                type="button"
+                onClick={() => loadCurriculumProgressData()}
+                className="px-3 py-1 rounded-lg bg-white border border-rose-300 text-rose-800 font-bold cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          <TeacherSubmissionsCheckingPanel
+            curriculumSubmissions={curriculumSubmissions}
+            curriculumLoading={curriculumSubmissionsLoading}
+            legacySubmissions={submissions}
+            submissionFilter={submissionFilter}
+            setSubmissionFilter={setSubmissionFilter}
+            onOpenLegacyPreview={handleOpenPreviewModal}
+            onMarkLegacyChecked={markChecked}
+            teacherToast={teacherToast}
+            setTeacherToast={setTeacherToast}
+            onRefreshAll={() => {
+              loadSubmissions();
+              loadProgress();
+              return loadCurriculumProgressData();
+            }}
+            tableClasses={{ cardBox, cardBoxTitle, table, th, td, pillClass, btnSmall }}
+          />
+        </div>
       )}
 
       {/* PROGRESS */}

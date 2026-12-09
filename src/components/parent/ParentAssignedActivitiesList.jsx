@@ -7,12 +7,15 @@ import {
 import { validateActivityFile } from '../../lib/mediaStorage.js';
 import { feedback, Loader } from '../ui/index.js';
 
+const RETURNED_STATUSES = new Set(['redo_requested', 'returned', 'needs_revision']);
+
 export default function ParentAssignedActivitiesList({
   studentId,
   childName = 'your child',
   assignedActivities = [],
   loading = false,
   onSubmitted,
+  onPreviewFile,
 }) {
   const [activeAssignment, setActiveAssignment] = useState(null);
   const [note, setNote] = useState('');
@@ -27,8 +30,20 @@ export default function ParentAssignedActivitiesList({
     setErrorMsg('');
   };
 
-  const handleOpenResource = async (rawUrl) => {
+  const handleOpenResource = async (rawUrl, meta = {}) => {
     if (!rawUrl) return;
+    if (typeof onPreviewFile === 'function') {
+      onPreviewFile({
+        title: meta.title || 'Attached File',
+        note: meta.note || '',
+        fileUrl: rawUrl,
+        fileName: meta.fileName || meta.title || 'Attached File',
+        fileType: meta.mimeType || '',
+        fileSize: meta.fileSize || '',
+        checked: Boolean(meta.checked),
+      });
+      return;
+    }
     try {
       const signed = await getSignedPrivateFileUrl(rawUrl);
       if (signed) {
@@ -46,12 +61,26 @@ export default function ParentAssignedActivitiesList({
     if (!activeAssignment || !studentId || submitting) return;
     setErrorMsg('');
 
-    if (file) {
-      const v = validateActivityFile(file);
-      if (!v.valid) {
-        setErrorMsg(v.error);
-        return;
-      }
+    const currentStatus = activeAssignment.submission?.status;
+    if (currentStatus && !RETURNED_STATUSES.has(currentStatus)) {
+      const lockedMsg = 'This activity has already been submitted and cannot be changed unless your teacher returns it.';
+      setErrorMsg(lockedMsg);
+      feedback.error(lockedMsg);
+      return;
+    }
+
+    if (!file) {
+      const missingMsg = 'Please attach a photo, video, or activity file before submitting.';
+      setErrorMsg(missingMsg);
+      feedback.error(missingMsg);
+      return;
+    }
+
+    const v = validateActivityFile(file);
+    if (!v.valid) {
+      setErrorMsg(v.error);
+      feedback.error(v.error);
+      return;
     }
 
     setSubmitting(true);
@@ -68,7 +97,9 @@ export default function ParentAssignedActivitiesList({
       feedback.success(`Submitted ${activeAssignment.title} for teacher review.`);
       await onSubmitted?.();
     } catch (err) {
-      setErrorMsg(formatFriendlyProgressError(err, 'Could not submit activity.'));
+      const friendly = formatFriendlyProgressError(err, 'Could not submit activity.');
+      setErrorMsg(friendly);
+      feedback.error(friendly);
     } finally {
       setSubmitting(false);
     }
@@ -168,7 +199,13 @@ export default function ParentAssignedActivitiesList({
               {asg.materials?.file_url && (
                 <button
                   type="button"
-                  onClick={() => handleOpenResource(asg.materials.file_url)}
+                  onClick={() =>
+                    handleOpenResource(asg.materials.file_url, {
+                      title: asg.materials.title || asg.title,
+                      fileName: asg.materials.title || 'Lesson File',
+                      mimeType: asg.materials.mime_type || '',
+                    })
+                  }
                   className="min-h-[44px] px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 text-[#1E3F2B] border border-[#DCE6DB] font-bold text-xs cursor-pointer"
                 >
                   View Lesson File
@@ -178,7 +215,15 @@ export default function ParentAssignedActivitiesList({
               {primaryFile?.file_url && (
                 <button
                   type="button"
-                  onClick={() => handleOpenResource(primaryFile.file_url)}
+                  onClick={() =>
+                    handleOpenResource(primaryFile.file_url, {
+                      title: asg.title || asg.topics?.title,
+                      note: sub?.notes || '',
+                      fileName: primaryFile.file_name || 'Submitted Work',
+                      mimeType: primaryFile.mime_type || '',
+                      checked: status === 'checked',
+                    })
+                  }
                   className="min-h-[44px] px-3.5 py-2 rounded-full bg-white hover:bg-purple-50 text-[#5B3EBD] border border-purple-200 font-bold text-xs cursor-pointer"
                 >
                   My Upload
@@ -189,17 +234,17 @@ export default function ParentAssignedActivitiesList({
                 type="button"
                 onClick={() => openModal(asg)}
                 className={`min-h-[44px] px-4 py-2 rounded-full font-extrabold text-xs border-none cursor-pointer ${
-                  status === 'redo_requested'
+                  RETURNED_STATUSES.has(status)
                     ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                    : status === 'checked'
+                    : status === 'checked' || status === 'submitted'
                       ? 'bg-[#E8F1E7] hover:bg-[#DCEBDD] text-[#1E3F2B]'
                       : 'bg-[#1E3F2B] hover:bg-[#163020] text-white'
                 }`}
               >
-                {status === 'redo_requested'
+                {RETURNED_STATUSES.has(status)
                   ? 'Resubmit Work →'
                   : status === 'submitted'
-                    ? 'Update Submission'
+                    ? 'Submitted (View)'
                     : status === 'checked'
                       ? 'View Details'
                       : 'Submit Photo / Video →'}
@@ -244,15 +289,47 @@ export default function ParentAssignedActivitiesList({
               </div>
             )}
 
-            {activeAssignment.submission?.status === 'checked' ? (
+            {activeAssignment.submission && !RETURNED_STATUSES.has(activeAssignment.submission.status) ? (
               <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900">
-                  <div className="font-extrabold">Checked by Teacher</div>
-                  {activeAssignment.submission.feedback && (
-                    <p className="mt-1 m-0">{activeAssignment.submission.feedback}</p>
+                {activeAssignment.submission.status === 'checked' ? (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900">
+                    <div className="font-extrabold">Checked by Teacher</div>
+                    {activeAssignment.submission.feedback && (
+                      <p className="mt-1 m-0">{activeAssignment.submission.feedback}</p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-2xl bg-purple-50 border border-purple-200 text-[#3B267D]">
+                    <div className="font-extrabold">Submitted • Waiting for Teacher Check</div>
+                    <p className="mt-1 m-0">
+                      This work is locked after submission. You can upload a new version if your teacher asks for a redo.
+                    </p>
+                    {activeAssignment.submission.notes && (
+                      <p className="mt-2 m-0 text-xs text-slate-700">
+                        Your note: &ldquo;{activeAssignment.submission.notes}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  {(activeAssignment.submission.submission_files || [])[0]?.file_url && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const f = activeAssignment.submission.submission_files[0];
+                        handleOpenResource(f.file_url, {
+                          title: activeAssignment.title || activeAssignment.topics?.title,
+                          note: activeAssignment.submission?.notes || '',
+                          fileName: f.file_name || 'Submitted Work',
+                          mimeType: f.mime_type || '',
+                          checked: activeAssignment.submission?.status === 'checked',
+                        });
+                      }}
+                      className="min-h-[44px] px-4 py-2 rounded-full bg-[#EDE8F9] text-[#5B3EBD] font-bold border-none cursor-pointer"
+                    >
+                      View Uploaded File
+                    </button>
                   )}
-                </div>
-                <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={() => setActiveAssignment(null)}
@@ -264,7 +341,7 @@ export default function ParentAssignedActivitiesList({
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-3.5">
-                {activeAssignment.submission?.status === 'redo_requested' && activeAssignment.submission?.redo_reason && (
+                {RETURNED_STATUSES.has(activeAssignment.submission?.status) && activeAssignment.submission?.redo_reason && (
                   <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 font-semibold">
                     Teacher requested a redo: {activeAssignment.submission.redo_reason}
                   </div>
@@ -272,11 +349,12 @@ export default function ParentAssignedActivitiesList({
 
                 <div>
                   <label htmlFor="parent-activity-file" className="block font-bold text-slate-800 mb-1">
-                    Upload Photo or Short Video (Max 25 MB)
+                    Upload Photo, Document, or Short Video * (Max 25 MB)
                   </label>
                   <input
                     id="parent-activity-file"
                     type="file"
+                    required
                     accept="image/*,video/*,.pdf,.doc,.docx"
                     onChange={(e) => {
                       const chosen = e.target.files?.[0] || null;

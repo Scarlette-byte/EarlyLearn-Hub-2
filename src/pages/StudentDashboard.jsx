@@ -42,6 +42,9 @@ import {
 import {
   fetchParentAssignedActivities,
   fetchChildProgressOverview,
+  fetchChildSubmissionsHistory,
+  submitChildActivityWithFile,
+  formatFriendlyProgressError,
   getSkillLevelMeta,
 } from '../lib/progressFlowService.js';
 import ParentProgressView from '../components/parent/ParentProgressView.jsx';
@@ -198,12 +201,112 @@ export default function StudentDashboard({ profile }) {
   const [childProgressError, setChildProgressError] = useState('');
   const loadedProgressChildIdRef = useRef(null);
 
+  function mapSubmissionRowsForChild(subRows, childDisplayName) {
+    const doneSet = new Set();
+    const subMap = {};
+    const uploads = [];
+
+    (subRows || []).forEach((s) => {
+      const files = Array.isArray(s.submission_files) ? s.submission_files : [];
+      const primaryFile = files[0] || null;
+      const matId = s.assignments?.material_id || null;
+      const title =
+        s.assignments?.title ||
+        s.assignments?.topics?.title ||
+        'Activity Submission';
+      const titleKey = title.toLowerCase().trim();
+      const rawStatus = String(s.status || 'submitted').toLowerCase();
+      const isChecked = rawStatus === 'checked' || rawStatus === 'reviewed' || rawStatus === 'approved';
+      const isRedo =
+        rawStatus === 'redo_requested' ||
+        rawStatus === 'needs_revision' ||
+        rawStatus === 'returned';
+
+      const sizeBytes = Number(primaryFile?.file_size_bytes || 0);
+      const formattedSize = sizeBytes
+        ? sizeBytes >= 1024 * 1024
+          ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`
+        : '';
+
+      const subEntry = {
+        id: s.id,
+        assignment_id: s.assignment_id,
+        material_id: matId,
+        material_title: title,
+        answer_text: s.notes || '',
+        file_url: primaryFile?.file_url || null,
+        file_name: primaryFile?.file_name || '',
+        file_type: primaryFile?.mime_type || '',
+        file_size: formattedSize,
+        status: rawStatus,
+        teacher_checked: isChecked,
+        checked_at: s.checked_at || null,
+        created_at: s.submitted_at || s.checked_at || null,
+      };
+
+      if (matId) {
+        doneSet.add(matId);
+        subMap[matId] = subEntry;
+      }
+      if (titleKey) {
+        doneSet.add(titleKey);
+        subMap[titleKey] = subEntry;
+      }
+
+      const categoryLabel = [
+        s.assignments?.quarter ? `Quarter ${s.assignments.quarter}` : '',
+        s.assignments?.week_label || s.assignments?.topics?.title || '',
+      ]
+        .filter(Boolean)
+        .join(' • ') || 'Curriculum Activity';
+
+      const dateRaw = s.submitted_at || s.checked_at || null;
+      const uploadedAt = dateRaw
+        ? new Date(dateRaw).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })
+        : 'Recent';
+
+      uploads.push({
+        id: s.id,
+        assignmentId: s.assignment_id,
+        studentId: s.student_id,
+        studentName: childDisplayName,
+        title,
+        category: categoryLabel,
+        note: s.notes || '',
+        feedback: s.feedback || '',
+        redoReason: s.redo_reason || '',
+        mediaUrl: primaryFile?.file_url || null,
+        fileName: primaryFile?.file_name || '',
+        fileType: primaryFile?.mime_type || '',
+        fileSize: formattedSize,
+        uploadedAt,
+        teacherChecked: isChecked,
+        rawStatus,
+        status: isChecked
+          ? 'Checked by Teacher'
+          : isRedo
+            ? 'Redo Requested'
+            : 'Submitted • Waiting for Teacher',
+      });
+    });
+
+    return { doneSet, subMap, uploads };
+  }
+
   const loadCurriculumFlowForChild = useCallback(async () => {
     const childId = selectedChild?.id;
     if (!childId || selectedChild?.approval_status !== 'approved') {
       loadedProgressChildIdRef.current = null;
       setAssignedActivities([]);
       setChildProgressOverview(null);
+      setStudentUploads([]);
+      setCompletedIds(new Set());
+      setSubmissionsByMaterial({});
       setChildProgressError('');
       return;
     }
@@ -214,12 +317,17 @@ export default function StudentDashboard({ profile }) {
     }
     setChildProgressError('');
     try {
-      const [asgs, ov] = await Promise.all([
+      const [asgs, ov, subHistory] = await Promise.all([
         fetchParentAssignedActivities(childId),
         fetchChildProgressOverview(childId),
+        fetchChildSubmissionsHistory(childId),
       ]);
       setAssignedActivities(asgs || []);
       setChildProgressOverview(ov || null);
+      const { doneSet, subMap, uploads } = mapSubmissionRowsForChild(subHistory, greetingName);
+      setCompletedIds(doneSet);
+      setSubmissionsByMaterial(subMap);
+      setStudentUploads(uploads);
       loadedProgressChildIdRef.current = childId;
     } catch (err) {
       setChildProgressError(err.message || 'Could not load child learning progress.');
@@ -227,7 +335,7 @@ export default function StudentDashboard({ profile }) {
       setAssignedActivitiesLoading(false);
       setChildProgressLoading(false);
     }
-  }, [selectedChild?.id, selectedChild?.approval_status]);
+  }, [selectedChild?.id, selectedChild?.approval_status, greetingName]);
 
   useEffect(() => {
     if (!routeInfo.valid && invalidRouteNotifiedRef.current !== location.pathname) {
@@ -360,28 +468,22 @@ export default function StudentDashboard({ profile }) {
   // Activities sub-tab view: 'teacher' | 'student_uploads'
   const [activityTab, setActivityTab] = useState('teacher');
 
-  // Student's own uploaded activities & artworks
-  const [studentUploads, setStudentUploads] = useState(() => {
-    try {
-      const saved = localStorage.getItem(`earlylearn_student_uploads_${currentUserId}`);
-      if (saved) return JSON.parse(saved);
-      const general = localStorage.getItem('earlylearn_student_uploads');
-      return general ? JSON.parse(general) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Student's own uploaded activities & artworks (DB-backed per selectedChild)
+  const [studentUploads, setStudentUploads] = useState([]);
 
   // Student upload modal state
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [uploadAssignmentId, setUploadAssignmentId] = useState('');
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadCategory, setUploadCategory] = useState('Colors / Mga Kolor');
   const [uploadNote, setUploadNote] = useState('');
+  const [uploadFileObj, setUploadFileObj] = useState(null);
   const [uploadFilePreview, setUploadFilePreview] = useState(null);
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadFileType, setUploadFileType] = useState('');
   const [uploadFileSize, setUploadFileSize] = useState('');
   const [uploadFileDisplayUrl, setUploadFileDisplayUrl] = useState(null);
+  const [activityFileObj, setActivityFileObj] = useState(null);
   const [activityFileDisplayUrl, setActivityFileDisplayUrl] = useState(null);
   const [resolvedTeacherMediaUrl, setResolvedTeacherMediaUrl] = useState(null);
   const [resolvedCardVideoUrls, setResolvedCardVideoUrls] = useState({});
@@ -662,179 +764,20 @@ export default function StudentDashboard({ profile }) {
     }
   }, [approvedChildren.length, childrenLoading, selectedChildTeacherId]);
 
-  // --- Load Student Submissions from Supabase (Cross-Device Sync) ---
+  // --- Load Child Submissions from Supabase (DB-backed per selected child) ---
   const loadStudentSubmissions = useCallback(async () => {
-    if (!currentUserId) return;
+    const childId = selectedChild?.id;
+    if (!childId || selectedChild?.approval_status !== 'approved') return;
     try {
-      const { data, error } = await supabase
-        .from('submissions')
-        .select('*, materials(id, title)')
-        .eq('student_id', currentUserId)
-        .order('created_at', { ascending: false });
-
-      if (!error && data && data.length > 0) {
-        const doneSet = new Set();
-        const subMap = {};
-        const dbUploadsByTitle = new Map();
-
-        try {
-          const savedDone = localStorage.getItem(`earlylearn_done_${currentUserId}`);
-          if (savedDone) {
-            JSON.parse(savedDone).forEach((id) => doneSet.add(id));
-          }
-        } catch {
-          // ignore
-        }
-
-        data.forEach((s) => {
-          let meta = null;
-          let cleanAnswer = s.answer_text || '';
-          if (cleanAnswer.trim().startsWith('{')) {
-            try {
-              const parsed = JSON.parse(cleanAnswer);
-              if (parsed && parsed.__submission_meta) {
-                meta = parsed;
-                cleanAnswer = parsed.answer_text || '';
-              }
-            } catch {
-              // ignore
-            }
-          }
-
-          const matId = s.material_id || meta?.material_id || null;
-          const matTitle = meta?.material_title || s.materials?.title || '';
-          const isTeacherChecked =
-            s.status === 'checked' ||
-            s.status === 'reviewed' ||
-            meta?.teacher_checked === true;
-
-          const submissionEntry = {
-            id: s.id,
-            material_id: matId,
-            material_title: matTitle,
-            answer_text: cleanAnswer,
-            file_url: meta?.file_url || null,
-            file_name: meta?.file_name || '',
-            file_type: meta?.file_type || '',
-            file_size: meta?.file_size || '',
-            status: isTeacherChecked ? 'checked' : s.status || 'submitted',
-            teacher_checked: isTeacherChecked,
-            checked_at: meta?.checked_at || null,
-            created_at: s.created_at,
-          };
-
-          if (matId) {
-            doneSet.add(matId);
-            if (!subMap[matId]) {
-              subMap[matId] = submissionEntry;
-            } else {
-              if (isTeacherChecked) {
-                subMap[matId].teacher_checked = true;
-                subMap[matId].status = 'checked';
-              }
-              if (!subMap[matId].file_url && submissionEntry.file_url) {
-                subMap[matId].file_url = submissionEntry.file_url;
-                subMap[matId].file_name = submissionEntry.file_name;
-                subMap[matId].file_type = submissionEntry.file_type;
-                subMap[matId].file_size = submissionEntry.file_size;
-              }
-            }
-          }
-          if (matTitle) {
-            const titleKey = matTitle.toLowerCase().trim();
-            doneSet.add(titleKey);
-            if (!subMap[titleKey]) {
-              subMap[titleKey] = submissionEntry;
-            } else {
-              if (isTeacherChecked) {
-                subMap[titleKey].teacher_checked = true;
-                subMap[titleKey].status = 'checked';
-              }
-              if (!subMap[titleKey].file_url && submissionEntry.file_url) {
-                subMap[titleKey].file_url = submissionEntry.file_url;
-                subMap[titleKey].file_name = submissionEntry.file_name;
-                subMap[titleKey].file_type = submissionEntry.file_type;
-                subMap[titleKey].file_size = submissionEntry.file_size;
-              }
-            }
-          }
-
-          if (meta?.file_url || meta?.file_name || cleanAnswer) {
-            const uploadTitleStr = (matTitle || meta?.title || 'Activity Submission').trim();
-            const normUploadKey = uploadTitleStr.toLowerCase();
-            if (!dbUploadsByTitle.has(normUploadKey)) {
-              dbUploadsByTitle.set(normUploadKey, {
-                id: s.id,
-                studentId: currentUserId,
-                studentName: cleanStudentName(meta?.student_name || greetingName),
-                title: uploadTitleStr,
-                category: meta?.category || 'Teacher Assigned Activity',
-                note: cleanAnswer,
-                mediaUrl: meta?.file_url || null,
-                fileName: meta?.file_name || '',
-                fileType: meta?.file_type || '',
-                fileSize: meta?.file_size || '',
-                uploadedAt:
-                  meta?.uploaded_at ||
-                  (s.created_at
-                    ? new Date(s.created_at).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })
-                    : 'Recent'),
-                teacherChecked: isTeacherChecked,
-                status: isTeacherChecked ? 'Checked by Teacher' : 'Submitted • Waiting for Teacher',
-              });
-            } else {
-              const existingUp = dbUploadsByTitle.get(normUploadKey);
-              if (isTeacherChecked) {
-                existingUp.teacherChecked = true;
-                existingUp.status = 'Checked by Teacher';
-              }
-              if (!existingUp.mediaUrl && meta?.file_url) {
-                existingUp.mediaUrl = meta.file_url;
-                existingUp.fileName = meta.file_name || '';
-                existingUp.fileType = meta.file_type || '';
-                existingUp.fileSize = meta.file_size || '';
-              }
-            }
-          }
-        });
-
-        setCompletedIds(doneSet);
-        setSubmissionsByMaterial(subMap);
-        try {
-          localStorage.setItem(`earlylearn_done_${currentUserId}`, JSON.stringify(Array.from(doneSet)));
-        } catch {
-          // ignore
-        }
-
-        const dbStudentUploads = Array.from(dbUploadsByTitle.values());
-        setStudentUploads((prev) => {
-          const merged = [...dbStudentUploads];
-          const seenTitles = new Set(
-            dbStudentUploads.map((u) => (u.title || '').toLowerCase().trim())
-          );
-          (prev || []).forEach((localUp) => {
-            const titleKey = (localUp.title || '').toLowerCase().trim();
-            if (titleKey && !seenTitles.has(titleKey)) {
-              seenTitles.add(titleKey);
-              merged.push(localUp);
-            }
-          });
-          try {
-            localStorage.setItem(`earlylearn_student_uploads_${currentUserId}`, JSON.stringify(merged));
-          } catch {
-            // ignore
-          }
-          return merged;
-        });
-      }
-    } catch {
-      // fallback
+      const rows = await fetchChildSubmissionsHistory(childId);
+      const { doneSet, subMap, uploads } = mapSubmissionRowsForChild(rows, greetingName);
+      setCompletedIds(doneSet);
+      setSubmissionsByMaterial(subMap);
+      setStudentUploads(uploads);
+    } catch (err) {
+      console.warn('Could not refresh child submissions:', err);
     }
-  }, [currentUserId, greetingName]);
+  }, [selectedChild?.id, selectedChild?.approval_status, greetingName]);
 
   // Child's latest ECCD 4-Domain Developmental Assessment (read-only for parents, strictly scoped to this child)
   const [myChildAssessment, setMyChildAssessment] = useState(null);
@@ -883,17 +826,6 @@ export default function StudentDashboard({ profile }) {
       }
       if (e.key === 'earlylearn_teacher_eccd_assessments') {
         loadChildAssessment();
-      }
-      if (
-        e.key === 'earlylearn_student_uploads' ||
-        e.key === `earlylearn_student_uploads_${currentUserId}`
-      ) {
-        try {
-          const updated = JSON.parse(e.newValue || '[]');
-          setStudentUploads(updated);
-        } catch {
-          // ignore
-        }
       }
     }
     function handleModulesEvent() {
@@ -1239,18 +1171,31 @@ export default function StudentDashboard({ profile }) {
     [submissionsByMaterial]
   );
 
-  // Accurate, deduplicated real-time progress count (never double-counts teacher activities in studentUploads)
+  // Accurate, deduplicated real-time progress count including curriculum assignments
   const { totalCompletedCount, totalTasksCount, progressPct, checkedActivitiesCount } = useMemo(() => {
     const teacherTitleSet = new Set(
       teacherActivities.map((a) => (a.title || '').toLowerCase().trim()).filter(Boolean)
     );
+    const assignedTitleSet = new Set(
+      assignedActivities.map((a) => (a.title || '').toLowerCase().trim()).filter(Boolean)
+    );
     const standaloneUploads = (studentUploads || []).filter((u) => {
+      if (u.assignmentId) return false;
       const t = (u.title || '').toLowerCase().trim();
-      return t && !teacherTitleSet.has(t);
+      return t && !teacherTitleSet.has(t) && !assignedTitleSet.has(t);
     });
 
-    const completedCount = completedTeacherActivities.length + standaloneUploads.length;
-    const tasksCount = teacherActivities.length + standaloneUploads.length;
+    const assignedSubmittedStatuses = new Set(['submitted', 'checked', 'reviewed', 'approved']);
+    const assignedCheckedStatuses = new Set(['checked', 'reviewed', 'approved']);
+    const assignedDone = assignedActivities.filter((a) =>
+      assignedSubmittedStatuses.has(String(a.submission?.status || '').toLowerCase())
+    ).length;
+    const assignedChecked = assignedActivities.filter((a) =>
+      assignedCheckedStatuses.has(String(a.submission?.status || '').toLowerCase())
+    ).length;
+
+    const completedCount = completedTeacherActivities.length + assignedDone + standaloneUploads.length;
+    const tasksCount = teacherActivities.length + assignedActivities.length + standaloneUploads.length;
     const pct = tasksCount > 0 ? Math.min(100, Math.round((completedCount / tasksCount) * 100)) : 0;
 
     const checkedTeacher = completedTeacherActivities.filter((a) => isActivityCheckedByTeacher(a)).length;
@@ -1262,9 +1207,9 @@ export default function StudentDashboard({ profile }) {
       totalCompletedCount: completedCount,
       totalTasksCount: tasksCount,
       progressPct: pct,
-      checkedActivitiesCount: checkedTeacher + checkedStandalone,
+      checkedActivitiesCount: checkedTeacher + assignedChecked + checkedStandalone,
     };
-  }, [teacherActivities, completedTeacherActivities, studentUploads, isActivityCheckedByTeacher]);
+  }, [teacherActivities, assignedActivities, completedTeacherActivities, studentUploads, isActivityCheckedByTeacher]);
 
   // --- Category Card Click ---
   function openCategory(cat) {
@@ -1280,15 +1225,23 @@ export default function StudentDashboard({ profile }) {
     setCurrentMaterial(m);
     const titleKey = (m?.title || '').toLowerCase().trim();
     const existingSub = submissionsByMaterial[m?.id] || (titleKey ? submissionsByMaterial[titleKey] : null);
+    const existingStatus = String(existingSub?.status || '').toLowerCase();
+    const canRedo =
+      existingStatus === 'redo_requested' ||
+      existingStatus === 'needs_revision' ||
+      existingStatus === 'returned';
 
     setAnswer(existingSub?.answer_text || '');
+    setActivityFileObj(null);
     setActivityFilePreview(existingSub?.file_url || null);
     setActivityFileName(existingSub?.file_name || '');
     setActivityFileType(existingSub?.file_type || '');
     setActivityFileSize(existingSub?.file_size || '');
     setDoneMsg(
       existingSub
-        ? { text: 'You already submitted this activity. You can update your answer or file anytime!', error: false }
+        ? canRedo
+          ? { text: 'Your teacher requested a redo. Attach a new file to resubmit.', error: false }
+          : { text: 'Submitted. Waiting for your teacher to check this activity.', error: false }
         : { text: '', error: false }
     );
     setSubmitted(Boolean(existingSub));
@@ -1305,6 +1258,7 @@ export default function StudentDashboard({ profile }) {
       return;
     }
     setDoneMsg({ text: '', error: false });
+    setActivityFileObj(file);
     setActivityFileName(file.name);
     const ext = file.name.split('.').pop()?.toUpperCase() || 'FILE';
     setActivityFileType(ext);
@@ -1313,165 +1267,83 @@ export default function StudentDashboard({ profile }) {
       sizeKB >= 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(sizeKB))} KB`;
     setActivityFileSize(sizeFormatted);
 
-    if (file.size > 3 * 1024 * 1024) {
-      try {
-        const idbKey = await saveMediaBlobToIndexedDB(file);
-        const blobPreview = URL.createObjectURL(file);
-        setActivityFileDisplayUrl(blobPreview);
-        setActivityFilePreview(idbKey);
-        setSubmitted(false);
-        return;
-      } catch {
-        // Fallback to FileReader below
-      }
-    }
-
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const dataUrl = ev.target?.result || null;
-      setActivityFileDisplayUrl(dataUrl);
-      setActivityFilePreview(dataUrl);
-      setSubmitted(false);
-    };
-    reader.readAsDataURL(file);
+    const blobPreview = URL.createObjectURL(file);
+    setActivityFileDisplayUrl(blobPreview);
+    setActivityFilePreview(blobPreview);
+    setSubmitted(false);
   }
 
   async function submitAnswer() {
     const trimmed = answer.trim();
-    if (!trimmed && !activityFilePreview) {
+    const titleKey = (currentMaterial.title || '').toLowerCase().trim();
+    const existingSub =
+      submissionsByMaterial[currentMaterial.id] ||
+      (titleKey ? submissionsByMaterial[titleKey] : null);
+    const existingStatus = String(existingSub?.status || '').toLowerCase();
+    const canRedo =
+      existingStatus === 'redo_requested' ||
+      existingStatus === 'needs_revision' ||
+      existingStatus === 'returned';
+
+    if (existingSub && !canRedo) {
       setDoneMsg({
-        text: 'Please write your answer/comment OR attach a file/image before submitting.',
+        text: 'This activity has already been submitted and cannot be updated unless returned by your teacher.',
         error: true,
       });
+      return;
+    }
+
+    if (!activityFileObj) {
+      setDoneMsg({
+        text: 'Please attach a photo, video, or activity file before submitting.',
+        error: true,
+      });
+      return;
+    }
+
+    if (!selectedChild?.id || selectedChild?.approval_status !== 'approved') {
+      const childErr = 'Your child enrollment must be approved by the teacher before submitting activities.';
+      setDoneMsg({ text: childErr, error: true });
+      feedback.error(childErr);
+      return;
+    }
+
+    const matchedAssignment =
+      assignedActivities.find((a) => a.material_id && a.material_id === currentMaterial.id) ||
+      assignedActivities.find((a) => (a.title || '').toLowerCase().trim() === titleKey) ||
+      null;
+
+    if (!matchedAssignment) {
+      const noAsgMsg =
+        'This material is not linked to an active weekly class assignment yet. Please submit under Teacher\'s Uploads -> Assigned Weekly Curriculum Activities.';
+      setDoneMsg({ text: noAsgMsg, error: true });
+      feedback.error(noAsgMsg);
       return;
     }
 
     setSubmittingAnswer(true);
     setDoneMsg({ text: '', error: false });
 
-    const titleKey = (currentMaterial.title || '').toLowerCase().trim();
-    const existingSub =
-      submissionsByMaterial[currentMaterial.id] ||
-      (titleKey ? submissionsByMaterial[titleKey] : null);
-    const wasChecked = Boolean(existingSub?.teacher_checked);
-
-    const updated = new Set(completedIds);
-    updated.add(currentMaterial.id);
-    if (titleKey) updated.add(titleKey);
-    setCompletedIds(updated);
     try {
-      localStorage.setItem(`earlylearn_done_${currentUserId}`, JSON.stringify(Array.from(updated)));
-    } catch {
-      // ignore
-    }
+      await submitChildActivityWithFile({
+        assignmentId: matchedAssignment.id,
+        studentId: selectedChild.id,
+        notes: trimmed,
+        file: activityFileObj,
+      });
 
-    const uploadedAtStr = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-
-    const submissionPayload = JSON.stringify({
-      __submission_meta: true,
-      answer_text: trimmed || (activityFileName ? `Attached file: ${activityFileName}` : 'Submitted activity'),
-      student_id: currentUserId,
-      student_name: greetingName,
-      material_id: currentMaterial.id,
-      material_title: currentMaterial.title,
-      category: currentMaterial.category_name || 'Teacher Assigned Activity',
-      file_url: activityFilePreview || null,
-      file_name: activityFileName || '',
-      file_type: activityFileType || '',
-      file_size: activityFileSize || '',
-      uploaded_at: uploadedAtStr,
-      teacher_checked: wasChecked,
-    });
-
-    let savedSubId = existingSub?.id || 'sub-' + Date.now();
-    try {
-      const isMatUuid =
-        typeof currentMaterial.id === 'string' &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentMaterial.id);
-      const isExistingSubUuid =
-        typeof existingSub?.id === 'string' &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(existingSub.id);
-
-      if (isExistingSubUuid) {
-        await supabase
-          .from('submissions')
-          .update({
-            answer_text: submissionPayload,
-            status: wasChecked ? 'checked' : 'submitted',
-          })
-          .eq('id', existingSub.id);
-      } else {
-        const { data: inserted } = await supabase
-          .from('submissions')
-          .insert({
-            material_id: isMatUuid ? currentMaterial.id : null,
-            student_id: currentUserId,
-            answer_text: submissionPayload,
-            status: 'submitted',
-          })
-          .select('id')
-          .single();
-        if (inserted?.id) savedSubId = inserted.id;
-      }
+      await loadCurriculumFlowForChild();
+      setActivityFileObj(null);
+      setSubmitted(true);
+      setDoneMsg({ text: 'Activity submitted to your teacher!', error: false });
+      feedback.success(`Submitted ${currentMaterial.title} for teacher review.`);
     } catch (err) {
-      console.warn('Supabase submission save error:', err);
+      const friendly = formatFriendlyProgressError(err, 'Could not submit activity. Please try again.');
+      setDoneMsg({ text: friendly, error: true });
+      feedback.error(friendly);
+    } finally {
+      setSubmittingAnswer(false);
     }
-
-    // Update local submissions map & studentUploads so it appears immediately everywhere (1 record per activity)
-    const newSubEntry = {
-      id: savedSubId,
-      material_id: currentMaterial.id,
-      material_title: currentMaterial.title,
-      answer_text: trimmed,
-      file_url: activityFilePreview || null,
-      file_name: activityFileName || '',
-      file_type: activityFileType || '',
-      file_size: activityFileSize || '',
-      status: wasChecked ? 'checked' : 'submitted',
-      teacher_checked: wasChecked,
-      created_at: new Date().toISOString(),
-    };
-    setSubmissionsByMaterial((prev) => ({
-      ...prev,
-      [currentMaterial.id]: newSubEntry,
-      ...(titleKey ? { [titleKey]: newSubEntry } : {}),
-    }));
-
-    const newUploadItem = {
-      id: savedSubId,
-      studentId: currentUserId,
-      studentName: greetingName,
-      title: currentMaterial.title,
-      category: currentMaterial.category_name || 'Teacher Assigned Activity',
-      note: trimmed,
-      mediaUrl: activityFilePreview || null,
-      fileName: activityFileName || '',
-      fileType: activityFileType || '',
-      fileSize: activityFileSize || '',
-      uploadedAt: uploadedAtStr,
-      teacherChecked: wasChecked,
-      status: wasChecked ? 'Checked by Teacher' : 'Submitted • Waiting for Teacher',
-    };
-
-    const updatedUploads = [
-      newUploadItem,
-      ...studentUploads.filter((u) => (u.title || '').toLowerCase().trim() !== titleKey),
-    ];
-    setStudentUploads(updatedUploads);
-    try {
-      localStorage.setItem(`earlylearn_student_uploads_${currentUserId}`, JSON.stringify(updatedUploads));
-      localStorage.setItem('earlylearn_student_uploads', JSON.stringify(updatedUploads));
-    } catch {
-      // ignore
-    }
-
-    await feedback.withLoader(async () => {});
-    setSubmittingAnswer(false);
-    setSubmitted(true);
   }
 
   // --- Student Upload Submission ---
@@ -1481,10 +1353,12 @@ export default function StudentDashboard({ profile }) {
       const validation = validateActivityFile(file);
       if (!validation.valid) {
         setUploadMsg({ text: validation.error, type: 'error' });
+        setUploadFileObj(null);
         e.target.value = '';
         return;
       }
       setUploadMsg({ text: '', type: '' });
+      setUploadFileObj(file);
       setUploadFileName(file.name);
       const ext = file.name.split('.').pop()?.toUpperCase() || 'FILE';
       setUploadFileType(ext);
@@ -1493,116 +1367,78 @@ export default function StudentDashboard({ profile }) {
         sizeKB >= 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(sizeKB))} KB`;
       setUploadFileSize(sizeFormatted);
 
-      if (file.size > 3 * 1024 * 1024) {
-        try {
-          const idbKey = await saveMediaBlobToIndexedDB(file);
-          const blobPreview = URL.createObjectURL(file);
-          setUploadFileDisplayUrl(blobPreview);
-          setUploadFilePreview(idbKey);
-          return;
-        } catch {
-          // Fallback to FileReader below
-        }
-      }
-
-      const reader = new FileReader();
-      reader.onload = (uploadEvent) => {
-        const dataUrl = uploadEvent.target?.result;
-        setUploadFileDisplayUrl(dataUrl);
-        setUploadFilePreview(dataUrl);
-      };
-      reader.readAsDataURL(file);
+      const blobPreview = URL.createObjectURL(file);
+      setUploadFileDisplayUrl(blobPreview);
+      setUploadFilePreview(blobPreview);
     }
   }
 
   async function handleStudentUploadSubmit(e) {
     e.preventDefault();
-    if (!uploadTitle.trim()) {
-      setUploadMsg({ text: 'Please provide a title for your activity.', type: 'error' });
+    if (!selectedChild?.id || selectedChild?.approval_status !== 'approved') {
+      const msg = 'An approved child enrollment is required before uploading work.';
+      setUploadMsg({ text: msg, type: 'error' });
+      feedback.error(msg);
+      return;
+    }
+
+    const openAssignments = assignedActivities.filter((a) => {
+      const st = String(a.submission?.status || '').toLowerCase();
+      return !st || st === 'redo_requested' || st === 'returned' || st === 'needs_revision';
+    });
+
+    const targetAssignmentId =
+      uploadAssignmentId || (openAssignments.length === 1 ? openAssignments[0].id : '');
+
+    if (!targetAssignmentId) {
+      const msg = openAssignments.length === 0
+        ? 'No open assigned activities are waiting for upload right now.'
+        : 'Please choose which assigned activity this upload is for.';
+      setUploadMsg({ text: msg, type: 'error' });
+      feedback.error(msg);
+      return;
+    }
+
+    if (!uploadFileObj) {
+      const msg = 'Please attach a photo, video, or activity file before submitting.';
+      setUploadMsg({ text: msg, type: 'error' });
+      feedback.error(msg);
       return;
     }
 
     setUploading(true);
     setUploadMsg({ text: '', type: '' });
 
-    const uploadedAtStr = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-
-    const newUpload = {
-      id: 'stu-up-' + Date.now(),
-      studentId: currentUserId,
-      studentName: greetingName,
-      title: uploadTitle.trim(),
-      category: uploadCategory,
-      note: uploadNote.trim(),
-      mediaUrl: uploadFilePreview || null,
-      fileName: uploadFileName || '',
-      fileType: uploadFileType || '',
-      fileSize: uploadFileSize || '',
-      uploadedAt: uploadedAtStr,
-      status: 'Submitted to Teacher',
-      cdc_name: adviserInfo?.cdcName || profile?.cdc_name || '',
-      barangay: studentBarangay || profile?.barangay || '',
-      teacherId: profile?.teacher_id || null,
-      teacherName: adviserInfo?.name || null,
-    };
-
-    const updatedUploads = [newUpload, ...studentUploads];
-    setStudentUploads(updatedUploads);
-
     try {
-      localStorage.setItem(
-        `earlylearn_student_uploads_${currentUserId}`,
-        JSON.stringify(updatedUploads)
-      );
-      localStorage.setItem('earlylearn_student_uploads', JSON.stringify(updatedUploads));
-    } catch {
-      // ignore
-    }
-
-    try {
-      const submissionPayload = JSON.stringify({
-        __submission_meta: true,
-        answer_text: uploadNote.trim() || `Uploaded work: ${uploadTitle.trim()}`,
-        student_id: currentUserId,
-        student_name: greetingName,
-        material_id: null,
-        material_title: uploadTitle.trim(),
-        category: uploadCategory,
-        file_url: uploadFilePreview || null,
-        file_name: uploadFileName || '',
-        file_type: uploadFileType || '',
-        file_size: uploadFileSize || '',
-        uploaded_at: uploadedAtStr,
-        cdc_name: adviserInfo?.cdcName || profile?.cdc_name || '',
-        barangay: studentBarangay || profile?.barangay || '',
-        teacher_id: profile?.teacher_id || null,
-        teacher_name: adviserInfo?.name || null,
+      const noteText = [uploadTitle.trim(), uploadNote.trim()].filter(Boolean).join(' — ');
+      await submitChildActivityWithFile({
+        assignmentId: targetAssignmentId,
+        studentId: selectedChild.id,
+        notes: noteText,
+        file: uploadFileObj,
       });
 
-      await supabase.from('submissions').insert({
-        student_id: currentUserId,
-        answer_text: submissionPayload,
-        status: 'submitted',
-      });
+      await loadCurriculumFlowForChild();
+      feedback.success('Submitted activity work to your teacher!');
+      setIsUploadModalOpen(false);
+      setUploadAssignmentId('');
+      setUploadTitle('');
+      setUploadNote('');
+      setUploadFileObj(null);
+      setUploadFilePreview(null);
+      setUploadFileDisplayUrl(null);
+      setUploadFileName('');
+      setUploadFileType('');
+      setUploadFileSize('');
+      setUploadMsg({ text: '', type: '' });
+      setActivityTab('student_uploads');
     } catch (err) {
-      console.warn('Note on Supabase submission insert:', err);
+      const friendly = formatFriendlyProgressError(err, 'Could not upload activity. Please try again.');
+      setUploadMsg({ text: friendly, type: 'error' });
+      feedback.error(friendly);
+    } finally {
+      setUploading(false);
     }
-
-    await feedback.withLoader(async () => {});
-    setUploading(false);
-    setIsUploadModalOpen(false);
-    setUploadTitle('');
-    setUploadNote('');
-    setUploadFilePreview(null);
-    setUploadFileName('');
-    setUploadFileType('');
-    setUploadFileSize('');
-    setUploadMsg({ text: '', type: '' });
-    setActivityTab('student_uploads');
   }
 
   const NAV_ITEMS = [
@@ -2010,7 +1846,7 @@ export default function StudentDashboard({ profile }) {
                           }`}
                       >
                         <Icon name="cloud" className="w-3.5 h-3.5 shrink-0" />
-                        <span>Teacher&apos;s Uploads ({teacherActivities.length})</span>
+                        <span>Teacher&apos;s Uploads ({teacherActivities.length + assignedActivities.length})</span>
                       </button>
                       <button
                         type="button"
@@ -2034,6 +1870,7 @@ export default function StudentDashboard({ profile }) {
                           assignedActivities={assignedActivities}
                           loading={assignedActivitiesLoading}
                           onSubmitted={loadCurriculumFlowForChild}
+                          onPreviewFile={handleOpenStudentPreviewModal}
                         />
                         {teacherActivities.length === 0 && assignedActivities.length === 0 ? (
                           <div className="p-6 rounded-[22px] bg-[#FAF5EC] border border-[#E5DCC9] text-center space-y-2">
@@ -2220,6 +2057,11 @@ export default function StudentDashboard({ profile }) {
                                               <span>Checked by Teacher</span>
                                               <Icon name="check-circle" className="w-3 h-3 text-emerald-700 shrink-0" />
                                             </span>
+                                          ) : String(u.rawStatus || u.status || '').toLowerCase().includes('redo') ? (
+                                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                                              <span>Redo Requested</span>
+                                              <Icon name="warning" className="w-3 h-3 text-rose-700 shrink-0" />
+                                            </span>
                                           ) : (
                                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
                                               <span>Waiting for Teacher</span>
@@ -2247,14 +2089,6 @@ export default function StudentDashboard({ profile }) {
                                         >
                                           <Icon name={isVid ? 'play' : 'eye'} className="w-3.5 h-3.5 shrink-0" />
                                           <span>{isVid ? 'Play' : 'View'}</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleOpenOrDownloadFile(u.mediaUrl, u.fileName || 'student-upload', 'download')}
-                                          className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer flex items-center gap-1"
-                                        >
-                                          <Icon name="download" className="w-3.5 h-3.5 shrink-0" />
-                                          <span>Download</span>
                                         </button>
                                       </div>
                                     )}
@@ -2720,7 +2554,7 @@ export default function StudentDashboard({ profile }) {
                         }`}
                     >
                       <Icon name="cloud" className="w-3.5 h-3.5 shrink-0" />
-                      <span>Teacher&apos;s Uploads ({teacherActivities.length})</span>
+                      <span>Teacher&apos;s Uploads ({teacherActivities.length + assignedActivities.length})</span>
                     </button>
                     <button
                       type="button"
@@ -2743,6 +2577,7 @@ export default function StudentDashboard({ profile }) {
                         assignedActivities={assignedActivities}
                         loading={assignedActivitiesLoading}
                         onSubmitted={loadCurriculumFlowForChild}
+                        onPreviewFile={handleOpenStudentPreviewModal}
                       />
                       {teacherActivities.length === 0 && assignedActivities.length === 0 ? (
                         <div className="p-8 text-center text-xs text-[#7A748A]">
@@ -2909,6 +2744,11 @@ export default function StudentDashboard({ profile }) {
                                             <span>Checked by Teacher</span>
                                             <Icon name="check-circle" className="w-3 h-3 text-emerald-700 shrink-0" />
                                           </span>
+                                        ) : String(u.rawStatus || u.status || '').toLowerCase().includes('redo') ? (
+                                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
+                                            <span>Redo Requested</span>
+                                            <Icon name="warning" className="w-3 h-3 text-rose-700 shrink-0" />
+                                          </span>
                                         ) : (
                                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
                                             <span>Waiting for Teacher</span>
@@ -2936,14 +2776,6 @@ export default function StudentDashboard({ profile }) {
                                       >
                                         <Icon name={isVid ? 'play' : 'eye'} className="w-3.5 h-3.5 shrink-0" />
                                         <span>{isVid ? 'Play' : 'View'}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenOrDownloadFile(u.mediaUrl, u.fileName || 'student-upload', 'download')}
-                                        className="px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold cursor-pointer flex items-center gap-1"
-                                      >
-                                        <Icon name="download" className="w-3.5 h-3.5 shrink-0" />
-                                        <span>Download</span>
                                       </button>
                                     </div>
                                   )}
@@ -3892,7 +3724,9 @@ export default function StudentDashboard({ profile }) {
                       submissionsByMaterial[String(currentMaterial?.title || '').trim().toLowerCase()];
                     const currentSubStatus = String(currentSubmission?.status || '').toLowerCase();
                     const isReturnedForRevision =
-                      currentSubStatus === 'needs_revision' || currentSubStatus === 'returned';
+                      currentSubStatus === 'needs_revision' ||
+                      currentSubStatus === 'returned' ||
+                      currentSubStatus === 'redo_requested';
                     const isSubmissionLocked =
                       (submitted || isActivityCompleted(currentMaterial)) && !isReturnedForRevision;
                     return (
@@ -4011,6 +3845,7 @@ export default function StudentDashboard({ profile }) {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setActivityFileObj(null);
                                       setActivityFilePreview(null);
                                       setActivityFileDisplayUrl(null);
                                       setActivityFileName('');
@@ -4124,13 +3959,43 @@ export default function StudentDashboard({ profile }) {
               </div>
 
               <form onSubmit={handleStudentUploadSubmit} className="space-y-3.5 text-xs">
+                {(() => {
+                  const openAssignments = assignedActivities.filter((a) => {
+                    const st = String(a.submission?.status || '').toLowerCase();
+                    return !st || st === 'redo_requested' || st === 'returned' || st === 'needs_revision';
+                  });
+                  return openAssignments.length === 0 ? (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                      No open weekly class assignments are pending for {greetingName} right now. Once your teacher assigns an activity (or asks for a redo), it will appear here.
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block font-bold text-[#3a3226] mb-1">
+                        Assigned Activity *
+                      </label>
+                      <select
+                        required
+                        value={uploadAssignmentId || (openAssignments.length === 1 ? openAssignments[0].id : '')}
+                        onChange={(e) => setUploadAssignmentId(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs font-bold text-[#3a3226] outline-none focus:border-coral"
+                      >
+                        {openAssignments.length > 1 && <option value="">Select an assigned activity...</option>}
+                        {openAssignments.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.title || a.topics?.title}{a.week_label ? ` (${a.week_label})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
+
                 <div>
                   <label className="block font-bold text-[#3a3226] mb-1">
-                    Activity Title *
+                    Note Title (Optional)
                   </label>
                   <input
                     type="text"
-                    required
                     placeholder="e.g. My Family Drawing, Action Song Video..."
                     value={uploadTitle}
                     onChange={(e) => setUploadTitle(e.target.value)}
@@ -4159,7 +4024,7 @@ export default function StudentDashboard({ profile }) {
 
                 <div>
                   <label className="block font-bold text-[#3a3226] mb-1">
-                    Attach Image, File, or Video (Photo, PDF, Word, Worksheet, MP4 Video)
+                    Attach Photo, Document, or Video * (Required, Max 25 MB)
                   </label>
                   <div className="mb-2 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[10.5px] font-bold text-amber-900 flex items-start gap-1.5">
                     <Icon name="ruler" className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
@@ -4167,7 +4032,8 @@ export default function StudentDashboard({ profile }) {
                   </div>
                   <input
                     type="file"
-                    accept="image/*,video/*,.mp4,.webm,.mov,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt"
+                    required
+                    accept="image/*,video/*,.mp4,.webm,.mov,.pdf,.doc,.docx"
                     onChange={handleFileChange}
                     className="w-full text-xs text-gray-500 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-coral/10 file:text-coral-deep hover:file:bg-coral/20 cursor-pointer"
                   />
@@ -4219,6 +4085,7 @@ export default function StudentDashboard({ profile }) {
                           <button
                             type="button"
                             onClick={() => {
+                              setUploadFileObj(null);
                               setUploadFilePreview(null);
                               setUploadFileDisplayUrl(null);
                               setUploadFileName('');
@@ -4358,6 +4225,7 @@ export default function StudentDashboard({ profile }) {
                     ) : isVid ? (
                       <video
                         controls
+                        controlsList="nodownload"
                         playsInline
                         src={fUrl}
                         className="w-full aspect-video rounded-xl bg-black"
@@ -4370,7 +4238,7 @@ export default function StudentDashboard({ profile }) {
                       />
                     ) : isPdf ? (
                       <iframe
-                        src={fUrl}
+                        src={`${fUrl}${fUrl.includes('#') ? '' : '#toolbar=0'}`}
                         title={fName}
                         className="w-full h-[380px] rounded-xl bg-white"
                       />
@@ -4386,24 +4254,9 @@ export default function StudentDashboard({ profile }) {
                         <Icon name="paperclip" className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">{fName} {studentPreviewModal.fileSize ? `(${studentPreviewModal.fileSize})` : ''}</span>
                       </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenOrDownloadFile(studentPreviewModal.fileUrl, fName, 'view')}
-                          className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold cursor-pointer flex items-center gap-1"
-                        >
-                          <Icon name="search" className="w-3.5 h-3.5 shrink-0" />
-                          <span>Open in New Tab</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenOrDownloadFile(studentPreviewModal.fileUrl, fName, 'download')}
-                          className="px-3 py-1.5 rounded-xl bg-white border border-gray-300 text-slate-700 text-xs font-extrabold cursor-pointer flex items-center gap-1"
-                        >
-                          <Icon name="download" className="w-3.5 h-3.5 shrink-0" />
-                          <span>Download</span>
-                        </button>
-                      </div>
+                      <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                        In-app view only
+                      </span>
                     </div>
                   </div>
                 )}
