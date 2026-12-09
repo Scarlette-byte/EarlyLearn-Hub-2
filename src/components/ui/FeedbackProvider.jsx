@@ -69,6 +69,16 @@ export const feedback = {
   toast: (message, type = 'success') => {
     if (globalToast) globalToast({ message, type });
   },
+  success: (opts) => {
+    if (typeof opts === 'string') {
+      if (globalToast) {
+        globalToast({ message: opts, type: 'success' });
+        return Promise.resolve();
+      }
+      return enqueue({ type: 'success', message: opts });
+    }
+    return enqueue({ type: 'success', ...opts });
+  },
 };
 
 export function useFeedback() {
@@ -102,6 +112,13 @@ const TYPE_META = {
     title: 'Notice',
     icon: 'info',
     badgeClass: 'bg-ui-surface-subtle text-brand-forest border border-ui-border',
+    btnClass: 'bg-brand-forest hover:bg-brand-forest-deep text-white',
+    critical: false,
+  },
+  success: {
+    title: 'Success',
+    icon: 'check-circle',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
     btnClass: 'bg-brand-forest hover:bg-brand-forest-deep text-white',
     critical: false,
   },
