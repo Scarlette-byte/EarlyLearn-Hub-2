@@ -130,204 +130,9 @@ export const preK2Curriculum = [
   },
 ];
 
-// Real 46 Child Development Centers from official MSWDO Manolo Fortich Records
-export const realCdcsList = [
-  { id: 'cdc-01', barangay: 'Agusan Canyon', name: 'Balanban Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 94 },
-  { id: 'cdc-02', barangay: 'Agusan Canyon', name: 'Agusan Canyon Child Development Center', capacity: 30, enrolledCount: 28, attendanceRate: 92 },
-  { id: 'cdc-03', barangay: 'Agusan Canyon', name: 'Kisabong Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 90 },
-  { id: 'cdc-04', barangay: 'Alae', name: 'Alae Child Development Center', capacity: 35, enrolledCount: 32, attendanceRate: 95 },
-  { id: 'cdc-05', barangay: 'Alae', name: 'Purok-8 Child Development Center', capacity: 25, enrolledCount: 21, attendanceRate: 91 },
-  { id: 'cdc-06', barangay: 'Alae', name: 'Sta. Cruz Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 93 },
-  { id: 'cdc-07', barangay: 'Alae', name: 'San Isidro Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 89 },
-  { id: 'cdc-08', barangay: 'Alae', name: 'Purok 3 Alae Child Development Center', capacity: 24, enrolledCount: 22, attendanceRate: 92 },
-  { id: 'cdc-09', barangay: 'Alae', name: 'Batingtingan Child Development Center', capacity: 26, enrolledCount: 23, attendanceRate: 90 },
-  { id: 'cdc-10', barangay: 'Dahilayan', name: 'Dahilayan Child Development Center', capacity: 25, enrolledCount: 21, attendanceRate: 94 },
-  { id: 'cdc-11', barangay: 'Dalirig', name: 'Sabangan Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 91 },
-  { id: 'cdc-12', barangay: 'Dalirig', name: 'Abyawan Child Development Center', capacity: 20, enrolledCount: 17, attendanceRate: 88 },
-  { id: 'cdc-13', barangay: 'Dalirig', name: 'Diamante Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 92 },
-  { id: 'cdc-14', barangay: 'Dalirig', name: 'Dalirig Child Development Center', capacity: 35, enrolledCount: 31, attendanceRate: 93 },
-  { id: 'cdc-15', barangay: 'Damilag', name: 'Miranda Child Development Center', capacity: 25, enrolledCount: 23, attendanceRate: 94 },
-  { id: 'cdc-16', barangay: 'Damilag', name: 'Centro Damilag Child Development Center', capacity: 35, enrolledCount: 33, attendanceRate: 96 },
-  { id: 'cdc-17', barangay: 'Damilag', name: 'Menzi Child Development Center', capacity: 28, enrolledCount: 26, attendanceRate: 93 },
-  { id: 'cdc-18', barangay: 'Damilag', name: 'PCH-1 Child Development Center', capacity: 28, enrolledCount: 25, attendanceRate: 92 },
-  { id: 'cdc-19', barangay: 'Dicklum', name: 'Fair Child Development Center', capacity: 26, enrolledCount: 24, attendanceRate: 91 },
-  { id: 'cdc-20', barangay: 'Dicklum', name: 'National Child Development Center', capacity: 30, enrolledCount: 27, attendanceRate: 95 },
-  { id: 'cdc-21', barangay: 'Guilang-Guilang', name: 'Upper Guilang-Guilang Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 89 },
-  { id: 'cdc-22', barangay: 'Guilang-Guilang', name: 'Consolacion Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 90 },
-  { id: 'cdc-23', barangay: 'Guilang-Guilang', name: 'Poblacion Guilang-Guilang Child Development Center', capacity: 28, enrolledCount: 25, attendanceRate: 93 },
-  { id: 'cdc-24', barangay: 'Kalugmanan', name: 'Kalugmanan Child Development Center', capacity: 28, enrolledCount: 24, attendanceRate: 92 },
-  { id: 'cdc-25', barangay: 'Kalugmanan', name: 'Bagalangit Child Development Center', capacity: 20, enrolledCount: 17, attendanceRate: 89 },
-  { id: 'cdc-26', barangay: 'Kalugmanan', name: 'Kibulawan Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 91 },
-  { id: 'cdc-27', barangay: 'Lindaban', name: 'Lindaban Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 90 },
-  { id: 'cdc-28', barangay: 'Lindaban', name: 'Purok 5 Lindaban Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 89 },
-  { id: 'cdc-29', barangay: 'Lingion', name: 'Bliss Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 92 },
-  { id: 'cdc-30', barangay: 'Lingion', name: 'Gaboc Child Development Center', capacity: 26, enrolledCount: 23, attendanceRate: 91 },
-  { id: 'cdc-31', barangay: 'Lingion', name: 'Poblacion Lingion Child Development Center', capacity: 30, enrolledCount: 27, attendanceRate: 94 },
-  { id: 'cdc-32', barangay: 'Lingion', name: 'Zone 5 Lingion Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 90 },
-  { id: 'cdc-33', barangay: 'Lunocan', name: 'Kitam-is Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 91 },
-  { id: 'cdc-34', barangay: 'Lunocan', name: 'Cebukawan Child Development Center', capacity: 26, enrolledCount: 23, attendanceRate: 92 },
-  { id: 'cdc-35', barangay: 'Lunocan', name: 'Awol Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 89 },
-  { id: 'cdc-36', barangay: 'Lunocan', name: 'Lunocan Child Development Center', capacity: 32, enrolledCount: 29, attendanceRate: 94 },
-  { id: 'cdc-37', barangay: 'Maluko', name: 'Maluko Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 92 },
-  { id: 'cdc-38', barangay: 'Maluko', name: 'Palaopao Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 90 },
-  { id: 'cdc-39', barangay: 'Maluko', name: 'Impakibel Child Development Center', capacity: 20, enrolledCount: 17, attendanceRate: 88 },
-  { id: 'cdc-40', barangay: 'Maluko', name: 'Zigzag Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 91 },
-  { id: 'cdc-41', barangay: 'Mambatangan', name: 'Malambago Child Development Center', capacity: 24, enrolledCount: 21, attendanceRate: 91 },
-  { id: 'cdc-42', barangay: 'Mambatangan', name: 'Purok 1 Mambatangan Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 93 },
-  { id: 'cdc-43', barangay: 'Mambatangan', name: 'Purok 2 Mambatangan Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 90 },
-  { id: 'cdc-44', barangay: 'Mambatangan', name: 'Purok 3 Mambatangan Child Development Center', capacity: 24, enrolledCount: 21, attendanceRate: 92 },
-  { id: 'cdc-45', barangay: 'Mambatangan', name: 'Purok 4 Mambatangan Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 89 },
-  { id: 'cdc-46', barangay: 'Mambatangan', name: 'Purok 5 Mambatangan Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 90 },
-  { id: 'cdc-47', barangay: 'Mambatangan', name: 'Purok 7 Mambatangan Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 91 },
-  { id: 'cdc-48', barangay: 'Mampayag', name: 'Mampayag Child Development Center', capacity: 28, enrolledCount: 25, attendanceRate: 93 },
-  { id: 'cdc-49', barangay: 'Mantibugao', name: 'Zone 3 Mantibugao Child Development Center', capacity: 24, enrolledCount: 21, attendanceRate: 90 },
-  { id: 'cdc-50', barangay: 'Mantibugao', name: 'Zone 5 Mantibugao Child Development Center', capacity: 24, enrolledCount: 22, attendanceRate: 92 },
-  { id: 'cdc-51', barangay: 'Minsuro', name: 'Minsuro Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 89 },
-  { id: 'cdc-52', barangay: 'San Miguel', name: 'San Miguel Child Development', capacity: 28, enrolledCount: 26, attendanceRate: 94 },
-  { id: 'cdc-53', barangay: 'San Miguel', name: 'PCH-2 San Miguel Child Development Center', capacity: 24, enrolledCount: 21, attendanceRate: 91 },
-  { id: 'cdc-54', barangay: 'Sankanan', name: 'Gauron Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 90 },
-  { id: 'cdc-55', barangay: 'Sankanan', name: 'New Sankanan Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 93 },
-  { id: 'cdc-56', barangay: 'Sankanan', name: 'Sankanan Child Development Center', capacity: 26, enrolledCount: 24, attendanceRate: 92 },
-  { id: 'cdc-57', barangay: 'Santiago', name: 'Catablaran Child Development Center', capacity: 22, enrolledCount: 19, attendanceRate: 90 },
-  { id: 'cdc-58', barangay: 'Santiago', name: 'Santiago Child Development Center', capacity: 28, enrolledCount: 26, attendanceRate: 94 },
-  { id: 'cdc-59', barangay: 'Sto. Niño', name: 'Sto Nino Child Development Center', capacity: 30, enrolledCount: 27, attendanceRate: 95 },
-  { id: 'cdc-60', barangay: 'Sto. Niño', name: 'Aurora Child Development Center', capacity: 24, enrolledCount: 20, attendanceRate: 91 },
-  { id: 'cdc-61', barangay: 'Tankulan (Poblacion)', name: 'St. Joseph Child Development Center', capacity: 32, enrolledCount: 29, attendanceRate: 94 },
-  { id: 'cdc-62', barangay: 'Tankulan (Poblacion)', name: 'Pol-oton Child Development Center', capacity: 25, enrolledCount: 22, attendanceRate: 92 },
-  { id: 'cdc-63', barangay: 'Ticala', name: 'Ticala Child Development Center', capacity: 22, enrolledCount: 18, attendanceRate: 89 },
-  { id: 'cdc-64', barangay: 'Ticala', name: 'Upper Bunga Supervised Neighborhood Play', capacity: 20, enrolledCount: 17, attendanceRate: 90 },
-];
-
-// Complete Real Teachers List across all 64 CDCs from the MSWDO Records
-export const realTeachersList = [
-  // 1. Agusan Canyon
-  { id: 'tch-01', full_name: 'Miche Tamayon Ladao', designation: 'Child Development Teacher (CDT)', barangay: 'Agusan Canyon', cdc_name: 'Balanban Child Development Center', contact_number: '0917-210-4411', email: 'miche.ladao@earlylearn.ph' },
-  { id: 'tch-02', full_name: 'Remedios Anora Soliva', designation: 'Child Development Teacher (CDT)', barangay: 'Agusan Canyon', cdc_name: 'Agusan Canyon Child Development Center', contact_number: '0928-331-5522', email: 'remedios.soliva@earlylearn.ph' },
-  { id: 'tch-03', full_name: 'Dalia Daitan Aguilar', designation: 'Child Development Teacher (CDT)', barangay: 'Agusan Canyon', cdc_name: 'Agusan Canyon Child Development Center', contact_number: '0939-442-6633', email: 'dalia.aguilar@earlylearn.ph' },
-  { id: 'tch-04', full_name: 'Apple Cahalin Lompon (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Agusan Canyon', cdc_name: 'Kisabong Child Development Center', contact_number: '0908-553-7744', email: 'apple.lompon@earlylearn.ph' },
-
-  // 2. Alae
-  { id: 'tch-05', full_name: 'Mary Grace Gocela Abellanosa (Aide)', designation: 'Child Development Worker Aide', barangay: 'Alae', cdc_name: 'Alae Child Development Center', contact_number: '0919-664-8855', email: 'marygrace.abellanosa@earlylearn.ph' },
-  { id: 'tch-06', full_name: 'Mary Lou Abobo Villegas (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'Alae Child Development Center', contact_number: '0922-775-9966', email: 'marylou.villegas@earlylearn.ph' },
-  { id: 'tch-07', full_name: 'Aika Tan Guinayao (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'Purok-8 Child Development Center', contact_number: '0915-886-1077', email: 'aika.guinayao@earlylearn.ph' },
-  { id: 'tch-08', full_name: 'Melissa Diacosta Anlicao (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'Sta. Cruz Child Development Center', contact_number: '0932-997-2188', email: 'melissa.anlicao@earlylearn.ph' },
-  { id: 'tch-09', full_name: 'Alicia Suposo Parba', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'San Isidro Child Development Center', contact_number: '0918-108-3299', email: 'alicia.parba@earlylearn.ph' },
-  { id: 'tch-10', full_name: 'Ein Lou Ganas Taala', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'Purok 3 Alae Child Development Center', contact_number: '0927-219-4300', email: 'einlou.taala@earlylearn.ph' },
-  { id: 'tch-11', full_name: 'Christy Bacalso Panen (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Alae', cdc_name: 'Batingtingan Child Development Center', contact_number: '0938-320-5411', email: 'christy.panen@earlylearn.ph' },
-
-  // 3. Dahilayan
-  { id: 'tch-12', full_name: 'Maricris Pacanza Anasco (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Dahilayan', cdc_name: 'Dahilayan Child Development Center', contact_number: '0949-431-6522', email: 'maricris.anasco@earlylearn.ph' },
-
-  // 4. Dalirig
-  { id: 'tch-13', full_name: 'Joan Lumista Idpan', designation: 'Child Development Teacher (CDT)', barangay: 'Dalirig', cdc_name: 'Sabangan Child Development Center', contact_number: '0907-542-7633', email: 'joan.idpan@earlylearn.ph' },
-  { id: 'tch-14', full_name: 'Chesa Joy Buyoc Suldahan', designation: 'Child Development Teacher (CDT)', barangay: 'Dalirig', cdc_name: 'Abyawan Child Development Center', contact_number: '0916-653-8744', email: 'chesajoy.suldahan@earlylearn.ph' },
-  { id: 'tch-15', full_name: 'Juvy Lou Ybañez Miras', designation: 'Child Development Teacher (CDT)', barangay: 'Dalirig', cdc_name: 'Diamante Child Development Center', contact_number: '0929-764-9855', email: 'juvylou.miras@earlylearn.ph' },
-  { id: 'tch-16', full_name: 'Sharonbelle Dahinao Pandong (Aide)', designation: 'Child Development Worker Aide', barangay: 'Dalirig', cdc_name: 'Dalirig Child Development Center', contact_number: '0930-875-0966', email: 'sharonbelle.pandong@earlylearn.ph' },
-  { id: 'tch-17', full_name: 'Juliet Paduhilag Pastrano', designation: 'Child Development Teacher (CDT)', barangay: 'Dalirig', cdc_name: 'Dalirig Child Development Center', contact_number: '0945-986-1077', email: 'juliet.pastrano@earlylearn.ph' },
-  { id: 'tch-18', full_name: 'Abigail Mahilum Dorlones', designation: 'Child Development Teacher (CDT)', barangay: 'Dalirig', cdc_name: 'Dalirig Child Development Center', contact_number: '0956-097-2188', email: 'abigail.dorlones@earlylearn.ph' },
-
-  // 5. Damilag
-  { id: 'tch-19', full_name: 'Zita Doblas Dukinlay (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Damilag', cdc_name: 'Miranda Child Development Center', contact_number: '0917-108-3299', email: 'zita.dukinlay@earlylearn.ph' },
-  { id: 'tch-20', full_name: 'Jamaica Del Pilar Licuanan (Aide)', designation: 'Child Development Worker Aide', barangay: 'Damilag', cdc_name: 'Centro Damilag Child Development Center', contact_number: '0928-219-4300', email: 'jamaica.licuanan@earlylearn.ph' },
-  { id: 'tch-21', full_name: 'Rosalia Obaniana Anob (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Damilag', cdc_name: 'Centro Damilag Child Development Center', contact_number: '0939-320-5411', email: 'rosalia.anob@earlylearn.ph' },
-  { id: 'tch-22', full_name: 'Joselie Dichoso (Aide)', designation: 'Child Development Worker Aide', barangay: 'Damilag', cdc_name: 'Menzi Child Development Center', contact_number: '0908-431-6522', email: 'joselie.dichoso@earlylearn.ph' },
-  { id: 'tch-23', full_name: 'Marilou Tan Majomot', designation: 'Child Development Teacher (CDT)', barangay: 'Damilag', cdc_name: 'Menzi Child Development Center', contact_number: '0919-542-7633', email: 'marilou.majomot@earlylearn.ph' },
-  { id: 'tch-24', full_name: 'Lilibeth Omondang Aniasco', designation: 'Child Development Teacher (CDT)', barangay: 'Damilag', cdc_name: 'PCH-1 Child Development Center', contact_number: '0922-653-8744', email: 'lilibeth.aniasco@earlylearn.ph' },
-  { id: 'tch-25', full_name: 'Medal Grace Solon Sevilla (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Damilag', cdc_name: 'PCH-1 Child Development Center', contact_number: '0915-764-9855', email: 'medalgrace.sevilla@earlylearn.ph' },
-
-  // 6. Dicklum
-  { id: 'tch-26', full_name: 'Rodilyn Parreño Hubac', designation: 'Child Development Teacher (CDT)', barangay: 'Dicklum', cdc_name: 'Fair Child Development Center', contact_number: '0932-875-0966', email: 'rodilyn.hubac@earlylearn.ph' },
-  { id: 'tch-27', full_name: 'Mariam Fe Basiculan Anzano (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Dicklum', cdc_name: 'Fair Child Development Center', contact_number: '0918-986-1077', email: 'mariamfe.anzano@earlylearn.ph' },
-  { id: 'tch-28', full_name: 'Jydelle Mae Barayuga Alinar (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Dicklum', cdc_name: 'National Child Development Center', contact_number: '0927-097-2188', email: 'jydellemae.alinar@earlylearn.ph' },
-
-  // 7. Guilang-Guilang
-  { id: 'tch-29', full_name: 'Crissel Luminggo Agsic', designation: 'Child Development Teacher (CDT)', barangay: 'Guilang-Guilang', cdc_name: 'Upper Guilang-Guilang Child Development Center', contact_number: '0938-108-3299', email: 'crissel.agsic@earlylearn.ph' },
-  { id: 'tch-30', full_name: 'Merla Francis Abunda Dalunhay', designation: 'Child Development Teacher (CDT)', barangay: 'Guilang-Guilang', cdc_name: 'Consolacion Child Development Center', contact_number: '0949-219-4300', email: 'merla.dalunhay@earlylearn.ph' },
-  { id: 'tch-31', full_name: 'Ellyzen Dalunhay Logronio (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Guilang-Guilang', cdc_name: 'Poblacion Guilang-Guilang Child Development Center', contact_number: '0907-320-5411', email: 'ellyzen.logronio@earlylearn.ph' },
-  { id: 'tch-32', full_name: 'Jenelyn Hulagpay Linonsag', designation: 'Child Development Teacher (CDT)', barangay: 'Guilang-Guilang', cdc_name: 'Poblacion Guilang-Guilang Child Development Center', contact_number: '0916-431-6522', email: 'jenelyn.linonsag@earlylearn.ph' },
-
-  // 8. Kalugmanan
-  { id: 'tch-33', full_name: 'Ma. Theresa Anlagan Campos (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Kalugmanan', cdc_name: 'Kalugmanan Child Development Center', contact_number: '0929-542-7633', email: 'matheresa.campos@earlylearn.ph' },
-  { id: 'tch-34', full_name: 'Lani Anlagan Agoy-oy', designation: 'Child Development Teacher (CDT)', barangay: 'Kalugmanan', cdc_name: 'Kalugmanan Child Development Center', contact_number: '0930-653-8744', email: 'lani.agoyoy@earlylearn.ph' },
-  { id: 'tch-35', full_name: 'Adelaida Hilaylay Han-awon', designation: 'Child Development Teacher (CDT)', barangay: 'Kalugmanan', cdc_name: 'Bagalangit Child Development Center', contact_number: '0945-764-9855', email: 'adelaida.hanawon@earlylearn.ph' },
-  { id: 'tch-36', full_name: 'Cristina Panduma Orbita', designation: 'Child Development Teacher (CDT)', barangay: 'Kalugmanan', cdc_name: 'Kibulawan Child Development Center', contact_number: '0956-875-0966', email: 'cristina.orbita@earlylearn.ph' },
-
-  // 9. Lindaban
-  { id: 'tch-37', full_name: 'Emma Maginay Gawahan', designation: 'Child Development Teacher (CDT)', barangay: 'Lindaban', cdc_name: 'Lindaban Child Development Center', contact_number: '0917-986-1077', email: 'emma.gawahan@earlylearn.ph' },
-  { id: 'tch-38', full_name: 'Shawny Objero Hidalgo (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Lindaban', cdc_name: 'Purok 5 Lindaban Child Development Center', contact_number: '0928-097-2188', email: 'shawny.hidalgo@earlylearn.ph' },
-
-  // 10. Lingion
-  { id: 'tch-39', full_name: 'Hazel Mae Rosendo Cahalin', designation: 'Child Development Teacher (CDT)', barangay: 'Lingion', cdc_name: 'Bliss Child Development Center', contact_number: '0939-108-3299', email: 'hazelmae.cahalin@earlylearn.ph' },
-  { id: 'tch-40', full_name: 'Rosielyn Abalorio Gambuta (Aide)', designation: 'Child Development Worker Aide', barangay: 'Lingion', cdc_name: 'Gaboc Child Development Center', contact_number: '0908-219-4300', email: 'rosielyn.gambuta@earlylearn.ph' },
-  { id: 'tch-41', full_name: 'Esther Abalorio Gambuta', designation: 'Child Development Teacher (CDT)', barangay: 'Lingion', cdc_name: 'Gaboc Child Development Center', contact_number: '0919-320-5411', email: 'esther.gambuta@earlylearn.ph' },
-  { id: 'tch-42', full_name: 'Haidee Alinob Tabian', designation: 'Child Development Teacher (CDT)', barangay: 'Lingion', cdc_name: 'Poblacion Lingion Child Development Center', contact_number: '0922-431-6522', email: 'haidee.tabian@earlylearn.ph' },
-  { id: 'tch-43', full_name: 'Ellmefe Estrada Dap-og (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Lingion', cdc_name: 'Poblacion Lingion Child Development Center', contact_number: '0915-542-7633', email: 'ellmefe.dapog@earlylearn.ph' },
-  { id: 'tch-44', full_name: 'Meiros Mamahon Tesio', designation: 'Child Development Teacher (CDT)', barangay: 'Lingion', cdc_name: 'Zone 5 Lingion Child Development Center', contact_number: '0932-653-8744', email: 'meiros.tesio@earlylearn.ph' },
-
-  // 11. Lunocan
-  { id: 'tch-45', full_name: 'Christine Mabagal Condino (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Lunocan', cdc_name: 'Kitam-is Child Development Center', contact_number: '0918-764-9855', email: 'christine.condino@earlylearn.ph' },
-  { id: 'tch-46', full_name: 'Paz Dosdos Quinto', designation: 'Child Development Teacher (CDT)', barangay: 'Lunocan', cdc_name: 'Cebukawan Child Development Center', contact_number: '0927-875-0966', email: 'paz.quinto@earlylearn.ph' },
-  { id: 'tch-47', full_name: 'Mitzi Nillas Calapiz (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Lunocan', cdc_name: 'Cebukawan Child Development Center', contact_number: '0938-986-1077', email: 'mitzi.calapiz@earlylearn.ph' },
-  { id: 'tch-48', full_name: 'Mercedita Egam Rosales', designation: 'Child Development Teacher (CDT)', barangay: 'Lunocan', cdc_name: 'Awol Child Development Center', contact_number: '0949-097-2188', email: 'mercedita.rosales@earlylearn.ph' },
-  { id: 'tch-49', full_name: 'Ilyn Opon Leyson (CDW Aide)', designation: 'Child Development Worker Aide', barangay: 'Lunocan', cdc_name: 'Lunocan Child Development Center', contact_number: '0907-108-3299', email: 'ilyn.leyson@earlylearn.ph' },
-  { id: 'tch-50', full_name: 'Viegielou Cabrera Brobo (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Lunocan', cdc_name: 'Lunocan Child Development Center', contact_number: '0916-219-4300', email: 'viegielou.brobo@earlylearn.ph' },
-
-  // 12. Maluko
-  { id: 'tch-51', full_name: 'Lovey Guinevere Angeles Tion', designation: 'Child Development Teacher (CDT)', barangay: 'Maluko', cdc_name: 'Maluko Child Development Center', contact_number: '0929-320-5411', email: 'lovey.tion@earlylearn.ph' },
-  { id: 'tch-52', full_name: 'Melibeth Rebucas Bagnol', designation: 'Child Development Teacher (CDT)', barangay: 'Maluko', cdc_name: 'Palaopao Child Development Center', contact_number: '0930-431-6522', email: 'melibeth.bagnol@earlylearn.ph' },
-  { id: 'tch-53', full_name: 'Beverly Guinontao Binayao', designation: 'Child Development Teacher (CDT)', barangay: 'Maluko', cdc_name: 'Impakibel Child Development Center', contact_number: '0945-542-7633', email: 'beverly.binayao@earlylearn.ph' },
-  { id: 'tch-54', full_name: 'Ruchil Ragandang Moreno', designation: 'Child Development Teacher (CDT)', barangay: 'Maluko', cdc_name: 'Zigzag Child Development Center', contact_number: '0956-653-8744', email: 'ruchil.moreno@earlylearn.ph' },
-
-  // 13. Mambatangan
-  { id: 'tch-55', full_name: 'Marialyn Talugco Madrid (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Malambago Child Development Center', contact_number: '0917-764-9855', email: 'marialyn.madrid@earlylearn.ph' },
-  { id: 'tch-56', full_name: 'Cris Ella Coquilla Bautista (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 1 Mambatangan Child Development Center', contact_number: '0928-875-0966', email: 'crisella.bautista@earlylearn.ph' },
-  { id: 'tch-57', full_name: 'Ruby Lyn Estillore Cabason (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 2 Mambatangan Child Development Center', contact_number: '0939-986-1077', email: 'rubylyn.cabason@earlylearn.ph' },
-  { id: 'tch-58', full_name: 'Sheala Marie Paulo Pasiol (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 3 Mambatangan Child Development Center', contact_number: '0908-097-2188', email: 'shealamarie.pasiol@earlylearn.ph' },
-  { id: 'tch-59', full_name: 'Jocelyn Betinol Dampal', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 4 Mambatangan Child Development Center', contact_number: '0919-108-3299', email: 'jocelyn.dampal@earlylearn.ph' },
-  { id: 'tch-60', full_name: 'Fe Taña Cellar', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 5 Mambatangan Child Development Center', contact_number: '0922-219-4300', email: 'fe.cellar@earlylearn.ph' },
-  { id: 'tch-61', full_name: 'Gladys Mae Chavez (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mambatangan', cdc_name: 'Purok 7 Mambatangan Child Development Center', contact_number: '0917-330-4411', email: 'gladys.chavez@earlylearn.ph' },
-
-  // 14. Mampayag
-  { id: 'tch-62', full_name: 'Merriamae Cenia Abao (Aide)', designation: 'Child Development Worker Aide', barangay: 'Mampayag', cdc_name: 'Mampayag Child Development Center', contact_number: '0928-441-5522', email: 'merriamae.abao@earlylearn.ph' },
-  { id: 'tch-63', full_name: 'Gaudia May Pagutayao Sajol (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mampayag', cdc_name: 'Mampayag Child Development Center', contact_number: '0939-552-6633', email: 'gaudia.sajol@earlylearn.ph' },
-
-  // 15. Mantibugao
-  { id: 'tch-64', full_name: 'Jessele Monsanto Domingo (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mantibugao', cdc_name: 'Zone 3 Mantibugao Child Development Center', contact_number: '0908-663-7744', email: 'jessele.domingo@earlylearn.ph' },
-  { id: 'tch-65', full_name: 'Rojemer Jean Banaag Jayme (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Mantibugao', cdc_name: 'Zone 5 Mantibugao Child Development Center', contact_number: '0919-774-8855', email: 'rojemer.jayme@earlylearn.ph' },
-
-  // 16. Minsuro
-  { id: 'tch-66', full_name: 'Gretel Jean Bagasbas Roble (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Minsuro', cdc_name: 'Minsuro Child Development Center', contact_number: '0922-885-9966', email: 'gretel.roble@earlylearn.ph' },
-  { id: 'tch-67', full_name: 'Jocelyn Ocero Ocero', designation: 'Child Development Teacher (CDT)', barangay: 'Minsuro', cdc_name: 'Minsuro Child Development Center', contact_number: '0915-996-1077', email: 'jocelyn.ocero@earlylearn.ph' },
-
-  // 17. San Miguel
-  { id: 'tch-68', full_name: 'Darren Galindo Clementer (Aide)', designation: 'Child Development Worker Aide', barangay: 'San Miguel', cdc_name: 'San Miguel Child Development', contact_number: '0932-107-2188', email: 'darren.clementer@earlylearn.ph' },
-  { id: 'tch-69', full_name: 'Elenita Dalimo-os Bare', designation: 'Child Development Teacher (CDT)', barangay: 'San Miguel', cdc_name: 'San Miguel Child Development', contact_number: '0918-218-3299', email: 'elenita.bare@earlylearn.ph' },
-  { id: 'tch-70', full_name: 'Lara Marie Daigon Bacol (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'San Miguel', cdc_name: 'PCH-2 San Miguel Child Development Center', contact_number: '0927-329-4300', email: 'laramarie.bacol@earlylearn.ph' },
-
-  // 18. Sankanan
-  { id: 'tch-71', full_name: 'Jeralou Amolat Abaton (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Sankanan', cdc_name: 'Gauron Child Development Center', contact_number: '0938-430-5411', email: 'jeralou.abaton@earlylearn.ph' },
-  { id: 'tch-72', full_name: 'Proserfina Magdura Gabitano', designation: 'Child Development Teacher (CDT)', barangay: 'Sankanan', cdc_name: 'New Sankanan Child Development Center', contact_number: '0949-541-6522', email: 'proserfina.gabitano@earlylearn.ph' },
-  { id: 'tch-73', full_name: 'Emelyn Tunayan Suello', designation: 'Child Development Teacher (CDT)', barangay: 'Sankanan', cdc_name: 'Sankanan Child Development Center', contact_number: '0907-652-7633', email: 'emelyn.suello@earlylearn.ph' },
-
-  // 19. Santiago
-  { id: 'tch-74', full_name: 'Jasmin Dalunhay Lenonia', designation: 'Child Development Teacher (CDT)', barangay: 'Santiago', cdc_name: 'Catablaran Child Development Center', contact_number: '0916-763-8744', email: 'jasmin.lenonia@earlylearn.ph' },
-  { id: 'tch-75', full_name: 'Grace Polonio Salahag (Aide)', designation: 'Child Development Worker Aide', barangay: 'Santiago', cdc_name: 'Santiago Child Development Center', contact_number: '0929-874-9855', email: 'grace.salahag@earlylearn.ph' },
-  { id: 'tch-76', full_name: 'Mary Ann Limoan Linonia', designation: 'Child Development Teacher (CDT)', barangay: 'Santiago', cdc_name: 'Santiago Child Development Center', contact_number: '0930-985-0966', email: 'maryann.linonia@earlylearn.ph' },
-
-  // 20. Sto. Niño
-  { id: 'tch-77', full_name: 'Kith Caradine Pelaje Rautraut (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Sto. Niño', cdc_name: 'Sto Nino Child Development Center', contact_number: '0945-096-1077', email: 'kith.rautraut@earlylearn.ph' },
-  { id: 'tch-78', full_name: 'Cleofe Ventic Tongco (CDW Aide)', designation: 'Child Development Worker Aide', barangay: 'Sto. Niño', cdc_name: 'Sto Nino Child Development Center', contact_number: '0956-107-2188', email: 'cleofe.tongco@earlylearn.ph' },
-  { id: 'tch-79', full_name: 'Elajen Ganzan (CDT)', designation: 'Child Development Teacher (CDT)', barangay: 'Sto. Niño', cdc_name: 'Aurora Child Development Center', contact_number: '0917-218-3299', email: 'elajen.ganzan@earlylearn.ph' },
-
-  // 21. Tankulan
-  { id: 'tch-80', full_name: 'Jovy Cabugas Bustamante (Aide)', designation: 'Child Development Worker Aide', barangay: 'Tankulan (Poblacion)', cdc_name: 'St. Joseph Child Development Center', contact_number: '0928-329-4300', email: 'jovy.bustamante@earlylearn.ph' },
-  { id: 'tch-81', full_name: 'Andresa Panlaan Alloso', designation: 'Child Development Teacher (CDT)', barangay: 'Tankulan (Poblacion)', cdc_name: 'St. Joseph Child Development Center', contact_number: '0939-430-5411', email: 'andresa.alloso@earlylearn.ph' },
-  { id: 'tch-82', full_name: 'Ann Rocel Pagutayao Magsalay', designation: 'Child Development Teacher (CDT)', barangay: 'Tankulan (Poblacion)', cdc_name: 'Pol-oton Child Development Center', contact_number: '0908-541-6522', email: 'annrocel.magsalay@earlylearn.ph' },
-
-  // 22. Ticala
-  { id: 'tch-83', full_name: 'Thelma Paca Ramo', designation: 'Child Development Teacher (CDT)', barangay: 'Ticala', cdc_name: 'Ticala Child Development Center', contact_number: '0919-652-7633', email: 'thelma.ramo@earlylearn.ph' },
-  { id: 'tch-84', full_name: 'Lourdes Cayomoc Magdaleno', designation: 'Child Development Teacher (CDT)', barangay: 'Ticala', cdc_name: 'Upper Bunga Supervised Neighborhood Play', contact_number: '0922-763-8744', email: 'lourdes.magdaleno@earlylearn.ph' },
-];
+// Static baseline arrays removed — CDCs and Teachers are read strictly from live Supabase tables (`child_development_centers`, `teachers`).
+export const realCdcsList = [];
+export const realTeachersList = [];
 
 // Baseline Initial Curriculum Assignments (Strictly empty: no assigned topics appear until MSWDO uploads/assigns an activity from the curriculum guide)
 export const initialCurriculumAssignments = [];
@@ -430,7 +235,6 @@ export function getCleanCurriculumAssignments() {
           a.topicTitle &&
           !a.is_deleted &&
           a.topicTitle !== 'Prescribed ECCD Topic' &&
-          a.assignedDate !== '2026-10-17' &&
           !/^asg-0[1-9]|^asg-1[0-5]|^asg-07-.*|^asg-test-.*$/.test(a.id) &&
           !a.isDummy &&
           !isDummyTeacherAccount(a.teacherName)
@@ -683,38 +487,7 @@ export function normalizeTeacherName(name) {
  * Finds the matching baseline teacher in `realTeachersList` (`tch-01`..`tch-84`)
  * using baseline_id, id, previous/baseline name, current name, or non-generic email.
  */
-export function findBaselineTeacherMatch(info = {}) {
-  if (!info) return null;
-  const candidateIds = [info.baseline_id, info.id].filter(Boolean).map((v) => String(v).trim());
-  for (const cid of candidateIds) {
-    const byId = realTeachersList.find((t) => t.id === cid);
-    if (byId) return byId;
-  }
-
-  const candidateNames = [info.baseline_name, info.previous_name, info.full_name]
-    .map((n) => normalizeTeacherName(n))
-    .filter((n) => n.length >= 3);
-
-  for (const normName of candidateNames) {
-    const exactMatch = realTeachersList.find((t) => normalizeTeacherName(t.full_name) === normName);
-    if (exactMatch) return exactMatch;
-
-    const partialMatch = realTeachersList.find((t) => {
-      const btNorm = normalizeTeacherName(t.full_name);
-      return btNorm.length >= 3 && (btNorm.includes(normName) || normName.includes(btNorm));
-    });
-    if (partialMatch) return partialMatch;
-  }
-
-  const candidateEmails = [info.baseline_email, info.email]
-    .map((e) => String(e || '').trim().toLowerCase())
-    .filter((e) => e && !e.startsWith('admin@'));
-
-  for (const em of candidateEmails) {
-    const byEmail = realTeachersList.find((t) => (t.email || '').trim().toLowerCase() === em);
-    if (byEmail) return byEmail;
-  }
-
+export function findBaselineTeacherMatch() {
   return null;
 }
 
@@ -970,15 +743,8 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
 export async function fetchSyncedTeachersList(supabaseClient) {
   purgeDummyTeacherAccountsFromLocalStorage();
 
-  // Start with a fresh clone of the 84 baseline teachers
-  const roster = realTeachersList
-    .filter((t) => !isDummyTeacherAccount(t))
-    .map((t) => ({
-      ...t,
-      baseline_id: t.id,
-      full_name: cleanTeacherDisplayName(t.full_name) || t.full_name,
-      cdcs: { name: t.cdc_name, barangay: t.barangay },
-    }));
+  // Start with an empty roster populated strictly from live Supabase tables
+  const roster = [];
 
   const applyUpdateToRoster = (incoming) => {
     if (!incoming || isDummyTeacherAccount(incoming)) return;
