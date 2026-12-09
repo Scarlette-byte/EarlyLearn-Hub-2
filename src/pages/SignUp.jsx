@@ -137,22 +137,21 @@ export default function SignUp({ embedded = false, isFlipping = false }) {
           });
           if (error) {
             const msg = String(error.message || '').toLowerCase();
-            if (msg.includes('already') || msg.includes('registered')) {
-              const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-                email: authEmail,
-                password,
-              });
-              if (!signInErr && signInData?.session && !getEffectiveRole({ user: signInData.user, app_metadata: signInData.user?.app_metadata })) {
-                sessionData = signInData.session;
-              } else {
-                throw new Error('An account with this email or mobile number already exists. Please sign in instead.');
-              }
-            } else {
-              throw error;
+            if (error.status === 429 || msg.includes('rate limit') || msg.includes('too many')) {
+              throw new Error('Too many sign-up attempts in a short time. Please wait a few minutes and try again.');
             }
-          } else {
-            sessionData = data?.session || null;
+            if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
+              throw new Error('An account with this email or mobile number already exists. Please sign in instead.');
+            }
+            if (msg.includes('password') && (msg.includes('weak') || msg.includes('short') || msg.includes('characters'))) {
+              throw new Error('Please choose a stronger password (at least 8 characters with letters and numbers).');
+            }
+            if (msg.includes('invalid') && msg.includes('email')) {
+              throw new Error('Please enter a valid email address or mobile number.');
+            }
+            throw new Error('Could not create your account right now. Please check your details and try again.');
           }
+          sessionData = data?.session || null;
           if (sessionData) {
             const { error: setupErr } = await supabase.rpc('complete_google_signup', {
               p_account_type: 'parent',
