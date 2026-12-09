@@ -13,14 +13,17 @@ export default function MswdOverview({
   profile,
   learnersCount = 0,
   preKCount = 0,
+  bracketCounts = null,
   learnersLoading = false,
   learnersError = '',
   cdcsCount = 0,
+  barangaysCount = 0,
   cdcsLoading = false,
   cdcsError = '',
   teachersCount = 0,
   pendingVerificationCount = 0,
   assessmentsCount = 0,
+  onRetry,
   onNavigateTab,
 }) {
 
@@ -216,7 +219,8 @@ export default function MswdOverview({
             })()}
           </h2>
           <p className="text-xs sm:text-sm text-dash-ink-soft leading-relaxed m-0">
-            Managing early childhood care, daycare center operations, and developmental milestones for children aged 3 to 4 years old across all 22 barangays of our municipality.
+            Managing early childhood care, daycare center operations, and developmental milestones across{' '}
+            {barangaysCount > 0 ? `${barangaysCount} barangays` : 'all participating barangays'} of our municipality.
           </p>
         </div>
 
@@ -269,15 +273,37 @@ export default function MswdOverview({
               Barangay Enrollee Population
             </h4>
             <p className="text-xs text-dash-ink-soft leading-relaxed">
-              Official municipal population census covering 3,041 enrollees across all 22 Barangays and 62 Child Development Centers (Pre-K 1: 1,001 • Pre-K 2: 1,596 • ITED: 439 • 5 Yrs: 5).
+              {learnersLoading
+                ? 'Loading live municipal enrollment figures...'
+                : learnersError
+                  ? 'Live enrollment breakdown is currently unavailable.'
+                  : bracketCounts
+                    ? `Live database records across ${cdcsCount ?? 0} CDCs (Pre-K 1: ${bracketCounts.preK1 ?? 0} • Pre-K 2: ${bracketCounts.preK2 ?? 0} • Infants & Toddlers: ${bracketCounts.ited ?? 0} • 5 Yrs+: ${bracketCounts.kinder ?? 0}).`
+                    : `Live database enrollment figures across ${cdcsCount ?? 0} Child Development Centers.`}
             </p>
             <div className="pt-2 flex items-center justify-between text-xs font-bold text-accent">
               <span>
-                {learnersLoading
-                  ? 'Loading live learner count...'
-                  : learnersError
-                    ? 'Live count unavailable • Census: 3,041'
-                    : `${preKCount ?? learnersCount ?? 0} Registered in DB • Census: 3,041`}
+                {learnersLoading ? (
+                  'Loading live learner count...'
+                ) : learnersError ? (
+                  <span className="inline-flex items-center gap-2 text-rose-700">
+                    <span>Live count unavailable</span>
+                    {onRetry && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRetry();
+                        }}
+                        className="underline font-bold cursor-pointer bg-transparent border-none text-rose-800 p-0"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  `${preKCount ?? learnersCount ?? 0} Pre-K (3–4.11 y/o) • ${learnersCount ?? 0} Total Registered`
+                )}
               </span>
               <span>Open →</span>
             </div>
@@ -300,7 +326,7 @@ export default function MswdOverview({
               Daycare Center Monitoring
             </h4>
             <p className="text-xs text-dash-ink-soft leading-relaxed">
-              View each daycare center’s registered toddlers, daycare workers, capacity limits, and monthly attendance summaries.
+              View each daycare center’s registered children, daycare workers, capacity limits, and monitoring summaries.
             </p>
             <div className="pt-2 flex items-center justify-between text-xs font-bold text-[#1E5B94]">
               <span>
@@ -308,7 +334,7 @@ export default function MswdOverview({
                   ? 'Loading centers...'
                   : cdcsError
                     ? 'Centers count unavailable'
-                    : `${cdcsCount ?? 0} Centers Across 22 Barangays`}
+                    : `${cdcsCount ?? 0} Centers${barangaysCount > 0 ? ` Across ${barangaysCount} Barangays` : ''}`}
               </span>
               <span>Open →</span>
             </div>

@@ -9,14 +9,11 @@ import {
   preK2Curriculum,
   getCleanCurriculumAssignments,
   extractMswdTopicChoices,
-  realTeachersList,
-  realCdcsList,
   isAuthenticSupabaseMaterial,
   getCleanTeacherModulesList,
   doesAssignmentMatchTeacher,
   normalizeTeacherName,
   cleanTeacherDisplayName,
-  findBaselineTeacherMatch,
   saveTeacherProfileSyncToSupabase,
 } from '../lib/curriculumData.js';
 import {
@@ -331,6 +328,7 @@ const [myCdcId, setMyCdcId] = useState(profile?.cdc_id || '');
 const [myCdcName, setMyCdcName] = useState(profile?.cdc_name || null);
 const [customCdcMode, setCustomCdcMode] = useState(false);
 const [customCdcInput, setCustomCdcInput] = useState('');
+const [dbCdcs, setDbCdcs] = useState([]);
 const [myBio, setMyBio] = useState('');
 const [profileSaving, setProfileSaving] = useState(false);
 const [profileMsg, setProfileMsg] = useState({ text: '', type: '' });
@@ -375,7 +373,6 @@ const myAssignedTopics = useMemo(() => {
       !a ||
       !a.topicTitle ||
       a.topicTitle === 'Prescribed ECCD Topic' ||
-      a.assignedDate === '2026-10-17' ||
       a.isDummy ||
       /^asg-0[1-9]|^asg-1[0-5]|^asg-07-.*|^asg-test-.*$/.test(a.id)
     ) {
@@ -2641,7 +2638,7 @@ const handleFileSelected = async (file) => {
     if (parenMatch && parenMatch[1] && !loadedCdcName) {
       const parenText = parenMatch[1].trim();
       if (/center|cdc|play/i.test(parenText)) {
-        const matchedCdc = realCdcsList.find(
+        const matchedCdc = dbCdcs.find(
           (c) => c.name.toLowerCase() === parenText.toLowerCase()
         );
         loadedCdcName = matchedCdc ? matchedCdc.name : parenText;
@@ -2649,26 +2646,16 @@ const handleFileSelected = async (file) => {
       }
     }
 
-    const cleanedLoadedName = cleanTeacherDisplayName(rawLoadedName);
-
-    // 5. Match with baseline teacher in `realTeachersList`
-    const baselineMatch = findBaselineTeacherMatch({
-      id: currentUserId,
-      baseline_id: loadedBaselineId,
-      full_name: cleanedLoadedName,
-      email: loadedEmail,
-      barangay: loadedBarangay,
-      cdc_name: loadedCdcName,
-    });
-
-    if (baselineMatch) {
-      baselineTeacherRef.current = baselineMatch;
-      if (!cleanedLoadedName) rawLoadedName = baselineMatch.full_name;
-      if (!loadedBarangay) loadedBarangay = baselineMatch.barangay;
-      if (!loadedCdcName) loadedCdcName = baselineMatch.cdc_name;
-      if (!loadedContact) loadedContact = baselineMatch.contact_number;
-      if (!loadedEmail) loadedEmail = baselineMatch.email;
-    }
+    try {
+      const { data: cdcRows } = await supabase
+        .from('child_development_centers')
+        .select('id, name, barangay, barangays(name)')
+        .is('deleted_at', null)
+        .order('name');
+      if (Array.isArray(cdcRows)) {
+        setDbCdcs(cdcRows.map((c) => ({ ...c, barangay: c.barangay || c.barangays?.name || '' })));
+      }
+    } catch {}
 
     const finalCleanName = cleanTeacherDisplayName(rawLoadedName);
 
@@ -2698,7 +2685,7 @@ const handleFileSelected = async (file) => {
             full_name: finalCleanName,
             barangay: loadedBarangay || undefined,
             cdc_name: loadedCdcName || undefined,
-            baseline_id: baselineMatch?.id || loadedBaselineId || undefined,
+            baseline_id: loadedBaselineId || undefined,
           },
         });
       } catch {
@@ -2706,9 +2693,9 @@ const handleFileSelected = async (file) => {
       }
       saveTeacherProfileSyncToSupabase(supabase, {
         id: currentUserId,
-        baseline_id: baselineMatch?.id || loadedBaselineId || null,
-        baseline_name: baselineMatch?.full_name || finalCleanName,
-         baseline_email: baselineMatch?.email || '',
+        baseline_id: loadedBaselineId || null,
+        baseline_name: finalCleanName,
+        baseline_email: loadedEmail || '',
         previous_name: finalCleanName,
         full_name: finalCleanName,
         email: loadedEmail,
@@ -2748,21 +2735,6 @@ const handleFileSelected = async (file) => {
     const cleanContact = parseTeacherContactAndCode(myContact).contactNumber;
     const packedContact = cleanContact;
 
-    const matchedBaseline =
-      baselineTeacherRef.current ||
-      findBaselineTeacherMatch({
-        id: currentUserId,
-        full_name: cleanedName,
-        previous_name: profile?.full_name,
-        email: myEmail.trim() || profile?.email || '',
-        barangay: myBarangay,
-        cdc_name: finalCdc,
-      });
-
-    if (matchedBaseline) {
-      baselineTeacherRef.current = matchedBaseline;
-    }
-
     let supabaseSaved = false;
 
     try {
@@ -2773,7 +2745,6 @@ const handleFileSelected = async (file) => {
           cdc_name: finalCdc,
           contact_number: cleanContact || null,
           bio: myBio.trim() || null,
-          baseline_id: matchedBaseline?.id || null,
         },
       });
       if (!authErr) supabaseSaved = true;
@@ -2781,12 +2752,12 @@ const handleFileSelected = async (file) => {
       console.warn('Note on Supabase auth.updateUser:', err);
     }
 
-    // Save & sync across `profiles`, `teachers`, `cdcs`, `[TEACHER_PROFILE_SYNC]` in `materials`, and `localStorage`
+    // Save & sync across `profiles`, `teachers`, `child_development_centers`, `[TEACHER_PROFILE_SYNC]` in `materials`, and `localStorage`
     const syncedTeacher = await saveTeacherProfileSyncToSupabase(supabase, {
       id: currentUserId,
-      baseline_id: matchedBaseline?.id || null,
-      baseline_name: matchedBaseline?.full_name || cleanTeacherDisplayName(profile?.full_name || '') || cleanedName,
-      baseline_email: matchedBaseline?.email || '',
+      baseline_id: null,
+      baseline_name: cleanTeacherDisplayName(profile?.full_name || '') || cleanedName,
+      baseline_email: '',
       previous_name: cleanTeacherDisplayName(profile?.full_name || '') || cleanedName,
       full_name: cleanedName,
       email: myEmail.trim() || profile?.email || '',
@@ -2871,21 +2842,12 @@ const handleFileSelected = async (file) => {
     }
 
     const teacherName = profile?.full_name || '';
-    const cleanTeacherName = teacherName.replace(/\s*\(.*?\)\s*/g, '').trim().toLowerCase();
-
-    const baselineMatch = realTeachersList.find(
-      (t) =>
-        t.id === currentUserId ||
-        (cleanTeacherName && t.full_name?.toLowerCase().includes(cleanTeacherName)) ||
-        (profile?.email && t.email?.toLowerCase() === profile.email.toLowerCase())
-    );
 
     const effectiveBarangay =
       myBarangay ||
       override?.barangay ||
       dbTeacher?.barangay ||
       profile?.barangay ||
-      baselineMatch?.barangay ||
       '';
 
     const effectiveCdcId = override?.cdc_id || dbTeacher?.cdc_id || null;
@@ -2894,8 +2856,7 @@ const handleFileSelected = async (file) => {
       override?.cdc_name ||
       myCdcName ||
       profile?.cdc_name ||
-      dbTeacher?.cdcs?.name ||
-      baselineMatch?.cdc_name ||
+      dbTeacher?.child_development_centers?.name ||
       '';
 
     if (!effectiveCdcName && effectiveBarangay) {
@@ -2909,8 +2870,8 @@ const handleFileSelected = async (file) => {
 
     try {
       const resolvedCode = await getTeacherRegistrationCode({
-        teacherId: currentUserId || baselineMatch?.id,
-        teacherName: teacherName || baselineMatch?.full_name || '',
+        teacherId: currentUserId,
+        teacherName,
         barangay: effectiveBarangay,
       });
       if (resolvedCode) setTeacherRegCode(resolvedCode);
@@ -2921,7 +2882,7 @@ const handleFileSelected = async (file) => {
     try {
       const { activeLearners, pendingRequests } = await getTeacherClassRoster({
         teacherId: currentUserId,
-        teacherName: teacherName || baselineMatch?.full_name || '',
+        teacherName,
         barangay: effectiveBarangay,
         cdcName: effectiveCdcName,
         cdcId: effectiveCdcId,
@@ -5890,7 +5851,7 @@ const handleFileSelected = async (file) => {
                       onChange={(e) => {
                         const newBrgy = e.target.value;
                         setMyBarangay(newBrgy);
-                        const matchingCdcs = realCdcsList.filter(
+                        const matchingCdcs = dbCdcs.filter(
                           (c) => c.barangay?.toLowerCase() === newBrgy?.toLowerCase()
                         );
                         if (matchingCdcs.length > 0) {
@@ -5905,7 +5866,7 @@ const handleFileSelected = async (file) => {
                       required
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#FFFDF8] font-bold text-slate-800 outline-none focus:border-accent cursor-pointer text-sm"
                     >
-                      <option value="">-- Select Barangay (22 Barangays) --</option>
+                      <option value="">-- Select Barangay --</option>
                       {barangays.map((b) => (
                         <option key={b} value={b}>
                           Barangay {b}
@@ -5941,14 +5902,14 @@ const handleFileSelected = async (file) => {
                         onChange={(e) => {
                           const val = e.target.value;
                           setMyCdcName(val);
-                          const found = realCdcsList.find((c) => c.name === val);
+                          const found = dbCdcs.find((c) => c.name === val);
                           if (found) setMyCdcId(found.id);
                         }}
                         required
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-[#FFFDF8] font-bold text-slate-800 outline-none focus:border-accent cursor-pointer text-sm"
                       >
                         <option value="">-- Select Child Development Center --</option>
-                        {realCdcsList
+                        {dbCdcs
                           .filter(
                             (c) => !myBarangay || c.barangay?.toLowerCase() === myBarangay?.toLowerCase()
                           )
@@ -5959,7 +5920,7 @@ const handleFileSelected = async (file) => {
                           ))}
                         {myBarangay && (
                           <optgroup label="Other Centers in Manolo Fortich">
-                            {realCdcsList
+                            {dbCdcs
                               .filter(
                                 (c) => c.barangay?.toLowerCase() !== myBarangay?.toLowerCase()
                               )

@@ -1,6 +1,4 @@
 import { supabase, normalizeAuthIdentifier } from './supabaseClient.js';
-import { realTeachersList, realCdcsList } from './curriculumData.js';
-import { baselineLearners } from './mswdData.js';
 
 const REGISTERED_LEARNERS_STORAGE_KEY = 'earlylearn_registered_learners';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -376,75 +374,55 @@ export function unpackLearnerRow(row) {
 }
 
 /**
- * Returns a synchronous list of teachers for a specific barangay based on MSWDO baseline records.
+ * Returns an empty synchronous fallback list (use `getTeachersForBarangay` async DB query).
  */
-export function getTeachersForBarangaySync(barangay) {
-  if (!barangay) return [];
-  const normalized = (barangay || '').trim().toLowerCase();
-  return realTeachersList.filter(
-    (t) => (t.barangay || '').trim().toLowerCase() === normalized
-  );
+export function getTeachersForBarangaySync() {
+  return [];
 }
 
 /**
- * Asynchronously loads teachers for a specific barangay from both Supabase and MSWDO records.
+ * Loads approved active teachers for a specific barangay from Supabase.
  */
 export async function getTeachersForBarangay(barangay) {
   if (!barangay) return [];
-  const normalized = (barangay || '').trim().toLowerCase();
-  const baseline = realTeachersList.filter(
-    (t) => (t.barangay || '').trim().toLowerCase() === normalized
-  );
-
   try {
     const { data: dbTeachers, error } = await supabase
       .from('teachers')
       .select('id, full_name, barangay, contact_number, email, cdc_id, child_development_centers(id, name, barangay)')
-      .ilike('barangay', barangay);
+      .ilike('barangay', barangay)
+      .eq('status', 'approved')
+      .eq('is_active', true);
 
-    if (!error && dbTeachers && dbTeachers.length > 0) {
-      const existingNames = new Set(dbTeachers.map((t) => (t.full_name || '').toLowerCase()));
-      const nonDuplicateBaseline = baseline.filter(
-        (b) => !existingNames.has((b.full_name || '').toLowerCase())
-      );
-      return [
-        ...dbTeachers.map((t) => {
-          const { contactNumber, registrationCode } = parseTeacherContactAndCode(t.contact_number);
-          return {
-            ...t,
-            contact_number: contactNumber,
-            registration_code: registrationCode || buildDefaultTeacherCode(t),
-            cdc_name: t.child_development_centers?.name || `${barangay} Child Development Center`,
-          };
-        }),
-        ...nonDuplicateBaseline,
-      ];
+    if (!error && Array.isArray(dbTeachers)) {
+      return dbTeachers.map((t) => {
+        const { contactNumber, registrationCode } = parseTeacherContactAndCode(t.contact_number);
+        return {
+          ...t,
+          contact_number: contactNumber,
+          registration_code: registrationCode || buildDefaultTeacherCode(t),
+          cdc_name: t.child_development_centers?.name || `${barangay} Child Development Center`,
+        };
+      });
     }
   } catch {
-    // Fall back to baseline
+    // return empty on failure
   }
-
-  return baseline;
+  return [];
 }
 
 /**
- * Gets the primary/default teacher for a specific barangay if none is explicitly chosen.
+ * Gets the primary/default teacher for a specific barangay (DB-backed via async lookup).
  */
-export function getDefaultTeacherForBarangay(barangay) {
-  const teachers = getTeachersForBarangaySync(barangay);
-  return teachers.length > 0 ? teachers[0] : null;
+export function getDefaultTeacherForBarangay() {
+  return null;
 }
 
 /**
- * Finds the default or matching CDC for a given barangay.
+ * Finds the default or matching CDC label for a given barangay.
  */
 export function getCdcForBarangay(barangay) {
   if (!barangay) return null;
-  const normalized = (barangay || '').trim().toLowerCase();
-  const match = realCdcsList.find(
-    (c) => (c.barangay || '').trim().toLowerCase() === normalized
-  );
-  return match || { id: null, name: `${barangay} Child Development Center`, barangay };
+  return { id: null, name: `${barangay} Child Development Center`, barangay };
 }
 
 /**

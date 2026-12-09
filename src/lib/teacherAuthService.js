@@ -1,6 +1,5 @@
 import { supabase, normalizeAuthIdentifier } from './supabaseClient.js';
 import {
-  realTeachersList,
   cleanTeacherDisplayName,
   fetchSyncedTeachersList,
 } from './curriculumData.js';
@@ -53,8 +52,8 @@ export async function resolveTeacherForLogin(identifier) {
     }
   } catch {}
 
-  // 2. Fallback to baseline/synced roster
-  let roster = realTeachersList;
+  // 2. Fallback to live DB synced roster
+  let roster = [];
   try {
     const synced = await fetchSyncedTeachersList(supabase);
     if (Array.isArray(synced) && synced.length > 0) {
@@ -81,10 +80,6 @@ export async function resolveTeacherForLogin(identifier) {
     if (tDisplayId && (tDisplayId === rawLower || tDisplayId.replace(/[^a-z0-9]/g, '') === rawLower.replace(/[^a-z0-9]/g, ''))) return true;
     if (tEmail && (tEmail === rawLower || tEmailPrefix === rawLower)) return true;
     if (tBaseEmail && (tBaseEmail === rawLower || tBaseEmail.split('@')[0] === rawLower)) return true;
-    const baseEntry = realTeachersList.find((r) => r.id === t.id || r.id === t.baseline_id);
-    if (baseEntry && baseEntry.email && (baseEntry.email.toLowerCase() === rawLower || baseEntry.email.toLowerCase().split('@')[0] === rawLower)) {
-      return true;
-    }
     if (rawDigits.length >= 7 && tDigits.length >= 7) {
       if (tDigits.endsWith(rawDigits) || rawDigits.endsWith(tDigits)) return true;
     }

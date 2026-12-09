@@ -7,8 +7,6 @@ import {
   normalizeAuthIdentifier,
 } from '../lib/supabaseClient';
 import {
-  realTeachersList,
-  realCdcsList,
   cleanTeacherDisplayName,
   isDummyTeacherAccount,
   purgeDummyTeacherAccountsFromLocalStorage,
@@ -45,8 +43,8 @@ import {
 } from '../components/Icons.jsx';
 
 export default function ManageTeachers() {
-  const [teachers, setTeachers] = useState(realTeachersList);
-  const [cdcs, setCdcs] = useState(realCdcsList);
+  const [teachers, setTeachers] = useState([]);
+  const [cdcs, setCdcs] = useState([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
 
@@ -117,25 +115,25 @@ export default function ManageTeachers() {
           })
       );
     } catch {
-      setTeachers(realTeachersList);
+      setTeachers([]);
     }
     setLoading(false);
   }, []);
 
   const loadCdcs = useCallback(async () => {
     try {
-      const { data, error } = await supabase.from('child_development_centers').select('*').order('barangay, name');
-      if (!error && data && data.length > 0) {
-        const existingNames = new Set(data.map((c) => (c.name || '').toLowerCase()));
-        const nonDuplicateBaseline = realCdcsList.filter(
-          (b) => !existingNames.has((b.name || '').toLowerCase())
-        );
-        setCdcs([...data, ...nonDuplicateBaseline]);
+      const { data, error } = await supabase
+        .from('child_development_centers')
+        .select('*, barangays(id, name)')
+        .is('deleted_at', null)
+        .order('name');
+      if (!error && Array.isArray(data)) {
+        setCdcs(data.map((c) => ({ ...c, barangay: c.barangay || c.barangays?.name || '' })));
       } else {
-        setCdcs(realCdcsList);
+        setCdcs([]);
       }
     } catch {
-      setCdcs(realCdcsList);
+      setCdcs([]);
     }
   }, []);
 

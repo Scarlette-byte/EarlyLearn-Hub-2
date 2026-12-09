@@ -8,6 +8,17 @@ export const AGE_BRACKET_PREK1 = 'Pre-K1 (3-3.11 y/o)';
 export const AGE_BRACKET_PREK2 = 'Pre-K2 (4-4.11 y/o)';
 export const AGE_BRACKET_KINDER = 'Kindergarten (5+ y/o)';
 
+export const AGE_BRACKET_DISPLAY_LABELS = {
+  [AGE_BRACKET_ITED]: 'Infants & Toddlers (0-2 y/o)',
+  [AGE_BRACKET_PREK1]: 'Pre-K 1 (3-3.11 y/o)',
+  [AGE_BRACKET_PREK2]: 'Pre-K 2 (4-4.11 y/o)',
+  [AGE_BRACKET_KINDER]: '5 Yrs Old & Above (Transition)',
+};
+
+export function getAgeBracketDisplayLabel(bracket) {
+  return AGE_BRACKET_DISPLAY_LABELS[bracket] || bracket || AGE_BRACKET_PREK1;
+}
+
 /**
  * Computes exact completed calendar months since `birthdate` (matching PostgreSQL `age(current_date, birthdate)`),
  * or returns `null` when `birthdate` is missing or not a valid local YYYY-MM-DD date.
@@ -35,7 +46,9 @@ export function computeAgeBracket(birthdate, fallbackLevel = '', referenceDate =
   }
 
   const lvl = String(fallbackLevel || '').toLowerCase().trim();
-  if (lvl.includes('ited') || lvl.includes('0-2')) return AGE_BRACKET_ITED;
+  if (lvl.includes('ited') || lvl.includes('0-2') || lvl.includes('infant') || lvl.includes('toddler')) {
+    return AGE_BRACKET_ITED;
+  }
   if (lvl.includes('pre-k2') || lvl.includes('pre-k 2') || lvl.includes('4-4.11') || lvl === '4') {
     return AGE_BRACKET_PREK2;
   }
