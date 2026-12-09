@@ -1013,7 +1013,7 @@ export default function EnrolleePopulation({
                     onChange={(e) => setFormData({ ...formData, barangay: e.target.value })}
                     className="w-full px-2.5 py-2 rounded-xl border border-gray-300 text-xs outline-none focus:border-accent"
                   >
-                    {barangays.map((bg) => (
+                    {barangayOptions.map((bg) => (
                       <option key={bg} value={bg}>
                         {bg}
                       </option>
