@@ -1761,10 +1761,10 @@ export default function StudentDashboard({ profile }) {
                           : 'Waiting for teacher approval'}
                       </span>
 
-                      {approvedChildren.length > 1 && (
+                      {linkedChildren.length > 1 && (
                         <div className="flex items-center gap-1.5">
                           <label htmlFor="parent-child-switcher" className="text-[11px] font-bold text-[#7A748A]">
-                            Child:
+                            Child ({linkedChildren.length}):
                           </label>
                           <select
                             id="parent-child-switcher"
@@ -1772,9 +1772,14 @@ export default function StudentDashboard({ profile }) {
                             onChange={(e) => handleSelectChild(e.target.value)}
                             className="min-h-[38px] rounded-xl border border-[#FFCCD8] bg-white px-2.5 py-1 text-xs font-bold text-[#2D2A3E] focus:outline-none focus:ring-2 focus:ring-[#1E3F2B]"
                           >
-                            {approvedChildren.map((child) => (
+                            {linkedChildren.map((child) => (
                               <option key={child.id} value={child.id}>
                                 {getChildDisplayName(child, 'Your child')}
+                                {child.approval_status === 'pending'
+                                  ? ' (Pending)'
+                                  : child.approval_status === 'rejected'
+                                    ? ' (Not Confirmed)'
+                                    : ''}
                               </option>
                             ))}
                           </select>
@@ -1782,6 +1787,68 @@ export default function StudentDashboard({ profile }) {
                       )}
                     </div>
                   </div>
+
+                  {linkedChildren.length > 1 && (
+                    <div className="bg-white rounded-[22px] p-4 border border-[#EDE8F5] shadow-2xs space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-[#2D2A3E] uppercase tracking-wider">
+                          All Linked Children ({linkedChildren.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setNavTab('my_child')}
+                          className="text-[11px] font-bold text-[#5B3EBD] hover:underline bg-transparent border-none cursor-pointer"
+                        >
+                          Manage in My Child &rarr;
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {linkedChildren.map((child) => {
+                          const isSelected = child.id === selectedChild?.id;
+                          const childName = getChildDisplayName(child, 'Your child');
+                          const statusBadge =
+                            child.approval_status === 'approved'
+                              ? 'bg-[#DCEBDD] text-[#1E3F2B]'
+                              : child.approval_status === 'rejected'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-[#FFF6DD] text-[#7A5600]';
+                          const statusText =
+                            child.approval_status === 'approved'
+                              ? 'Approved'
+                              : child.approval_status === 'rejected'
+                                ? 'Not Confirmed'
+                                : 'Pending Approval';
+                          return (
+                            <button
+                              key={child.id}
+                              type="button"
+                              onClick={() => handleSelectChild(child.id)}
+                              className={`text-left p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                isSelected
+                                  ? 'bg-[#FFF0F4] border-[#C93B6D] shadow-xs'
+                                  : 'bg-[#FAF8FE] border-[#EDE8F5] hover:border-[#FFCCD8]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-baloo font-bold text-sm text-[#2D2A3E] truncate">
+                                  {childName}
+                                </div>
+                                <div className="text-[11px] font-semibold text-[#7A748A] truncate">
+                                  {formatAgeLabel(child.birthdate)}
+                                  {child.enrollments?.[0]?.classes?.name
+                                    ? ` • ${child.enrollments[0].classes.name}`
+                                    : ''}
+                                </div>
+                              </div>
+                              <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge}`}>
+                                {statusText}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* 2. TEACHER ANNOUNCEMENTS CARD */}
                   <div className="bg-[#FAF5EC] rounded-[26px] p-5 border border-[#E5DCC9] shadow-2xs relative space-y-3">
@@ -2324,6 +2391,65 @@ export default function StudentDashboard({ profile }) {
                     </span>
                   </div>
                 </div>
+
+                {/* All Linked Children List (when parent has multiple children) */}
+                {linkedChildren.length > 1 && (
+                  <div className="bg-white rounded-[22px] p-4 sm:p-5 border border-[#EDE8F5] shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-black text-[#2D2A3E] uppercase tracking-wider">
+                        Your Linked Children ({linkedChildren.length})
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#7A748A]">
+                        Select a child to view their profile &amp; ECCD progress
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {linkedChildren.map((child) => {
+                        const isSelected = child.id === selectedChild?.id;
+                        const childName = getChildDisplayName(child, 'Your child');
+                        const statusBadge =
+                          child.approval_status === 'approved'
+                            ? 'bg-[#DCEBDD] text-[#1E3F2B]'
+                            : child.approval_status === 'rejected'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-[#FFF6DD] text-[#7A5600]';
+                        const statusText =
+                          child.approval_status === 'approved'
+                            ? 'Approved'
+                            : child.approval_status === 'rejected'
+                              ? 'Not Confirmed'
+                              : 'Pending Approval';
+                        return (
+                          <button
+                            key={child.id}
+                            type="button"
+                            onClick={() => handleSelectChild(child.id)}
+                            className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              isSelected
+                                ? 'bg-[#FFF0F4] border-[#C93B6D] shadow-xs'
+                                : 'bg-[#FAF8FE] border-[#EDE8F5] hover:border-[#FFCCD8]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-baloo font-bold text-sm text-[#2D2A3E] truncate">
+                                {childName}
+                              </div>
+                              <div className="text-[11px] font-semibold text-[#7A748A] truncate">
+                                {formatAgeLabel(child.birthdate)}
+                                {child.enrollments?.[0]?.classes?.name
+                                  ? ` • ${child.enrollments[0].classes.name}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${statusBadge}`}>
+                              {statusText}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Child Information Card */}
                 <div className="bg-[#FFF0F4] rounded-[26px] p-6 border border-[#FFE0EA] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
