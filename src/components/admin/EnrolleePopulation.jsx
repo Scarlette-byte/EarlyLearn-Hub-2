@@ -1,12 +1,15 @@
 import { useState, useMemo, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { barangays as referenceBarangays } from '../../lib/supabaseClient';
 import {
-  barangayEnrolleesData,
-  enrolleePopulationSummary,
-  barangayGroupedData,
-} from '../../lib/enrolleePopulationData.js';
-import { barangays } from '../../lib/supabaseClient';
-import { computeAgeBracket } from '../../lib/ageBrackets.js';
+  computeAgeBracket,
+  AGE_BRACKET_ITED,
+  AGE_BRACKET_PREK1,
+  AGE_BRACKET_PREK2,
+  AGE_BRACKET_KINDER,
+  getAgeBracketDisplayLabel,
+} from '../../lib/ageBrackets.js';
+import { exportReportToCsv } from '../../lib/reportRegistry.js';
 import {
   computeChildAge,
   formatAgeLabel,
@@ -22,7 +25,11 @@ export default function EnrolleePopulation({
   learners = [],
   learnersLoading = false,
   learnersError = '',
+  onRetryLearners,
   cdcs = [],
+  cdcsLoading = false,
+  cdcsError = '',
+  barangaysList = [],
   routeSubView = null,
   onAddLearner,
   onUpdateLearner,
@@ -33,13 +40,15 @@ export default function EnrolleePopulation({
   const activeSubView =
     routeSubView || (searchParams.get('view') === 'roster' ? 'roster' : 'population');
   const selectedBarangay = searchParams.get('barangay') || 'ALL';
+  const selectedSchoolYear = searchParams.get('sy') || 'ALL';
+  const selectedStatus = searchParams.get('status') || 'active_and_pending';
   const searchTerm = searchParams.get('q') || '';
 
   const updateParams = useCallback(
     (patch) => {
       const next = new URLSearchParams(searchParams);
       Object.entries(patch).forEach(([k, v]) => {
-        if (!v || v === 'ALL') next.delete(k);
+        if (!v || v === 'ALL' || (k === 'status' && v === 'active_and_pending')) next.delete(k);
         else next.set(k, String(v));
       });
       setSearchParams(next, { replace: true });
@@ -53,6 +62,8 @@ export default function EnrolleePopulation({
     navigate(`${base}${qs ? `?${qs}` : ''}`);
   };
   const setSelectedBarangay = (v) => updateParams({ barangay: v });
+  const setSelectedSchoolYear = (v) => updateParams({ sy: v });
+  const setSelectedStatus = (v) => updateParams({ status: v });
   const setSearchTerm = (v) => updateParams({ q: v });
 
   // Learner modal state
@@ -65,23 +76,171 @@ export default function EnrolleePopulation({
 
   const [formData, setFormData] = useState({
     full_name: '',
-    birthdate: '2023-04-12',
+    birthdate: '',
     gender: 'Female',
     age: 3,
     level: 'PRE-K 1',
-    barangay: 'Maluko',
-    cdc_id: 'cdc-maluko',
-    cdc_name: 'Maluko Child Development Center',
+    barangay: '',
+    cdc_id: '',
+    cdc_name: '',
     parent_name: '',
     relationship: 'Mother',
     parent_contact: '',
     address: '',
-    enrollment_status: 'Enrolled',
+    enrollment_status: 'active',
   });
 
-  // Filter population data
+  const activeCdcs = useMemo(
+    () => (cdcs || []).filter((c) => c && !c.deleted_at),
+    [cdcs]
+  );
+
+  const barangayOptions = useMemo(() => {
+    const set = new Set();
+    (barangaysList.length > 0 ? barangaysList : referenceBarangays).forEach((b) => {
+      const name = typeof b === 'string' ? b : b?.name;
+      if (name) set.add(name.trim());
+    });
+    activeCdcs.forEach((c) => {
+      const name = (c.barangay || c.barangays?.name || '').trim();
+      if (name) set.add(name);
+    });
+    (learners || []).forEach((l) => {
+      const name = (l.barangay || '').trim();
+      if (name) set.add(name);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [barangaysList, activeCdcs, learners]);
+
+  const schoolYearOptions = useMemo(() => {
+    const years = new Set(['2026-2027']);
+    (learners || []).forEach((l) => {
+      if (l.school_year) years.add(String(l.school_year));
+    });
+    return Array.from(years).sort().reverse();
+  }, [learners]);
+
+  // Base live learners filtered by School Year & Status
+  const scopedLearners = useMemo(() => {
+    return (learners || []).filter((l) => {
+      if (selectedSchoolYear !== 'ALL' && String(l.school_year || '') !== selectedSchoolYear) {
+        return false;
+      }
+      if (selectedStatus === 'approved') return l.approval_status === 'approved';
+      if (selectedStatus === 'pending') return l.approval_status === 'pending';
+      return l.approval_status !== 'rejected';
+    });
+  }, [learners, selectedSchoolYear, selectedStatus]);
+
+  // Live ECCD age-bracket summary computed strictly from DB learners via canonical computeAgeBracket
+  const liveSummary = useMemo(() => {
+    const totals = { ited: 0, preK1: 0, preK2: 0, fiveYearsOld: 0, grandTotal: 0 };
+    let latestMs = 0;
+    scopedLearners.forEach((l) => {
+      const bracket = l.age_bracket || computeAgeBracket(l.birthdate, l.level);
+      if (bracket === AGE_BRACKET_ITED) totals.ited += 1;
+      else if (bracket === AGE_BRACKET_PREK1) totals.preK1 += 1;
+      else if (bracket === AGE_BRACKET_PREK2) totals.preK2 += 1;
+      else if (bracket === AGE_BRACKET_KINDER) totals.fiveYearsOld += 1;
+      totals.grandTotal += 1;
+      const dt = l.created_at ? new Date(l.created_at).getTime() : 0;
+      if (dt > latestMs) latestMs = dt;
+    });
+    const asOfDate =
+      latestMs > 0
+        ? new Date(latestMs).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+        : new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    return { ...totals, asOfDate };
+  }, [scopedLearners]);
+
+  // Build live per-CDC population breakdown strictly from live CDCs & live learners
+  const livePopulationRows = useMemo(() => {
+    const rowsByKey = new Map();
+
+    activeCdcs.forEach((c) => {
+      const brgy = (c.barangay || c.barangays?.name || 'Unassigned Barangay').trim();
+      const key = String(c.id || `${brgy.toLowerCase()}::${(c.name || '').toLowerCase().trim()}`);
+      rowsByKey.set(key, {
+        key,
+        cdcId: c.id || null,
+        barangay: brgy,
+        cdcName: c.name || 'Unnamed CDC',
+        ited: 0,
+        preK1: 0,
+        preK2: 0,
+        fiveYearsOld: 0,
+        total: 0,
+      });
+    });
+
+    scopedLearners.forEach((l) => {
+      const brgy = (l.barangay || 'Unassigned Barangay').trim();
+      const cdcIdKey = l.cdc_id ? String(l.cdc_id) : '';
+      let target = cdcIdKey && rowsByKey.has(cdcIdKey) ? rowsByKey.get(cdcIdKey) : null;
+
+      if (!target && l.cdc_name) {
+        const targetName = l.cdc_name.toLowerCase().trim();
+        for (const r of rowsByKey.values()) {
+          if (r.cdcName.toLowerCase().trim() === targetName) {
+            target = r;
+            break;
+          }
+        }
+      }
+
+      if (!target) {
+        const fallbackKey = `unassigned::${brgy.toLowerCase()}`;
+        if (!rowsByKey.has(fallbackKey)) {
+          rowsByKey.set(fallbackKey, {
+            key: fallbackKey,
+            cdcId: null,
+            barangay: brgy,
+            cdcName: 'Unassigned CDC',
+            ited: 0,
+            preK1: 0,
+            preK2: 0,
+            fiveYearsOld: 0,
+            total: 0,
+          });
+        }
+        target = rowsByKey.get(fallbackKey);
+      }
+
+      const bracket = l.age_bracket || computeAgeBracket(l.birthdate, l.level);
+      if (bracket === AGE_BRACKET_ITED) target.ited += 1;
+      else if (bracket === AGE_BRACKET_PREK1) target.preK1 += 1;
+      else if (bracket === AGE_BRACKET_PREK2) target.preK2 += 1;
+      else if (bracket === AGE_BRACKET_KINDER) target.fiveYearsOld += 1;
+      target.total += 1;
+    });
+
+    const sorted = Array.from(rowsByKey.values()).sort(
+      (a, b) => a.barangay.localeCompare(b.barangay) || a.cdcName.localeCompare(b.cdcName)
+    );
+
+    const brgyTotals = new Map();
+    sorted.forEach((r) => {
+      const k = r.barangay.toUpperCase();
+      brgyTotals.set(k, (brgyTotals.get(k) || 0) + r.total);
+    });
+
+    return sorted.map((r, idx) => ({
+      ...r,
+      no: idx + 1,
+      barangayTotal: brgyTotals.get(r.barangay.toUpperCase()) || 0,
+    }));
+  }, [activeCdcs, scopedLearners]);
+
+  const liveBarangayEnrolleeCounts = useMemo(() => {
+    const counts = new Map();
+    livePopulationRows.forEach((r) => {
+      counts.set(r.barangay.toUpperCase(), (counts.get(r.barangay.toUpperCase()) || 0) + r.total);
+    });
+    return counts;
+  }, [livePopulationRows]);
+
   const filteredPopulation = useMemo(() => {
-    return barangayEnrolleesData.filter((row) => {
+    return livePopulationRows.filter((row) => {
       const matchBarangay =
         selectedBarangay === 'ALL' ||
         row.barangay.toUpperCase() === selectedBarangay.toUpperCase();
@@ -91,9 +250,9 @@ export default function EnrolleePopulation({
         row.barangay.toLowerCase().includes(searchTerm.toLowerCase());
       return matchBarangay && matchSearch;
     });
-  }, [selectedBarangay, searchTerm]);
+  }, [livePopulationRows, selectedBarangay, searchTerm]);
 
-  // Dynamic totals for currently displayed population
+  // Dynamic totals for currently displayed population table
   const populationTotals = useMemo(() => {
     return filteredPopulation.reduce(
       (acc, r) => {
@@ -109,13 +268,13 @@ export default function EnrolleePopulation({
   }, [filteredPopulation]);
 
   const needsReviewCount = useMemo(
-    () => learners.filter((l) => computeChildAge(l.birthdate).needsReview).length,
-    [learners]
+    () => scopedLearners.filter((l) => computeChildAge(l.birthdate).needsReview).length,
+    [scopedLearners]
   );
 
   // Filter enrolled real students
   const filteredLearners = useMemo(() => {
-    return learners.filter((l) => {
+    return scopedLearners.filter((l) => {
       if (onlyNeedsReview && !computeChildAge(l.birthdate).needsReview) return false;
       const matchBarangay =
         selectedBarangay === 'ALL' ||
@@ -127,26 +286,7 @@ export default function EnrolleePopulation({
         (l.parent_name || '').toLowerCase().includes(searchTerm.toLowerCase());
       return matchBarangay && matchSearch;
     });
-  }, [learners, selectedBarangay, searchTerm, onlyNeedsReview]);
-
-  function handleOpenAdd() {
-    setFormData({
-      full_name: '',
-      birthdate: '2023-04-12',
-      gender: 'Female',
-      age: 3,
-      level: 'PRE-K 1',
-      barangay: selectedBarangay !== 'ALL' ? selectedBarangay : 'Maluko',
-      cdc_id: 'cdc-maluko',
-      cdc_name: 'Maluko Child Development Center',
-      parent_name: '',
-      relationship: 'Mother',
-      parent_contact: '',
-      address: '',
-      enrollment_status: 'Enrolled',
-    });
-    setShowAddModal(true);
-  }
+  }, [scopedLearners, selectedBarangay, searchTerm, onlyNeedsReview]);
 
   function handleOpenEdit(learner) {
     setFormError('');
@@ -156,12 +296,12 @@ export default function EnrolleePopulation({
       middle_name: learner.middle_name || '',
       last_name: learner.last_name || '',
       full_name: learner.full_name || '',
-      birthdate: learner.birthdate || '2023-04-12',
+      birthdate: learner.birthdate || '',
       gender: learner.gender || (learner.sex === 'M' ? 'Male' : 'Female'),
-      age: learner.age || 3,
-      level: learner.level || (learner.age === 4 ? 'PRE-K 2' : 'PRE-K 1'),
+      age: learner.age ?? '',
+      level: learner.level || 'PRE-K 1',
       barangay_id: learner.barangay_id || '',
-      barangay: learner.barangay || 'Maluko',
+      barangay: learner.barangay || '',
       cdc_id: learner.cdc_id || '',
       cdc_name: learner.cdc_name || '',
       approval_status: learner.approval_status || 'approved',
@@ -213,8 +353,22 @@ export default function EnrolleePopulation({
     }
   }
 
-  function handlePrint() {
-    window.print();
+  function handleDownloadReport() {
+    exportReportToCsv(
+      [
+        { key: 'no', label: 'No.' },
+        { key: 'barangay', label: 'Barangay' },
+        { key: 'cdcName', label: 'Child Development Center' },
+        { key: 'ited', label: 'Infants & Toddlers (0-2 y/o)' },
+        { key: 'preK1', label: 'Pre-K 1 (3-3.11 y/o)' },
+        { key: 'preK2', label: 'Pre-K 2 (4-4.11 y/o)' },
+        { key: 'fiveYearsOld', label: '5 Yrs Old & Above (Transition)' },
+        { key: 'total', label: 'CDC Total' },
+        { key: 'barangayTotal', label: 'Barangay Total' },
+      ],
+      filteredPopulation,
+      `enrollee_population_${selectedBarangay.toLowerCase()}`
+    );
   }
 
   return (
@@ -224,28 +378,40 @@ export default function EnrolleePopulation({
         <div>
           <div className="flex items-center gap-2 mb-1.5">
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px] tracking-wide uppercase">
-              Official Municipal Baseline
+              Live Municipal Enrollment
             </span>
             <span className="text-xs text-dash-ink-soft">
-              As of {enrolleePopulationSummary.asOfDate}
+              As of {liveSummary.asOfDate}
             </span>
           </div>
           <h2 className="font-fraunces text-2xl font-bold text-dash-ink m-0">
             Population of Enrollees in Each Barangay
           </h2>
           <p className="text-xs text-dash-ink-soft mt-1 m-0">
-            Official municipal census covering all {enrolleePopulationSummary.totalBarangays} Barangays and {enrolleePopulationSummary.totalCdcs} Child Development Centers (CDCs) in Manolo Fortich, Bukidnon.
+            Live database count across {barangayOptions.length} Barangays and {activeCdcs.length} Child Development Centers (CDCs).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {learnersError && onRetryLearners && (
+            <button
+              type="button"
+              onClick={onRetryLearners}
+              className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Icon name="refresh" size={14} />
+              <span>Retry</span>
+            </button>
+          )}
           <button
-            onClick={handlePrint}
-            className="px-3.5 py-2 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-dash-ink font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-            title="Print Official Enrollee Census Sheet"
+            type="button"
+            onClick={handleDownloadReport}
+            disabled={learnersLoading || filteredPopulation.length === 0}
+            className="px-3.5 py-2 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-dash-ink font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            title="Download Enrollee Population CSV Report"
           >
-            <Icon name="printer" size={14} />
-            <span>Print / Export</span>
+            <Icon name="download" size={14} />
+            <span>Download Report</span>
           </button>
         </div>
       </div>
@@ -258,10 +424,16 @@ export default function EnrolleePopulation({
             Total Enrollees
           </div>
           <div className="font-fraunces text-2xl font-bold text-dash-ink">
-            {enrolleePopulationSummary.grandTotal.toLocaleString()}
+            {learnersLoading ? (
+              <span className="inline-block w-14 h-7 rounded bg-slate-100 animate-pulse" />
+            ) : learnersError ? (
+              <span className="text-sm text-rose-700 font-semibold">Unavailable</span>
+            ) : (
+              liveSummary.grandTotal.toLocaleString()
+            )}
           </div>
           <div className="text-[11px] text-emerald-700 font-semibold">
-            22 Barangays • 62 CDCs
+            {barangayOptions.length} Barangays • {activeCdcs.length} CDCs
           </div>
         </div>
 
@@ -271,7 +443,13 @@ export default function EnrolleePopulation({
             Pre-K 1 (3 – 3.11 y/o)
           </div>
           <div className="font-fraunces text-2xl font-bold text-accent">
-            {enrolleePopulationSummary.totalPreK1.toLocaleString()}
+            {learnersLoading ? (
+              <span className="inline-block w-12 h-7 rounded bg-slate-100 animate-pulse" />
+            ) : learnersError ? (
+              <span className="text-sm text-rose-700 font-semibold">Unavailable</span>
+            ) : (
+              liveSummary.preK1.toLocaleString()
+            )}
           </div>
           <div className="text-[11px] text-dash-ink-soft">
             ECCD Toddler Foundation
@@ -284,23 +462,35 @@ export default function EnrolleePopulation({
             Pre-K 2 (4 – 4.11 y/o)
           </div>
           <div className="font-fraunces text-2xl font-bold text-[#2563EB]">
-            {enrolleePopulationSummary.totalPreK2.toLocaleString()}
+            {learnersLoading ? (
+              <span className="inline-block w-12 h-7 rounded bg-slate-100 animate-pulse" />
+            ) : learnersError ? (
+              <span className="text-sm text-rose-700 font-semibold">Unavailable</span>
+            ) : (
+              liveSummary.preK2.toLocaleString()
+            )}
           </div>
           <div className="text-[11px] text-dash-ink-soft">
             School Readiness Cohort
           </div>
         </div>
 
-        {/* ITED (0-2) */}
+        {/* Infants & Toddlers (0-2 y/o) */}
         <div className="bg-white p-4 rounded-xl border border-card-border shadow-xs space-y-1">
           <div className="text-[11px] font-bold text-dash-ink-soft uppercase tracking-wider">
-            ITED (0 – 2 y/o)
+            Infants &amp; Toddlers (0 – 2 y/o)
           </div>
           <div className="font-fraunces text-2xl font-bold text-[#D97706]">
-            {enrolleePopulationSummary.totalIted.toLocaleString()}
+            {learnersLoading ? (
+              <span className="inline-block w-12 h-7 rounded bg-slate-100 animate-pulse" />
+            ) : learnersError ? (
+              <span className="text-sm text-rose-700 font-semibold">Unavailable</span>
+            ) : (
+              liveSummary.ited.toLocaleString()
+            )}
           </div>
           <div className="text-[11px] text-dash-ink-soft">
-            Infant &amp; Toddler Early Dev.
+            Early Care &amp; Development
           </div>
         </div>
 
@@ -310,7 +500,13 @@ export default function EnrolleePopulation({
             5 Yrs Old (Transition)
           </div>
           <div className="font-fraunces text-2xl font-bold text-[#7C3AED]">
-            {enrolleePopulationSummary.total5YearsOld}
+            {learnersLoading ? (
+              <span className="inline-block w-12 h-7 rounded bg-slate-100 animate-pulse" />
+            ) : learnersError ? (
+              <span className="text-sm text-rose-700 font-semibold">Unavailable</span>
+            ) : (
+              liveSummary.fiveYearsOld.toLocaleString()
+            )}
           </div>
           <div className="text-[11px] text-dash-ink-soft">
             Kindergarten Prep
@@ -319,8 +515,7 @@ export default function EnrolleePopulation({
       </div>
 
       {/* View Switcher & Filters */}
-      <div className="bg-white p-4 rounded-2xl border border-card-border shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        {/* Toggle between Population Breakdown & Real Student Records */}
+      <div className="bg-white p-4 rounded-2xl border border-card-border shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-1.5 p-1 bg-gray-100 rounded-xl shrink-0">
           <button
             onClick={() => setActiveSubView('population')}
@@ -331,7 +526,9 @@ export default function EnrolleePopulation({
             }`}
           >
             <Icon name="landmark" size={14} />
-            <span>Barangay Census ({barangayEnrolleesData.length} CDCs)</span>
+            <span>
+              Barangay Breakdown ({cdcsLoading ? '…' : cdcsError ? 'Unavailable' : `${activeCdcs.length} CDCs`})
+            </span>
           </button>
           <button
             onClick={() => setActiveSubView('roster')}
@@ -344,42 +541,66 @@ export default function EnrolleePopulation({
             <Icon name="child" size={14} />
             <span>
               Enrolled Learners (
-              {learnersLoading ? '…' : learnersError ? 'Unavailable' : learners.length})
+              {learnersLoading ? '…' : learnersError ? 'Unavailable' : scopedLearners.length})
             </span>
           </button>
         </div>
 
         {/* Filters */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-dash-ink-soft">Barangay:</label>
-            <select
-              value={selectedBarangay}
-              onChange={(e) => setSelectedBarangay(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-medium text-xs text-dash-ink outline-none focus:border-accent"
-            >
-              <option value="ALL">All 22 Barangays</option>
-              {Object.keys(barangayGroupedData).map((bg) => (
-                <option key={bg} value={bg}>
-                  {bg} ({barangayGroupedData[bg].totalEnrollees} enrollees)
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            aria-label="Filter by School Year"
+            value={selectedSchoolYear}
+            onChange={(e) => setSelectedSchoolYear(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-medium text-xs text-dash-ink outline-none focus:border-accent"
+          >
+            <option value="ALL">All School Years</option>
+            {schoolYearOptions.map((sy) => (
+              <option key={sy} value={sy}>
+                SY {sy}
+              </option>
+            ))}
+          </select>
 
-          <div className="relative min-w-[200px]">
+          <select
+            aria-label="Filter by Enrollment Status"
+            value={selectedStatus}
+            onChange={(e) => setSelectedStatus(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-medium text-xs text-dash-ink outline-none focus:border-accent"
+          >
+            <option value="active_and_pending">All Active &amp; Pending</option>
+            <option value="approved">Approved Only</option>
+            <option value="pending">Pending Approval</option>
+          </select>
+
+          <select
+            aria-label="Filter by Barangay"
+            value={selectedBarangay}
+            onChange={(e) => setSelectedBarangay(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-gray-300 bg-white font-medium text-xs text-dash-ink outline-none focus:border-accent"
+          >
+            <option value="ALL">All {barangayOptions.length} Barangays</option>
+            {barangayOptions.map((bg) => (
+              <option key={bg} value={bg}>
+                {bg} ({liveBarangayEnrolleeCounts.get(bg.toUpperCase()) || 0})
+              </option>
+            ))}
+          </select>
+
+          <div className="relative min-w-[180px]">
             <input
               type="text"
-              placeholder="Search CDC or Barangay..."
+              placeholder="Search CDC, Barangay, or Child..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-gray-300 bg-white text-xs outline-none focus:border-accent"
+              className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-gray-300 bg-white text-xs outline-none focus:border-accent"
             />
             <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400">
               <Icon name="search" size={14} />
             </span>
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm('')}
                 aria-label="Clear search"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs flex items-center justify-center"
@@ -392,27 +613,29 @@ export default function EnrolleePopulation({
       </div>
 
       {/* ==================================================================== */}
-      {/* SUBVIEW 1: POPULATION OF ENROLLEES IN EACH BARANGAY (MUNICIPAL CENSUS) */}
+      {/* SUBVIEW 1: LIVE POPULATION OF ENROLLEES PER BARANGAY & CDC           */}
       {/* ==================================================================== */}
       {activeSubView === 'population' && (
         <div className="bg-white rounded-2xl border border-card-border shadow-xs overflow-hidden">
           <div className="p-4 bg-gray-50 border-b border-card-border flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="font-fraunces text-base font-bold text-dash-ink">
-                Initial Enrollees Table (As of June 22, 2026)
+                Live Enrollee Breakdown (As of {liveSummary.asOfDate})
               </div>
               <div className="text-[11px] text-dash-ink-soft">
                 Showing {filteredPopulation.length} Child Development Centers •{' '}
                 {selectedBarangay === 'ALL'
-                  ? 'All 22 Barangays'
+                  ? `All ${barangayOptions.length} Barangays`
                   : `Filtered: ${selectedBarangay}`}
               </div>
             </div>
 
             <div className="flex items-center gap-3 text-xs font-semibold text-dash-ink">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-800">
-                <span>Total Enrollees:</span>
-                <span className="font-bold">{populationTotals.total.toLocaleString()}</span>
+                <span>Filtered Total:</span>
+                <span className="font-bold">
+                  {learnersLoading ? '…' : learnersError ? 'Unavailable' : populationTotals.total.toLocaleString()}
+                </span>
               </span>
             </div>
           </div>
@@ -425,7 +648,7 @@ export default function EnrolleePopulation({
                   <th className="py-3 px-4 w-44 border-r border-[#E5DCC9]">Barangay</th>
                   <th className="py-3 px-4 min-w-[200px] border-r border-[#E5DCC9]">Name of CDC</th>
                   <th className="py-3 px-3 text-center border-r border-[#E5DCC9] bg-amber-50/50">
-                    ITED (0-2)
+                    Infants &amp; Toddlers (0-2)
                   </th>
                   <th className="py-3 px-3 text-center border-r border-[#E5DCC9] bg-orange-50/50">
                     Pre-K 1 (3-3.11)
@@ -434,7 +657,7 @@ export default function EnrolleePopulation({
                     Pre-K 2 (4-4.11)
                   </th>
                   <th className="py-3 px-3 text-center border-r border-[#E5DCC9] bg-purple-50/50">
-                    5 Yrs Old
+                    5 Yrs Old+
                   </th>
                   <th className="py-3 px-3 text-center font-black border-r border-[#E5DCC9] bg-stone-100">
                     CDC Total
@@ -445,62 +668,88 @@ export default function EnrolleePopulation({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFE7D8]">
-                {filteredPopulation.map((row) => (
-                  <tr
-                    key={row.no}
-                    className="hover:bg-amber-50/40 transition-colors"
-                  >
-                    <td className="py-2.5 px-3 text-center font-mono text-gray-500 border-r border-[#EFE7D8]">
-                      {row.no}
-                    </td>
-                    <td className="py-2.5 px-4 font-bold text-dash-ink border-r border-[#EFE7D8] whitespace-nowrap">
-                      {row.barangay}
-                    </td>
-                    <td className="py-2.5 px-4 font-semibold text-dash-ink border-r border-[#EFE7D8]">
-                      {row.cdcName}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-medium border-r border-[#EFE7D8]">
-                      {row.ited}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-semibold text-accent border-r border-[#EFE7D8]">
-                      {row.preK1}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-semibold text-blue-700 border-r border-[#EFE7D8]">
-                      {row.preK2}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-medium border-r border-[#EFE7D8]">
-                      {row.fiveYearsOld}
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-bold bg-stone-50 border-r border-[#EFE7D8]">
-                      {row.total}
-                    </td>
-                    <td className="py-2.5 px-4 text-center font-mono font-black text-dash-ink bg-stone-100/60">
-                      {row.barangayTotal}
+                {learnersLoading || cdcsLoading ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-dash-ink-soft">
+                      Loading live enrollment breakdown from database...
                     </td>
                   </tr>
-                ))}
+                ) : learnersError || cdcsError ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-rose-700 font-semibold">
+                      Live enrollment breakdown is unavailable ({learnersError || cdcsError}).
+                    </td>
+                  </tr>
+                ) : scopedLearners.length === 0 && filteredPopulation.every((r) => r.total === 0) ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-dash-ink-soft">
+                      No enrollees yet. Children appear here once they are registered and approved by their teachers.
+                    </td>
+                  </tr>
+                ) : filteredPopulation.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-dash-ink-soft">
+                      No Child Development Centers match your filter criteria.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredPopulation.map((row) => (
+                    <tr
+                      key={row.key}
+                      className="hover:bg-amber-50/40 transition-colors"
+                    >
+                      <td className="py-2.5 px-3 text-center font-mono text-gray-500 border-r border-[#EFE7D8]">
+                        {row.no}
+                      </td>
+                      <td className="py-2.5 px-4 font-bold text-dash-ink border-r border-[#EFE7D8] whitespace-nowrap">
+                        {row.barangay}
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold text-dash-ink border-r border-[#EFE7D8]">
+                        {row.cdcName}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-medium border-r border-[#EFE7D8]">
+                        {row.ited}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-accent border-r border-[#EFE7D8]">
+                        {row.preK1}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-blue-700 border-r border-[#EFE7D8]">
+                        {row.preK2}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-medium border-r border-[#EFE7D8]">
+                        {row.fiveYearsOld}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold bg-stone-50 border-r border-[#EFE7D8]">
+                        {row.total}
+                      </td>
+                      <td className="py-2.5 px-4 text-center font-mono font-black text-dash-ink bg-stone-100/60">
+                        {row.barangayTotal}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
               <tfoot>
                 <tr className="bg-[#FAF5EC] border-t-2 border-[#D5C7B0] font-black text-dash-ink text-xs">
-                  <td colSpan={3} className="py-3 px-4 text-right uppercase tracking-wider text-rose-700 font-bold border-r border-[#E5DCC9]">
-                    TOTAL (Official Municipal Baseline)
+                  <td colSpan={3} className="py-3 px-4 text-right uppercase tracking-wider text-dash-ink font-bold border-r border-[#E5DCC9]">
+                    TOTAL (Live Database)
                   </td>
-                  <td className="py-3 px-3 text-center font-mono text-rose-700 border-r border-[#E5DCC9]">
+                  <td className="py-3 px-3 text-center font-mono border-r border-[#E5DCC9]">
                     {populationTotals.ited.toLocaleString()}
                   </td>
-                  <td className="py-3 px-3 text-center font-mono text-rose-700 border-r border-[#E5DCC9]">
+                  <td className="py-3 px-3 text-center font-mono text-accent border-r border-[#E5DCC9]">
                     {populationTotals.preK1.toLocaleString()}
                   </td>
-                  <td className="py-3 px-3 text-center font-mono text-rose-700 border-r border-[#E5DCC9]">
+                  <td className="py-3 px-3 text-center font-mono text-blue-700 border-r border-[#E5DCC9]">
                     {populationTotals.preK2.toLocaleString()}
                   </td>
-                  <td className="py-3 px-3 text-center font-mono text-rose-700 border-r border-[#E5DCC9]">
+                  <td className="py-3 px-3 text-center font-mono border-r border-[#E5DCC9]">
                     {populationTotals.fiveYearsOld}
                   </td>
-                  <td className="py-3 px-3 text-center font-mono text-rose-700 bg-rose-50 border-r border-[#E5DCC9]">
+                  <td className="py-3 px-3 text-center font-mono bg-stone-100 border-r border-[#E5DCC9]">
                     {populationTotals.total.toLocaleString()}
                   </td>
-                  <td className="py-3 px-4 text-center font-mono text-rose-700 bg-rose-100/70 font-black">
+                  <td className="py-3 px-4 text-center font-mono bg-stone-200/70 font-black">
                     {populationTotals.total.toLocaleString()}
                   </td>
                 </tr>
@@ -568,7 +817,9 @@ export default function EnrolleePopulation({
                 ) : filteredLearners.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-dash-ink-soft">
-                      No student records found matching filter criteria.
+                      {learners.length === 0
+                        ? 'No enrollees yet. Children appear here once they are registered and approved by their teachers.'
+                        : 'No student records found matching filter criteria.'}
                     </td>
                   </tr>
                 ) : (
@@ -585,7 +836,9 @@ export default function EnrolleePopulation({
                         </div>
                         <div className="text-[11px] text-dash-ink-soft flex flex-wrap items-center gap-2 mt-0.5">
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
-                            {student.age_bracket || computeAgeBracket(student.birthdate, student.level)}
+                            {getAgeBracketDisplayLabel(
+                              student.age_bracket || computeAgeBracket(student.birthdate, student.level)
+                            )}
                           </span>
                           <span className={!ageInfo.valid ? 'text-rose-700 font-bold' : ''}>
                             Age: {ageInfo.label}
@@ -607,10 +860,10 @@ export default function EnrolleePopulation({
 
                       <td className="py-3 px-4">
                         <div className="font-semibold text-dash-ink">
-                          {student.cdc_name || 'Maluko Child Development Center'}
+                          {student.cdc_name || 'Unassigned CDC'}
                         </div>
                         <div className="text-[11px] text-dash-ink-soft">
-                          Brgy. {student.barangay || 'Maluko'}
+                          {student.barangay ? `Brgy. ${student.barangay}` : 'Barangay unassigned'}
                         </div>
                       </td>
 
@@ -746,7 +999,7 @@ export default function EnrolleePopulation({
                   >
                     <option value="PRE-K 1">Pre-K 1 (3-3.11)</option>
                     <option value="PRE-K 2">Pre-K 2 (4-4.11)</option>
-                    <option value="ITED">ITED (0-2)</option>
+                    <option value="ITED">Infants &amp; Toddlers (0-2)</option>
                     <option value="5 YRS OLD">5 Yrs Old</option>
                   </select>
                 </div>
