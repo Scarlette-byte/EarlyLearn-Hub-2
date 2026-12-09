@@ -3,8 +3,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   preK1Curriculum,
   preK2Curriculum,
-  realTeachersList,
-  realCdcsList,
   initialCurriculumAssignments,
   getCleanCurriculumAssignments,
   getCleanTeacherModulesList,
@@ -212,10 +210,9 @@ export default function CurriculumGuides({
     };
   }, []);
 
-  // Real active teachers list merged with Supabase and local overrides
+  // Live active teachers list from Supabase
   const activeTeachersList = useMemo(() => {
-    const base = dbTeachers.length > 0 ? [...dbTeachers] : [...realTeachersList];
-    return base
+    return (dbTeachers || [])
       .filter((t) => !isDummyTeacherAccount(t))
       .map((t) => ({
         ...t,
@@ -1443,7 +1440,7 @@ export default function CurriculumGuides({
                 onChange={(e) => setSelectedBarangayFilter(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] text-xs font-bold text-dash-ink outline-none focus:border-accent"
               >
-                <option value="all">All 22 Barangays</option>
+                <option value="all">All Barangays</option>
                 {barangays.map((b) => (
                   <option key={b} value={b}>
                     {b}
@@ -2075,9 +2072,9 @@ export default function CurriculumGuides({
                     className="w-full px-3 py-2 rounded-xl border border-[#E5DCC9] bg-[#FFFDF8] font-bold text-dash-ink outline-none focus:border-accent"
                   >
                     <option value="">-- Choose Child Development Center --</option>
-                    {realCdcsList.map((c) => (
+                    {(assignmentTargets.cdcs || []).map((c) => (
                       <option key={c.id} value={c.name}>
-                        {c.name} (Brgy. {c.barangay})
+                        {c.name}{c.barangay ? ` (Brgy. ${c.barangay})` : ''}
                       </option>
                     ))}
                   </select>
