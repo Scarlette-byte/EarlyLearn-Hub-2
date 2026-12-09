@@ -2,7 +2,14 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
 import { ADMIN_TAB_TO_PATH, resolveAdminRoute } from '../lib/routes.js';
-import { computeAgeBracket, isPreK3To4Bracket } from '../lib/ageBrackets.js';
+import {
+  computeAgeBracket,
+  isPreK3To4Bracket,
+  AGE_BRACKET_ITED,
+  AGE_BRACKET_PREK1,
+  AGE_BRACKET_PREK2,
+  AGE_BRACKET_KINDER,
+} from '../lib/ageBrackets.js';
 import { computeChildAge } from '../lib/age.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import MswdOverview from '../components/admin/MswdOverview.jsx';
@@ -15,16 +22,11 @@ import CurriculumGuides from '../components/admin/CurriculumGuides.jsx';
 import AdminManageUsers from '../components/admin/AdminManageUsers.jsx';
 import AdminEmailLog from '../components/admin/AdminEmailLog.jsx';
 import {
-  baselineCdcs,
-  baselineActivityReports,
-} from '../lib/mswdData.js';
-import {
-  realTeachersList,
-  realCdcsList,
   cleanTeacherDisplayName,
   isDummyTeacherAccount,
   purgeDummyTeacherAccountsFromLocalStorage,
   fetchSyncedTeachersList,
+  isAuthenticSupabaseMaterial,
 } from '../lib/curriculumData.js';
 import {
   getStoredLearners,
@@ -112,6 +114,7 @@ export default function AdminDashboard({ profile }) {
   const [cdcsLoading, setCdcsLoading] = useState(true);
   const [cdcsError, setCdcsError] = useState('');
   const [liveCdcsCount, setLiveCdcsCount] = useState(null);
+  const [barangaysList, setBarangaysList] = useState([]);
 
   const [learners, setLearners] = useState([]);
   const [learnersLoading, setLearnersLoading] = useState(true);
@@ -122,8 +125,8 @@ export default function AdminDashboard({ profile }) {
   const [teachersError, setTeachersError] = useState('');
   const [liveTeachersCount, setLiveTeachersCount] = useState(null);
 
-  const [assessments, setAssessments] = useState(getLocalCachedEccdAssessments);
-  const [activityReports, setActivityReports] = useState(baselineActivityReports);
+  const [assessments, setAssessments] = useState([]);
+  const [activityReports, setActivityReports] = useState([]);
 
   // Users tab
   const [profiles, setProfiles] = useState([]);
@@ -144,26 +147,30 @@ export default function AdminDashboard({ profile }) {
   // Approvals tab
   const [approvals, setApprovals] = useState([]);
 
-  // --- Load CDCs from Supabase ---
+  // --- Load CDCs & Barangays from Supabase ---
   const loadCdcs = useCallback(async () => {
     setCdcsLoading(true);
     setCdcsError('');
     try {
-      const { data, error } = await supabase
-        .from('child_development_centers')
-        .select('*, barangays(id, name)')
-        .is('deleted_at', null)
-        .order('name');
+      const [{ data, error }, { data: brgyData }] = await Promise.all([
+        supabase
+          .from('child_development_centers')
+          .select('*, barangays(id, name)')
+          .is('deleted_at', null)
+          .order('name'),
+        supabase.from('barangays').select('id, name').order('name'),
+      ]);
       if (error) throw error;
       const rows = (data || []).map((c) => ({
         ...c,
         barangay: c.barangay || c.barangays?.name || '',
       }));
+      if (Array.isArray(brgyData)) setBarangaysList(brgyData);
       setLiveCdcsCount(rows.length);
-      setCdcs(rows.length > 0 ? rows : realCdcsList);
+      setCdcs(rows);
     } catch (err) {
       setCdcsError(err?.message || 'Unable to load CDC count');
-      setCdcs(realCdcsList);
+      setCdcs([]);
     } finally {
       setCdcsLoading(false);
     }
@@ -318,7 +325,7 @@ export default function AdminDashboard({ profile }) {
       setTeachers(synced);
     } catch (err) {
       setTeachersError(err?.message || 'Unable to load teachers count');
-      setTeachers(realTeachersList);
+      setTeachers([]);
     } finally {
       setTeachersLoading(false);
     }
@@ -407,16 +414,42 @@ export default function AdminDashboard({ profile }) {
     setCatContents(data);
   }
 
-  // --- Load Materials ---
+  // --- Load Materials & Live Activity Reports ---
   const loadMaterials = useCallback(async () => {
     try {
       const { data, error } = await supabase
         .from('materials')
-        .select('id, title, type, age_range, status, categories(name)')
+        .select('id, title, type, age_range, status, content_text, created_at, created_by, cdc_id, class_id, categories(name)')
         .order('created_at', { ascending: false });
-      if (!error && data) setMaterials(data);
+      if (!error && Array.isArray(data)) {
+        setMaterials(data);
+        const liveActivities = data
+          .filter((m) => isAuthenticSupabaseMaterial(m))
+          .map((m) => {
+            let meta = {};
+            if (m.content_text && m.content_text.trim().startsWith('{')) {
+              try {
+                const parsed = JSON.parse(m.content_text);
+                if (parsed && parsed.__metadata) meta = parsed;
+              } catch {}
+            }
+            return {
+              id: m.id,
+              title: m.title || 'Learning Activity',
+              barangay: meta.barangay || '',
+              cdc_id: m.cdc_id || meta.cdc_id || null,
+              cdc_name: meta.cdc_name || '',
+              class_id: m.class_id || meta.class_id || null,
+              teacher_name: cleanTeacherDisplayName(meta.teacher_name) || '',
+              status: m.status || 'Pending',
+              created_at: m.created_at,
+            };
+          });
+        setActivityReports(liveActivities);
+      }
     } catch {
       setMaterials([]);
+      setActivityReports([]);
     }
   }, []);
 
@@ -658,9 +691,18 @@ export default function AdminDashboard({ profile }) {
   }
 
   const nonRejectedLearners = filterDistinctRegisteredChildren(learners);
-  const preK3To4Count = nonRejectedLearners.filter((l) =>
-    isPreK3To4Bracket(l.age_bracket || computeAgeBracket(l.birthdate, l.level))
-  ).length;
+  const bracketCounts = nonRejectedLearners.reduce(
+    (acc, l) => {
+      const bracket = l.age_bracket || computeAgeBracket(l.birthdate, l.level);
+      if (bracket === AGE_BRACKET_ITED) acc.ited += 1;
+      else if (bracket === AGE_BRACKET_PREK1) acc.preK1 += 1;
+      else if (bracket === AGE_BRACKET_PREK2) acc.preK2 += 1;
+      else if (bracket === AGE_BRACKET_KINDER) acc.kinder += 1;
+      return acc;
+    },
+    { ited: 0, preK1: 0, preK2: 0, kinder: 0 }
+  );
+  const preK3To4Count = bracketCounts.preK1 + bracketCounts.preK2;
   const approvedLearnersCount = nonRejectedLearners.filter((l) => l.approval_status === 'approved').length;
   const pendingLearnersCount = nonRejectedLearners.filter((l) => l.approval_status === 'pending').length;
 
@@ -719,14 +761,21 @@ export default function AdminDashboard({ profile }) {
           profile={profile}
           learnersCount={learnersError ? null : nonRejectedLearners.length}
           preKCount={learnersError ? null : preK3To4Count}
+          bracketCounts={learnersError ? null : bracketCounts}
           learnersLoading={learnersLoading}
           learnersError={learnersError}
           cdcsCount={cdcsError ? null : (liveCdcsCount ?? dbSummary?.total_cdcs ?? 0)}
+          barangaysCount={barangaysList.length || barangays.length}
           cdcsLoading={cdcsLoading}
           cdcsError={cdcsError || (liveCdcsCount === null ? summaryError : '')}
           teachersCount={teachersError ? null : (liveTeachersCount ?? dbSummary?.total_teachers ?? 0)}
           pendingVerificationCount={dbSummary?.pending_materials ?? 0}
           assessmentsCount={dbSummary?.total_assessments ?? 0}
+          onRetry={() => {
+            loadLearners();
+            loadCdcs();
+            loadTeachers();
+          }}
           onNavigateTab={handleTabChange}
         />
       )}
@@ -739,7 +788,14 @@ export default function AdminDashboard({ profile }) {
           learners={nonRejectedLearners}
           learnersLoading={learnersLoading}
           learnersError={learnersError}
+          onRetryLearners={() => {
+            loadLearners();
+            loadCdcs();
+          }}
           cdcs={cdcs}
+          cdcsLoading={cdcsLoading}
+          cdcsError={cdcsError}
+          barangaysList={barangaysList}
           routeSubView={routeInfo.subView}
           onAddLearner={handleAddLearner}
           onUpdateLearner={handleUpdateLearner}
