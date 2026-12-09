@@ -208,6 +208,14 @@ export default function StudentDashboard({ profile }) {
   const [childProgressError, setChildProgressError] = useState('');
   const loadedProgressChildIdRef = useRef(null);
 
+  const greetingName = useMemo(() => {
+    return getChildDisplayName(selectedChild, 'Your child');
+  }, [selectedChild]);
+
+  const childFirstName = useMemo(() => {
+    return greetingName === 'Your child' ? 'Your child' : greetingName.split(/\s+/)[0];
+  }, [greetingName]);
+
   function mapSubmissionRowsForChild(subRows, childDisplayName) {
     const doneSet = new Set();
     const subMap = {};
@@ -390,14 +398,6 @@ export default function StudentDashboard({ profile }) {
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return 'PA';
   }, [profile?.full_name]);
-
-  const greetingName = useMemo(() => {
-    return getChildDisplayName(selectedChild, 'Your child');
-  }, [selectedChild]);
-
-  const childFirstName = useMemo(() => {
-    return greetingName === 'Your child' ? 'Your child' : greetingName.split(/\s+/)[0];
-  }, [greetingName]);
 
   const studentBarangay = profile?.barangay || profile?.user_metadata?.barangay || '';
 
