@@ -196,14 +196,14 @@ export default function ParentAssignedActivitiesList({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {asg.materials?.file_url && (
+              {(asg.materials?.content_url || asg.materials?.file_url) && (
                 <button
                   type="button"
                   onClick={() =>
-                    handleOpenResource(asg.materials.file_url, {
+                    handleOpenResource(asg.materials.content_url || asg.materials.file_url, {
                       title: asg.materials.title || asg.title,
                       fileName: asg.materials.title || 'Lesson File',
-                      mimeType: asg.materials.mime_type || '',
+                      mimeType: asg.materials.type || asg.materials.mime_type || '',
                     })
                   }
                   className="min-h-[44px] px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 text-[#1E3F2B] border border-[#DCE6DB] font-bold text-xs cursor-pointer"
