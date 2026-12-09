@@ -29,7 +29,17 @@ async function removeStoragePaths(
   bucket: string,
   paths: string[]
 ) {
-  const clean = paths.filter((p) => typeof p === 'string' && p.trim().length > 0 && !p.startsWith('http'));
+  const clean = paths
+    .map((p) => {
+      if (typeof p !== 'string') return '';
+      const trimmed = p.trim();
+      if (!trimmed || trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('idb://') || trimmed.startsWith('sbchunk://')) {
+        return '';
+      }
+      const prefix = `storage://${bucket}/`;
+      return trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+    })
+    .filter((p) => p.length > 0 && !p.startsWith('storage://'));
   if (clean.length === 0) return;
   try {
     await supabaseAdmin.storage.from(bucket).remove(clean);
@@ -241,31 +251,86 @@ Deno.serve(async (req: Request) => {
         await supabaseAdmin.from('classes').update({ teacher_id: reassignToTeacherId }).in('id', classIds);
         await supabaseAdmin.from('assignments').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', targetUserId);
         await supabaseAdmin.from('materials').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('materials').update({ created_by: reassignToTeacherId }).eq('created_by', targetUserId);
         await supabaseAdmin.from('eccd_assessments').update({ assessor_id: reassignToTeacherId }).eq('assessor_id', targetUserId);
         await supabaseAdmin.from('announcements').update({ author_id: reassignToTeacherId }).eq('author_id', targetUserId);
+        await supabaseAdmin.from('curriculum_guide_assignments').update({ teacher_id: reassignToTeacherId }).eq('teacher_id', targetUserId);
       } else {
-        // Explicit deleteClassData: clean up storage files before cascading class deletion
+        // Explicit deleteClassData: clean up storage files & dependent submissions before deleting classes/assignments
         const { data: mats } = await supabaseAdmin
           .from('materials')
           .select('content_url')
-          .eq('teacher_id', targetUserId);
+          .or(`teacher_id.eq.${targetUserId},created_by.eq.${targetUserId}`);
         await removeStoragePaths(
           supabaseAdmin,
           'teacher-materials',
           (mats || []).map((m: { content_url?: string }) => m.content_url || '')
         );
 
-        await supabaseAdmin.from('eccd_assessments').delete().eq('assessor_id', targetUserId);
-        await supabaseAdmin.from('materials').delete().eq('teacher_id', targetUserId);
-        await supabaseAdmin.from('assignments').delete().eq('teacher_id', targetUserId);
-        await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
+        const { data: teacherAsgs } = await supabaseAdmin
+          .from('assignments')
+          .select('id')
+          .or(`teacher_id.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        const asgIds = (teacherAsgs || []).map((a: { id: string }) => a.id);
+        if (asgIds.length > 0) {
+          const { data: asgSubs } = await supabaseAdmin
+            .from('submissions')
+            .select('id')
+            .in('assignment_id', asgIds);
+          const subIds = (asgSubs || []).map((s: { id: string }) => s.id);
+          if (subIds.length > 0) {
+            await supabaseAdmin.from('submission_teacher_feedback').delete().in('submission_id', subIds);
+            await supabaseAdmin.from('topic_skill_ratings').delete().in('submission_id', subIds);
+            await supabaseAdmin.from('submission_files').delete().in('submission_id', subIds);
+            await supabaseAdmin.from('submissions').delete().in('id', subIds);
+          }
+        }
+
+        await supabaseAdmin.from('submission_teacher_feedback').delete().eq('teacher_id', targetUserId);
+        await supabaseAdmin.from('eccd_assessments').delete().or(`assessor_id.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        await supabaseAdmin.from('assignments').delete().or(`teacher_id.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        await supabaseAdmin.from('materials').delete().or(`teacher_id.eq.${targetUserId},created_by.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        await supabaseAdmin.from('announcements').delete().or(`author_id.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        await supabaseAdmin.from('curriculum_guide_assignments').delete().or(`teacher_id.eq.${targetUserId},class_id.in.(${classIds.join(',')})`);
+        await supabaseAdmin.from('enrollments').delete().in('class_id', classIds);
         await supabaseAdmin.from('classes').delete().in('id', classIds);
       }
     } else {
+      const { data: mats } = await supabaseAdmin
+        .from('materials')
+        .select('content_url')
+        .or(`teacher_id.eq.${targetUserId},created_by.eq.${targetUserId}`);
+      await removeStoragePaths(
+        supabaseAdmin,
+        'teacher-materials',
+        (mats || []).map((m: { content_url?: string }) => m.content_url || '')
+      );
+
+      const { data: teacherAsgs } = await supabaseAdmin
+        .from('assignments')
+        .select('id')
+        .eq('teacher_id', targetUserId);
+      const asgIds = (teacherAsgs || []).map((a: { id: string }) => a.id);
+      if (asgIds.length > 0) {
+        const { data: asgSubs } = await supabaseAdmin
+          .from('submissions')
+          .select('id')
+          .in('assignment_id', asgIds);
+        const subIds = (asgSubs || []).map((s: { id: string }) => s.id);
+        if (subIds.length > 0) {
+          await supabaseAdmin.from('submission_teacher_feedback').delete().in('submission_id', subIds);
+          await supabaseAdmin.from('topic_skill_ratings').delete().in('submission_id', subIds);
+          await supabaseAdmin.from('submission_files').delete().in('submission_id', subIds);
+          await supabaseAdmin.from('submissions').delete().in('id', subIds);
+        }
+      }
+
+      await supabaseAdmin.from('submission_teacher_feedback').delete().eq('teacher_id', targetUserId);
       await supabaseAdmin.from('eccd_assessments').delete().eq('assessor_id', targetUserId);
-      await supabaseAdmin.from('materials').delete().eq('teacher_id', targetUserId);
       await supabaseAdmin.from('assignments').delete().eq('teacher_id', targetUserId);
+      await supabaseAdmin.from('materials').delete().or(`teacher_id.eq.${targetUserId},created_by.eq.${targetUserId}`);
       await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
+      await supabaseAdmin.from('curriculum_guide_assignments').delete().eq('teacher_id', targetUserId);
     }
 
     // Remove teacher proof file if present
@@ -289,6 +354,8 @@ Deno.serve(async (req: Request) => {
         p_link: '/parent/home',
       });
     }
+
+    await supabaseAdmin.from('registration_code_attempts').update({ teacher_id: null }).eq('teacher_id', targetUserId);
 
     const { error: teachersDelErr } = await supabaseAdmin.from('teachers').delete().eq('id', targetUserId);
     if (teachersDelErr) {
@@ -354,11 +421,35 @@ Deno.serve(async (req: Request) => {
     await removeBrevoContact(notifRow.notification_email, { deleteContact: true });
   }
 
-  // Clean shared profile/notifications/consents & Auth user
+  // Clean shared profile/notifications/reports/ratings & Auth user
+  await supabaseAdmin.from('topic_skill_ratings').delete().eq('rated_by', targetUserId);
+  await supabaseAdmin.from('submissions').update({ submitted_by: null }).eq('submitted_by', targetUserId);
+  await supabaseAdmin.from('submissions').update({ reviewed_by: null }).eq('reviewed_by', targetUserId);
+  await supabaseAdmin.from('submissions').update({ checked_by: null }).eq('checked_by', targetUserId);
+  await supabaseAdmin.from('submissions').delete().eq('student_id', targetUserId);
+  await supabaseAdmin.from('curricula').update({ created_by: null }).eq('created_by', targetUserId);
+  await supabaseAdmin.from('curriculum_guide_assignments').update({ assigned_by: null }).eq('assigned_by', targetUserId);
+  await supabaseAdmin.from('students').update({ approved_by: null }).eq('approved_by', targetUserId);
+  await supabaseAdmin.from('enrollments').update({ withdrawn_by: null }).eq('withdrawn_by', targetUserId);
+  await supabaseAdmin.from('admin_invites').update({ used_by: null }).eq('used_by', targetUserId);
+  await supabaseAdmin.from('admin_invites').delete().eq('issued_by', targetUserId);
+  await supabaseAdmin.from('generated_reports').delete().eq('generated_by', targetUserId);
+  await supabaseAdmin.from('email_outbox').delete().eq('user_id', targetUserId);
+  await supabaseAdmin.from('user_notification_settings').delete().eq('user_id', targetUserId);
   await supabaseAdmin.from('notifications').delete().eq('user_id', targetUserId);
-  await supabaseAdmin.from('consents').delete().eq('user_id', targetUserId);
   await supabaseAdmin.from('announcements').delete().eq('author_id', targetUserId);
-  await supabaseAdmin.from('profiles').delete().eq('id', targetUserId);
+
+  // Best-effort clear any storage.objects ownership so auth.admin.deleteUser never hits a storage FK
+  try {
+    await supabaseAdmin.schema('storage').from('objects').update({ owner: null }).eq('owner', targetUserId);
+  } catch {
+    // Ignore if storage schema is not exposed via PostgREST
+  }
+
+  const { error: profilesDelErr } = await supabaseAdmin.from('profiles').delete().eq('id', targetUserId);
+  if (profilesDelErr) {
+    return jsonResponse({ error: `Failed deleting profile record: ${profilesDelErr.message}` }, 500);
+  }
 
   if (targetUser) {
     await supabaseAdmin.auth.admin.signOut(targetUserId, 'global');
