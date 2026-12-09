@@ -3,6 +3,8 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
 import { TEACHER_TAB_TO_PATH, resolveTeacherRoute } from '../lib/routes.js';
 import { fetchTeacherDashboardSummary } from '../lib/dashboardService.js';
+import { dedupeInFlight, isAuthStatusOrError } from '../lib/requestGuard.js';
+import { formatFriendlyProgressError } from '../lib/progressFlowService.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import {
   preK1Curriculum,
@@ -333,6 +335,18 @@ const [myBio, setMyBio] = useState('');
 const [profileSaving, setProfileSaving] = useState(false);
 const [profileMsg, setProfileMsg] = useState({ text: '', type: '' });
 const baselineTeacherRef = useRef(null);
+const myFullNameRef = useRef(myFullName);
+myFullNameRef.current = myFullName;
+const myBarangayRef = useRef(myBarangay);
+myBarangayRef.current = myBarangay;
+const myCdcNameRef = useRef(myCdcName);
+myCdcNameRef.current = myCdcName;
+const myClassNameRef = useRef('');
+const teacherRegCodeRef = useRef('');
+const bootstrappedUserIdRef = useRef(null);
+const legacySubmissionsLoadedRef = useRef(false);
+const legacyAnnouncementsLoadedRef = useRef(false);
+const cachedLegacyAnnouncementsRef = useRef([]);
 
 // My Learners tab — strictly children enrolled in this teacher's class, separated from Pending Link Requests
 const [myLearners, setMyLearners] = useState([]);
@@ -354,6 +368,8 @@ const [declineLinkModal, setDeclineLinkModal] = useState(null); // { learner, re
 const [openLearnerActionId, setOpenLearnerActionId] = useState(null);
 const [myClassId, setMyClassId] = useState(null);
 const [myClassName, setMyClassName] = useState('');
+myClassNameRef.current = myClassName;
+teacherRegCodeRef.current = teacherRegCode;
 
 // Create Parent Account Modal state (Teacher directly creates Parent & Child account)
 const [createParentModalOpen, setCreateParentModalOpen] = useState(false);
@@ -408,25 +424,51 @@ const mswdTopicChoices = useMemo(() => {
 
 // --- Load categories into the dropdown ---
 const loadCategoryOptions = useCallback(async () => {
-  const { data } = await supabase.from('categories').select('id, name, icon').order('name');
-  setCategoryOptions(data || []);
-  if (data && data.length && !matCategory) setMatCategory(data[0].id);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, []);
+  if (!currentUserId || currentUserId === 'demo-teacher') return;
+  try {
+    const data = await dedupeInFlight(
+      'teacher-categories',
+      async () => {
+        const { data: rows, error } = await supabase
+          .from('categories')
+          .select('id, name, icon')
+          .order('name');
+        if (error) throw error;
+        return rows || [];
+      },
+      { ttlMs: 30000 }
+    );
+    setCategoryOptions(data);
+    if (data.length) setMatCategory((prev) => prev || data[0].id);
+  } catch (err) {
+    if (!isAuthStatusOrError(err)) {
+      console.warn('Could not load categories:', err?.message || 'Categories unavailable');
+    }
+  }
+}, [currentUserId]);
 
 // --- Load my uploaded materials & MSWD assignments from Supabase (cross-device sync) ---
 const loadMyMaterials = useCallback(async () => {
+  if (!currentUserId || currentUserId === 'demo-teacher') return;
   try {
-    const { data, error } = await supabase
-      .from('materials')
-      .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at, categories(name)')
-      .order('created_at', { ascending: false });
+    const data = await dedupeInFlight(
+      `teacher-materials:${currentUserId}`,
+      async () => {
+        const { data: rows, error } = await supabase
+          .from('materials')
+          .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at, categories(name)')
+          .order('created_at', { ascending: false });
+        if (error) throw error;
+        return rows;
+      },
+      { ttlMs: 4000 }
+    );
 
-    if (!error && Array.isArray(data)) {
+    if (Array.isArray(data)) {
       // 1. Extract any MSWD curriculum topic assignments stored in Supabase
       const sbAssigns = [];
       const regularMats = [];
-      const normMyTeacherName = normalizeTeacherName(myFullName || profile?.full_name || '');
+      const normMyTeacherName = normalizeTeacherName(myFullNameRef.current || profile?.full_name || '');
 
       data.forEach((m) => {
         if (m.title?.startsWith('[MSWD_ASSIGNMENT]')) {
@@ -531,28 +573,37 @@ const loadMyMaterials = useCallback(async () => {
         } catch { }
       }
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    if (!isAuthStatusOrError(err)) {
+      console.warn('Could not load materials:', err?.message || 'Materials unavailable');
+    }
   }
-}, [currentUserId, myFullName, profile]);
+}, [currentUserId, profile]);
 
 // Load curriculum submissions & server-computed class progress summary
 const loadCurriculumProgressData = useCallback(async () => {
-  if (!currentUserId) return;
+  if (!currentUserId || currentUserId === 'demo-teacher') return;
   setCurriculumSubmissionsLoading(true);
   setCurriculumSubmissionsError('');
   try {
-    const [subs, summary] = await Promise.all([
-      fetchTeacherAssignmentSubmissions(currentUserId),
-      fetchTeacherClassProgressSummary(),
-    ]);
+    const [subs, summary] = await dedupeInFlight(
+      `teacher-progress:${currentUserId}`,
+      () =>
+        Promise.all([
+          fetchTeacherAssignmentSubmissions(currentUserId),
+          fetchTeacherClassProgressSummary(),
+        ]),
+      { ttlMs: 4000 }
+    );
     setCurriculumSubmissions(subs);
     if (summary) setClassProgressSummary(summary);
   } catch (err) {
-    console.warn('Could not load curriculum submissions:', err);
-    setCurriculumSubmissionsError(
-      err?.message || 'Could not load student submissions right now. Please try refreshing.'
+    const friendlyMsg = formatFriendlyProgressError(
+      err,
+      'Could not load student submissions right now. Please try refreshing.'
     );
+    console.warn('Could not load curriculum submissions:', err?.message || friendlyMsg);
+    setCurriculumSubmissionsError(friendlyMsg);
   } finally {
     setCurriculumSubmissionsLoading(false);
   }
@@ -1917,86 +1968,102 @@ const handleFileSelected = async (file) => {
 
   // --- Announcements (Supports All Class Learners or Specific Student + Cross-Device Sync via Supabase) ---
   const loadAnnouncements = useCallback(async () => {
+    if (!currentUserId || currentUserId === 'demo-teacher') return;
     const mergedMap = new Map();
 
     // 1. Authoritative announcements from `public.announcements` (class or specific student)
     try {
-      const { data, error } = await supabase
-        .from('announcements')
-        .select(
-          'id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at, ' +
-          'students:target_student_id(id, first_name, middle_name, last_name), classes(name)'
-        )
-        .order('created_at', { ascending: false });
+      const data = await dedupeInFlight(
+        `teacher-announcements:${currentUserId}`,
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('announcements')
+            .select(
+              'id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at, ' +
+              'students:target_student_id(id, first_name, middle_name, last_name), classes(name)'
+            )
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 4000 }
+      );
 
-      if (!error && Array.isArray(data)) {
-        data.forEach((a) => {
-          const studentFull = a.students
-            ? [a.students.first_name, a.students.middle_name, a.students.last_name].filter(Boolean).join(' ').trim()
-            : '';
-          const matchedRosterChild =
-            a.target_student_id &&
-            (myLearnersRef.current || []).find((l) => String(l.id) === String(a.target_student_id));
-          const isStudentTarget = a.target_type === 'student' && Boolean(a.target_student_id);
-          const resolvedTargetName = isStudentTarget
-            ? `Student: ${studentFull || matchedRosterChild?.full_name || 'Specific Student'}`
-            : `All Class Learners (${a.classes?.name || myClassName || myCdcName || 'My Class'})`;
+      data.forEach((a) => {
+        const studentFull = a.students
+          ? [a.students.first_name, a.students.middle_name, a.students.last_name].filter(Boolean).join(' ').trim()
+          : '';
+        const matchedRosterChild =
+          a.target_student_id &&
+          (myLearnersRef.current || []).find((l) => String(l.id) === String(a.target_student_id));
+        const isStudentTarget = a.target_type === 'student' && Boolean(a.target_student_id);
+        const resolvedTargetName = isStudentTarget
+          ? `Student: ${studentFull || matchedRosterChild?.full_name || 'Specific Student'}`
+          : `All Class Learners (${a.classes?.name || myClassNameRef.current || myCdcNameRef.current || 'My Class'})`;
 
-          mergedMap.set(a.id, {
-            id: a.id,
-            _sbAnnouncementId: a.id,
-            title: a.title,
-            message: a.body || '',
-            target_type: isStudentTarget ? 'student' : 'class',
-            target_student_id: isStudentTarget ? a.target_student_id : 'all',
-            target_student_name: resolvedTargetName,
-            created_at: a.created_at || new Date().toISOString(),
-          });
+        mergedMap.set(a.id, {
+          id: a.id,
+          _sbAnnouncementId: a.id,
+          title: a.title,
+          message: a.body || '',
+          target_type: isStudentTarget ? 'student' : 'class',
+          target_student_id: isStudentTarget ? a.target_student_id : 'all',
+          target_student_name: resolvedTargetName,
+          created_at: a.created_at || new Date().toISOString(),
         });
+      });
+    } catch (err) {
+      if (!isAuthStatusOrError(err)) {
+        console.warn('Could not load announcements:', err?.message || 'Announcements unavailable');
       }
-    } catch { }
+    }
 
-    // 2. Include legacy `materials` announcements if not already superseded
-    try {
-      const { data: matAnns } = await supabase
-        .from('materials')
-        .select('id, title, content_text, created_by, created_at')
-        .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
-        .eq('created_by', currentUserId)
-        .order('created_at', { ascending: false });
+    // 2. Legacy `materials` `[TEACHER_ANNOUNCEMENT]` fallback (runs at most ONCE per mount)
+    if (!legacyAnnouncementsLoadedRef.current) {
+      legacyAnnouncementsLoadedRef.current = true;
+      try {
+        const { data: matAnns, error: legErr } = await supabase
+          .from('materials')
+          .select('id, title, content_text, created_by, created_at')
+          .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
+          .eq('created_by', currentUserId)
+          .order('created_at', { ascending: false });
 
-      if (Array.isArray(matAnns)) {
-        matAnns.forEach((row) => {
-          try {
-            const parsed = JSON.parse(row.content_text || '{}');
-            if (parsed && parsed.__teacher_announcement) {
-              const key = `${(parsed.title || '').trim().toLowerCase()}::${(parsed.message || '').trim().toLowerCase()}`;
-              const exists = Array.from(mergedMap.values()).some(
-                (x) => `${(x.title || '').trim().toLowerCase()}::${(x.message || '').trim().toLowerCase()}` === key
-              );
-              if (!exists) {
-                mergedMap.set(row.id, {
-                  id: row.id,
-                  _sbMaterialId: row.id,
-                  title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
-                  message: parsed.message || '',
-                  target_type: parsed.target_student_id && parsed.target_student_id !== 'all' ? 'student' : 'class',
-                  target_student_id: parsed.target_student_id || 'all',
-                  target_student_name: parsed.target_student_name || 'All Class Learners',
-                  created_at: parsed.created_at || row.created_at || new Date().toISOString(),
-                });
-              }
-            }
-          } catch { }
-        });
-      }
-    } catch { }
+        if (!legErr && Array.isArray(matAnns)) {
+          cachedLegacyAnnouncementsRef.current = matAnns;
+        }
+      } catch {}
+    }
+
+    (cachedLegacyAnnouncementsRef.current || []).forEach((row) => {
+      try {
+        const parsed = JSON.parse(row.content_text || '{}');
+        if (parsed && parsed.__teacher_announcement) {
+          const key = `${(parsed.title || '').trim().toLowerCase()}::${(parsed.message || '').trim().toLowerCase()}`;
+          const exists = Array.from(mergedMap.values()).some(
+            (x) => `${(x.title || '').trim().toLowerCase()}::${(x.message || '').trim().toLowerCase()}` === key
+          );
+          if (!exists) {
+            mergedMap.set(row.id, {
+              id: row.id,
+              _sbMaterialId: row.id,
+              title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
+              message: parsed.message || '',
+              target_type: parsed.target_student_id && parsed.target_student_id !== 'all' ? 'student' : 'class',
+              target_student_id: parsed.target_student_id || 'all',
+              target_student_name: parsed.target_student_name || 'All Class Learners',
+              created_at: parsed.created_at || row.created_at || new Date().toISOString(),
+            });
+          }
+        }
+      } catch {}
+    });
 
     const finalList = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
     setAnnouncements(finalList);
-  }, [currentUserId, myClassName, myCdcName]);
+  }, [currentUserId]);
 
   async function postAnnouncement() {
     if (!annTitle.trim() || !annMessage.trim()) {
@@ -2099,6 +2166,10 @@ const handleFileSelected = async (file) => {
 
   // --- Submissions (legacy unlinked rows only; curriculum submissions come from fetchTeacherAssignmentSubmissions) ---
   const loadSubmissions = useCallback(async (scopedLearners = null) => {
+    if (!currentUserId || currentUserId === 'demo-teacher') return;
+    if (legacySubmissionsLoadedRef.current && !Array.isArray(scopedLearners)) return;
+    legacySubmissionsLoadedRef.current = true;
+
     const targetLearners = Array.isArray(scopedLearners)
       ? scopedLearners
       : (myLearnersRef.current || []);
@@ -2115,15 +2186,20 @@ const handleFileSelected = async (file) => {
 
     let rawList = [];
     try {
-      const { data, error } = await supabase
-        .from('submissions')
-        .select('id, assignment_id, student_id, notes, status, submitted_at')
-        .is('assignment_id', null)
-        .order('submitted_at', { ascending: false });
-
-      if (error) {
-        console.warn('Could not load legacy submissions:', error.message);
-      } else if (data) {
+      const data = await dedupeInFlight(
+        `teacher-legacy-submissions:${currentUserId}`,
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('submissions')
+            .select('id, assignment_id, student_id, notes, status, submitted_at')
+            .is('assignment_id', null)
+            .order('submitted_at', { ascending: false });
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 30000 }
+      );
+      if (data) {
         rawList = data.map((s) => {
           let parsedMeta = null;
           if (s.notes && String(s.notes).trim().startsWith('{')) {
@@ -2152,7 +2228,7 @@ const handleFileSelected = async (file) => {
             profiles: {
               full_name: studentOnlyName || 'Learner',
               barangay: parsedMeta?.barangay || '',
-              cdc_name: parsedMeta?.cdc_name || myCdcName || '',
+              cdc_name: parsedMeta?.cdc_name || myCdcNameRef.current || '',
             },
             materials: {
               title:
@@ -2171,7 +2247,9 @@ const handleFileSelected = async (file) => {
         });
       }
     } catch (err) {
-      console.warn('Legacy submissions query failed:', err);
+      if (!isAuthStatusOrError(err)) {
+        console.warn('Could not load legacy submissions:', err?.message || 'Network or query error');
+      }
     }
 
     // Build sets of known student IDs and lowercase cleaned student names for this teacher
@@ -2191,8 +2269,8 @@ const handleFileSelected = async (file) => {
         .toLowerCase()
         .replace(/\b(child\s*development\s*center|day\s*care\s*center|daycare\s*center|cdc|manolo\s*fortich)\b/gi, '')
         .trim();
-    const myCdcClean = cleanCdc(myCdcName);
-    const myNameNorm = normalizeTeacherName(myFullName || profile?.full_name || '');
+    const myCdcClean = cleanCdc(myCdcNameRef.current);
+    const myNameNorm = normalizeTeacherName(myFullNameRef.current || profile?.full_name || '');
 
     // Filter rawList strictly to this teacher's jurisdiction
     const teacherFilteredList = rawList.filter((item) => {
@@ -2264,7 +2342,7 @@ const handleFileSelected = async (file) => {
     });
 
     setSubmissions(Array.from(byStudent.values()));
-  }, [currentUserId, myFullName, profile, myCdcName]);
+  }, [currentUserId, profile]);
 
   async function markChecked(submissionOrId) {
     const targetSub =
@@ -2661,54 +2739,19 @@ const handleFileSelected = async (file) => {
 
     const { contactNumber: cleanLoadedContact, registrationCode: loadedRegCode } =
       parseTeacherContactAndCode(loadedContact);
-    if (loadedRegCode) setTeacherRegCode(loadedRegCode);
-
-    setMyFullName(finalCleanName);
-    setMyBarangay(loadedBarangay);
-    setMyContact(cleanLoadedContact);
-    setMyEmail(loadedEmail);
-    setMyCdcId(loadedCdcId);
-    setMyCdcName(loadedCdcName);
-    setMyBio(loadedBio);
-
-    if (profile && finalCleanName) {
-      profile.full_name = finalCleanName;
-      if (loadedBarangay) profile.barangay = loadedBarangay;
-      if (loadedCdcName) profile.cdc_name = loadedCdcName;
+    if (loadedRegCode && loadedRegCode !== teacherRegCodeRef.current) {
+      teacherRegCodeRef.current = loadedRegCode;
+      setTeacherRegCode(loadedRegCode);
     }
 
-    // Auto-heal stored profile if rawLoadedName had duplicate "Teacher " or parenthetical "(CDC)"
-    if (rawLoadedName && finalCleanName && rawLoadedName.trim() !== finalCleanName) {
-      try {
-        await supabase.auth.updateUser({
-          data: {
-            full_name: finalCleanName,
-            barangay: loadedBarangay || undefined,
-            cdc_name: loadedCdcName || undefined,
-            baseline_id: loadedBaselineId || undefined,
-          },
-        });
-      } catch {
-        // ignore
-      }
-      saveTeacherProfileSyncToSupabase(supabase, {
-        id: currentUserId,
-        baseline_id: loadedBaselineId || null,
-        baseline_name: finalCleanName,
-        baseline_email: loadedEmail || '',
-        previous_name: finalCleanName,
-        full_name: finalCleanName,
-        email: loadedEmail,
-        barangay: loadedBarangay,
-        cdc_id: loadedCdcId || null,
-        cdc_name: loadedCdcName,
-        contact_number: cleanLoadedContact,
-        packed_contact: cleanLoadedContact,
-        registration_code: loadedRegCode || teacherRegCode,
-        bio: loadedBio,
-      });
-    }
-  }, [currentUserId, profile, teacherRegCode]);
+    if (finalCleanName) setMyFullName((prev) => (prev === finalCleanName ? prev : finalCleanName));
+    if (loadedBarangay) setMyBarangay((prev) => (prev === loadedBarangay ? prev : loadedBarangay));
+    if (cleanLoadedContact) setMyContact((prev) => (prev === cleanLoadedContact ? prev : cleanLoadedContact));
+    if (loadedEmail) setMyEmail((prev) => (prev === loadedEmail ? prev : loadedEmail));
+    if (loadedCdcId) setMyCdcId((prev) => (prev === loadedCdcId ? prev : loadedCdcId));
+    if (loadedCdcName) setMyCdcName((prev) => (prev === loadedCdcName ? prev : loadedCdcName));
+    if (loadedBio) setMyBio((prev) => (prev === loadedBio ? prev : loadedBio));
+  }, [currentUserId, profile]);
 
   // Handle Save & Sync Teacher Profile (updates Supabase Auth + Supabase DB + broadcasts to MSWD Admin)
   async function handleSaveTeacherProfile(e) {
@@ -2844,7 +2887,7 @@ const handleFileSelected = async (file) => {
     const teacherName = profile?.full_name || '';
 
     const effectiveBarangay =
-      myBarangay ||
+      myBarangayRef.current ||
       override?.barangay ||
       dbTeacher?.barangay ||
       profile?.barangay ||
@@ -2854,7 +2897,7 @@ const handleFileSelected = async (file) => {
 
     let effectiveCdcName =
       override?.cdc_name ||
-      myCdcName ||
+      myCdcNameRef.current ||
       profile?.cdc_name ||
       dbTeacher?.child_development_centers?.name ||
       '';
@@ -2863,30 +2906,48 @@ const handleFileSelected = async (file) => {
       effectiveCdcName = getCdcForBarangay(effectiveBarangay)?.name || `${effectiveBarangay} Child Development Center`;
     }
 
-    setMyCdcName(effectiveCdcName || (effectiveBarangay ? `${effectiveBarangay} Child Development Center` : null));
-    if (effectiveBarangay && !myBarangay) {
+    const nextCdc = effectiveCdcName || (effectiveBarangay ? `${effectiveBarangay} Child Development Center` : null);
+    if (nextCdc && nextCdc !== myCdcNameRef.current) {
+      myCdcNameRef.current = nextCdc;
+      setMyCdcName(nextCdc);
+    }
+    if (effectiveBarangay && !myBarangayRef.current) {
+      myBarangayRef.current = effectiveBarangay;
       setMyBarangay(effectiveBarangay);
     }
 
     try {
-      const resolvedCode = await getTeacherRegistrationCode({
-        teacherId: currentUserId,
-        teacherName,
-        barangay: effectiveBarangay,
-      });
-      if (resolvedCode) setTeacherRegCode(resolvedCode);
+      const resolvedCode = await dedupeInFlight(
+        `teacher-reg-code:${currentUserId}`,
+        () =>
+          getTeacherRegistrationCode({
+            teacherId: currentUserId,
+            teacherName,
+            barangay: effectiveBarangay,
+          }),
+        { ttlMs: 15000 }
+      );
+      if (resolvedCode && resolvedCode !== teacherRegCodeRef.current) {
+        teacherRegCodeRef.current = resolvedCode;
+        setTeacherRegCode(resolvedCode);
+      }
     } catch {
       // ignore
     }
 
     try {
-      const { activeLearners, pendingRequests } = await getTeacherClassRoster({
-        teacherId: currentUserId,
-        teacherName,
-        barangay: effectiveBarangay,
-        cdcName: effectiveCdcName,
-        cdcId: effectiveCdcId,
-      });
+      const { activeLearners, pendingRequests } = await dedupeInFlight(
+        `teacher-roster:${currentUserId}`,
+        () =>
+          getTeacherClassRoster({
+            teacherId: currentUserId,
+            teacherName,
+            barangay: effectiveBarangay,
+            cdcName: effectiveCdcName,
+            cdcId: effectiveCdcId,
+          }),
+        { ttlMs: 3000 }
+      );
 
       const cleanList = activeLearners || [];
       setMyLearners(cleanList);
@@ -2895,16 +2956,18 @@ const handleFileSelected = async (file) => {
       loadProgress(cleanList);
       loadSubmissions(cleanList);
     } catch (err) {
-      console.warn('Failed loading learners for teacher:', err);
-      setMyLearners([]);
-      setPendingLinkRequests([]);
-      setTotalStudents(0);
-      loadProgress([]);
-      loadSubmissions([]);
+      if (!isAuthStatusOrError(err)) {
+        console.warn('Failed loading learners for teacher:', err?.message || err);
+      }
+      if ((myLearnersRef.current || []).length === 0) {
+        setMyLearners([]);
+        setPendingLinkRequests([]);
+        setTotalStudents(0);
+      }
     } finally {
       setLearnersLoading(false);
     }
-  }, [currentUserId, profile, myBarangay, myCdcName, loadProgress, loadSubmissions]);
+  }, [currentUserId, profile, loadProgress, loadSubmissions]);
 
   // Regenerate Teacher's Parent Registration Code & save to Supabase (behind confirm + cooldown + audit)
   async function handleRegenerateTeacherCode() {
@@ -3317,6 +3380,10 @@ const handleFileSelected = async (file) => {
   }, [myAssignedTopics, combinedUploadedMaterials]);
 
   useEffect(() => {
+    if (!currentUserId || currentUserId === 'demo-teacher') return;
+    if (bootstrappedUserIdRef.current === currentUserId) return;
+    bootstrappedUserIdRef.current = currentUserId;
+
     loadCategoryOptions();
     loadMyMaterials();
     loadAnnouncements();
@@ -3325,6 +3392,7 @@ const handleFileSelected = async (file) => {
     loadMyProfile();
     loadMyLearners();
   }, [
+    currentUserId,
     loadCategoryOptions,
     loadMyMaterials,
     loadAnnouncements,

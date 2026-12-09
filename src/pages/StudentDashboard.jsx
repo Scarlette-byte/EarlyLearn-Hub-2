@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
+import { dedupeInFlight, isAuthStatusOrError } from '../lib/requestGuard.js';
 import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
 import {
   computeChildAge,
@@ -74,6 +75,8 @@ export default function StudentDashboard({ profile }) {
   const [linkedChildren, setLinkedChildren] = useState([]);
   const [childrenLoading, setChildrenLoading] = useState(true);
   const hasLoadedChildrenRef = useRef(false);
+  const legacyAnnouncementsLoadedRef = useRef(false);
+  const cachedLegacyAnnouncementsRef = useRef([]);
   const [birthdateModalChild, setBirthdateModalChild] = useState(null);
   const [birthdateDraft, setBirthdateDraft] = useState('');
   const [birthdateSaving, setBirthdateSaving] = useState(false);
@@ -90,11 +93,15 @@ export default function StudentDashboard({ profile }) {
       setChildrenLoading(true);
     }
     try {
-      const rows = await fetchLinkedChildrenForParent(currentUserId);
+      const rows = await dedupeInFlight(
+        `parent-children:${currentUserId}`,
+        () => fetchLinkedChildrenForParent(currentUserId),
+        { ttlMs: 3000 }
+      );
       setLinkedChildren(rows);
       hasLoadedChildrenRef.current = true;
-    } catch {
-      if (!hasLoadedChildrenRef.current) {
+    } catch (err) {
+      if (!isAuthStatusOrError(err) && !hasLoadedChildrenRef.current) {
         setLinkedChildren([]);
       }
     } finally {
@@ -686,44 +693,49 @@ export default function StudentDashboard({ profile }) {
       }
     } catch { }
 
-    // 2. Legacy `materials` `[TEACHER_ANNOUNCEMENT]` fallback (matched strictly by linked child student ID, never parent UID)
-    try {
-      const { data: matAnns } = await supabase
-        .from('materials')
-        .select('id, title, content_text, created_by, created_at')
-        .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
-        .order('created_at', { ascending: false })
-        .limit(10);
+    // 2. Legacy `materials` `[TEACHER_ANNOUNCEMENT]` fallback (runs at most ONCE per mount)
+    if (!legacyAnnouncementsLoadedRef.current && approvedChildren.length > 0) {
+      legacyAnnouncementsLoadedRef.current = true;
+      try {
+        const { data: matAnns, error: matErr } = await supabase
+          .from('materials')
+          .select('id, title, content_text, created_by, created_at')
+          .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
+          .order('created_at', { ascending: false })
+          .limit(10);
 
-      if (Array.isArray(matAnns)) {
-        matAnns.forEach((row) => {
-          try {
-            const parsed = JSON.parse(row.content_text || '{}');
-            if (!parsed?.__teacher_announcement || !parsed.title) return;
-            const tId = parsed.target_student_id;
-            const isSpecific = tId && tId !== 'all';
-            if (isSpecific && !childIds.has(String(tId))) return;
-            const key = `${String(parsed.title).trim().toLowerCase()}::${String(parsed.message || '').trim().toLowerCase()}`;
-            const duplicate = merged.some(
-              (m) => `${String(m.title).trim().toLowerCase()}::${String(m.message || '').trim().toLowerCase()}` === key
-            );
-            if (!duplicate) {
-              merged.push({
-                id: parsed.id || row.id,
-                title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
-                message: parsed.message || '',
-                target_type: isSpecific ? 'student' : 'class',
-                target_student_id: tId || 'all',
-                target_student_name: isSpecific
-                  ? childNameById.get(String(tId)) || parsed.target_student_name || 'Your child'
-                  : 'All Class Learners',
-                created_at: parsed.created_at || row.created_at,
-              });
-            }
-          } catch { }
-        });
-      }
-    } catch { }
+        if (!matErr && Array.isArray(matAnns)) {
+          cachedLegacyAnnouncementsRef.current = matAnns;
+        }
+      } catch {}
+    }
+
+    (cachedLegacyAnnouncementsRef.current || []).forEach((row) => {
+      try {
+        const parsed = JSON.parse(row.content_text || '{}');
+        if (!parsed?.__teacher_announcement || !parsed.title) return;
+        const tId = parsed.target_student_id;
+        const isSpecific = tId && tId !== 'all';
+        if (isSpecific && !childIds.has(String(tId))) return;
+        const key = `${String(parsed.title).trim().toLowerCase()}::${String(parsed.message || '').trim().toLowerCase()}`;
+        const duplicate = merged.some(
+          (m) => `${String(m.title).trim().toLowerCase()}::${String(m.message || '').trim().toLowerCase()}` === key
+        );
+        if (!duplicate) {
+          merged.push({
+            id: parsed.id || row.id,
+            title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
+            message: parsed.message || '',
+            target_type: isSpecific ? 'student' : 'class',
+            target_student_id: tId || 'all',
+            target_student_name: isSpecific
+              ? childNameById.get(String(tId)) || parsed.target_student_name || 'Your child'
+              : 'All Class Learners',
+            created_at: parsed.created_at || row.created_at,
+          });
+        }
+      } catch {}
+    });
 
     merged.sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
@@ -737,32 +749,38 @@ export default function StudentDashboard({ profile }) {
     return enr?.classes?.teacher_id || profile?.teacher_id || profile?.assigned_teacher_id || null;
   }, [selectedChild, profile?.teacher_id, profile?.assigned_teacher_id]);
 
-  // --- Load Supabase Materials (Scoped strictly to linked teacher) ---
+  // --- Load Supabase Materials (Scoped strictly to linked teacher, only after children resolve) ---
   const loadDbMaterials = useCallback(async () => {
-    if (!childrenLoading && approvedChildren.length === 0) {
-      setDbMaterials([]);
+    if (childrenLoading || approvedChildren.length === 0) {
+      if (!childrenLoading) setDbMaterials([]);
       return;
     }
     try {
-      let q = supabase
-        .from('materials')
-        .select('*, categories(id, name, icon)')
-        .eq('status', 'approved')
-        .not('title', 'like', '[MSWD_ASSIGNMENT]%')
-        .order('created_at', { ascending: false });
+      const data = await dedupeInFlight(
+        `parent-materials:${selectedChildTeacherId || currentUserId}`,
+        async () => {
+          let q = supabase
+            .from('materials')
+            .select('*, categories(id, name, icon)')
+            .eq('status', 'approved')
+            .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .order('created_at', { ascending: false });
 
-      if (selectedChildTeacherId) {
-        q = q.or(`teacher_id.eq.${selectedChildTeacherId},created_by.eq.${selectedChildTeacherId}`);
-      }
+          if (selectedChildTeacherId) {
+            q = q.or(`teacher_id.eq.${selectedChildTeacherId},created_by.eq.${selectedChildTeacherId}`);
+          }
 
-      const { data, error } = await q;
-      if (!error && data) {
-        setDbMaterials(data.filter((m) => isAuthenticSupabaseMaterial(m)));
-      }
+          const { data: rows, error } = await q;
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 4000 }
+      );
+      setDbMaterials(data.filter((m) => isAuthenticSupabaseMaterial(m)));
     } catch {
-      // fallback
+      // keep previous materials on transient failure
     }
-  }, [approvedChildren.length, childrenLoading, selectedChildTeacherId]);
+  }, [approvedChildren.length, childrenLoading, currentUserId, selectedChildTeacherId]);
 
   // --- Load Child Submissions from Supabase (DB-backed per selected child) ---
   const loadStudentSubmissions = useCallback(async () => {
