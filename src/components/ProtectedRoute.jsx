@@ -25,6 +25,7 @@ export default function ProtectedRoute({ allowedRoles, children }) {
   const navigate = useNavigate();
   const location = useLocation();
   const wrongRoleNotifiedRef = useRef(false);
+  const accessCheckedRef = useRef(false);
   const [status, setStatus] = useState('checking'); // checking | ok | must_change_password | wrong_role | pending_approval | rejected_approval | denied | anon
   const [redirectPath, setRedirectPath] = useState('/login');
   const [profile, setProfile] = useState(null);
@@ -32,23 +33,40 @@ export default function ProtectedRoute({ allowedRoles, children }) {
   const [rechecking, setRechecking] = useState(false);
 
   const checkAccess = useCallback(async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
+    try {
+      const {
+        data: { session },
+        error: sessErr,
+      } = await supabase.auth.getSession();
 
-    if (!session?.user) {
-      setStatus('anon');
-      return;
-    }
+      if (sessErr || !session?.user) {
+        if (sessErr) {
+          try {
+            await supabase.auth.signOut();
+          } catch {}
+        }
+        setStatus('anon');
+        return;
+      }
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: userErr,
+      } = await supabase.auth.getUser();
 
-    if (!user) {
-      setStatus('anon');
-      return;
-    }
+      if (userErr || !user) {
+        if (userErr) {
+          try {
+            await supabase.auth.signOut();
+          } catch {}
+          feedback.info({
+            title: 'Session Expired',
+            message: 'Your sign-in session expired. Please sign in again.',
+          });
+        }
+        setStatus('anon');
+        return;
+      }
 
     const authSubject = {
       user,
@@ -165,10 +183,30 @@ export default function ProtectedRoute({ allowedRoles, children }) {
 
     setProfile(resolvedProfile);
     setStatus('ok');
+    } catch {
+      try {
+        await supabase.auth.signOut();
+      } catch {}
+      setStatus('anon');
+    }
   }, [allowedRoles]);
 
   useEffect(() => {
-    checkAccess();
+    if (!accessCheckedRef.current) {
+      accessCheckedRef.current = true;
+      checkAccess();
+    }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      // Never refetch the entire dashboard on TOKEN_REFRESHED or INITIAL_SESSION
+      if (event === 'SIGNED_OUT' || (!session && event !== 'INITIAL_SESSION')) {
+        setStatus('anon');
+      }
+    });
+    return () => {
+      subscription?.unsubscribe();
+    };
   }, [checkAccess]);
 
   useEffect(() => {
