@@ -47,15 +47,15 @@ export async function resolveTeacherForLogin(identifier) {
     const { data: rpcRows, error: rpcErr } = await supabase.rpc('lookup_teacher_login_email', {
       p_identifier: raw,
     });
-    if (!rpcErr && Array.isArray(rpcRows) && rpcRows[0]?.email) {
-      return { email: rpcRows[0].email };
+    if (!rpcErr) {
+      return Array.isArray(rpcRows) && rpcRows[0]?.email ? { email: rpcRows[0].email } : null;
     }
   } catch {}
 
-  // 2. Fallback to live DB synced roster
+  // 2. LocalStorage-only fallback when RPC itself is unavailable (avoid full-table scans on anon login)
   let roster = [];
   try {
-    const synced = await fetchSyncedTeachersList(supabase);
+    const synced = await fetchSyncedTeachersList(null);
     if (Array.isArray(synced) && synced.length > 0) {
       roster = synced;
     }
@@ -179,10 +179,15 @@ export async function resolveParentForLogin(identifier) {
   const rawDigits = raw.replace(/\D/g, '');
 
   try {
-    const { data: learners } = await supabase
+    const cleanPattern = raw.replace(/[%_,]/g, '');
+    let q = supabase
       .from('learners')
-      .select('*')
-      .limit(100);
+      .select('id, full_name, parent_name, parent_contact')
+      .limit(25);
+    if (cleanPattern) {
+      q = q.or(`full_name.ilike.%${cleanPattern}%,parent_name.ilike.%${cleanPattern}%,parent_contact.ilike.%${cleanPattern}%`);
+    }
+    const { data: learners } = await q;
 
     if (Array.isArray(learners)) {
       const match = learners.find((l) => {

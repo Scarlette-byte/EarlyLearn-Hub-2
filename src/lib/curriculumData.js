@@ -1,5 +1,6 @@
 // Official DepEd & ECCD Curriculum Guides & Baseline Real Data
 // Municipal Social Welfare and Development Office (MSWDO) - Manolo Fortich, Bukidnon
+import { dedupeInFlight, invalidateCache } from './requestGuard.js';
 
 export const preK1Curriculum = [
   {
@@ -721,6 +722,7 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
   }
 
   try {
+    invalidateCache('synced-teachers-list');
     window.dispatchEvent(new CustomEvent('earlylearn_teachers_updated', { detail: syncRecord }));
     window.dispatchEvent(new CustomEvent('earlylearn_teacher_profile_saved', { detail: syncRecord }));
   } catch {
@@ -740,7 +742,15 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
  *
  * Updates matching baseline teachers in place so there are never duplicate rows or stale names.
  */
-export async function fetchSyncedTeachersList(supabaseClient) {
+export async function fetchSyncedTeachersList(supabaseClient, { force = false } = {}) {
+  return dedupeInFlight(
+    'synced-teachers-list',
+    () => _fetchSyncedTeachersListUncached(supabaseClient),
+    { ttlMs: supabaseClient ? 60_000 : 0, force }
+  );
+}
+
+async function _fetchSyncedTeachersListUncached(supabaseClient) {
   purgeDummyTeacherAccountsFromLocalStorage();
 
   // Start with an empty roster populated strictly from live Supabase tables

@@ -37,6 +37,7 @@ import {
   filterDistinctRegisteredChildren,
 } from '../lib/learnersService.js';
 import { fetchAdminDashboardSummary } from '../lib/dashboardService.js';
+import { dedupeInFlight, invalidateCache } from '../lib/requestGuard.js';
 import { EmptyState, feedback } from '../components/ui/index.js';
 import {
   cardBox,
@@ -152,19 +153,28 @@ export default function AdminDashboard({ profile }) {
     setCdcsLoading(true);
     setCdcsError('');
     try {
-      const [{ data, error }, { data: brgyData }] = await Promise.all([
-        supabase
-          .from('child_development_centers')
-          .select('*, barangays(id, name)')
-          .is('deleted_at', null)
-          .order('name'),
-        supabase.from('barangays').select('id, name').order('name'),
-      ]);
-      if (error) throw error;
-      const rows = (data || []).map((c) => ({
-        ...c,
-        barangay: c.barangay || c.barangays?.name || '',
-      }));
+      const { rows, brgyData } = await dedupeInFlight(
+        'admin-cdcs',
+        async () => {
+          const [{ data, error }, { data: brgys }] = await Promise.all([
+            supabase
+              .from('child_development_centers')
+              .select('id, name, center_type, status, permit_number, recognition_status, capacity, address, deleted_at, barangay_id, barangays(id, name)')
+              .is('deleted_at', null)
+              .order('name'),
+            supabase.from('barangays').select('id, name').order('name'),
+          ]);
+          if (error) throw error;
+          return {
+            rows: (data || []).map((c) => ({
+              ...c,
+              barangay: c.barangay || c.barangays?.name || '',
+            })),
+            brgyData: brgys,
+          };
+        },
+        { ttlMs: 45_000 }
+      );
       if (Array.isArray(brgyData)) setBarangaysList(brgyData);
       setLiveCdcsCount(rows.length);
       setCdcs(rows);
@@ -181,18 +191,24 @@ export default function AdminDashboard({ profile }) {
     setLearnersLoading(true);
     setLearnersError('');
     try {
-      const [{ data, error }, { data: teacherRows }, { data: adultProfileRows }] = await Promise.all([
-        supabase
-          .from('students')
-          .select(
-            'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year, teacher_id))'
-          )
-          .order('last_name', { ascending: true }),
-        supabase.from('teachers').select('id'),
-        supabase.from('profiles').select('id').in('role', ['teacher', 'admin']),
-      ]);
-
-      if (error) throw error;
+      const { data, teacherRows, adultProfileRows } = await dedupeInFlight(
+        'admin-learners',
+        async () => {
+          const [{ data: studentsData, error }, { data: tRows }, { data: pRows }] = await Promise.all([
+            supabase
+              .from('students')
+              .select(
+                'id, lrn, first_name, middle_name, last_name, birthdate, sex, barangay_id, cdc_id, approval_status, created_at, barangays(id, name), child_development_centers(id, name), student_parents(relationship, is_primary_contact, parent:parents(id, address, profile:profiles(id, full_name, contact_number, phone_number))), enrollments(id, status, class_id, class:classes(id, name, level, school_year, teacher_id))'
+              )
+              .order('last_name', { ascending: true }),
+            supabase.from('teachers').select('id'),
+            supabase.from('profiles').select('id').in('role', ['teacher', 'admin']),
+          ]);
+          if (error) throw error;
+          return { data: studentsData, teacherRows: tRows, adultProfileRows: pRows };
+        },
+        { ttlMs: 45_000 }
+      );
 
       const excludedAdultIds = new Set(
         [
@@ -312,15 +328,22 @@ export default function AdminDashboard({ profile }) {
     setTeachersLoading(true);
     setTeachersError('');
     try {
-      const [{ count, error: countErr }, synced] = await Promise.all([
-        supabase
-          .from('teachers')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'approved')
-          .eq('is_active', true),
-        fetchSyncedTeachersList(supabase),
-      ]);
-      if (countErr) throw countErr;
+      const { count, synced } = await dedupeInFlight(
+        'admin-teachers',
+        async () => {
+          const [{ count: c, error: countErr }, s] = await Promise.all([
+            supabase
+              .from('teachers')
+              .select('id', { count: 'exact', head: true })
+              .eq('status', 'approved')
+              .eq('is_active', true),
+            fetchSyncedTeachersList(supabase),
+          ]);
+          if (countErr) throw countErr;
+          return { count: c, synced: s };
+        },
+        { ttlMs: 45_000 }
+      );
       setLiveTeachersCount(count ?? 0);
       setTeachers(synced);
     } catch (err) {
@@ -417,11 +440,24 @@ export default function AdminDashboard({ profile }) {
   // --- Load Materials & Live Activity Reports ---
   const loadMaterials = useCallback(async () => {
     try {
-      const { data, error } = await supabase
-        .from('materials')
-        .select('id, title, type, age_range, status, content_text, created_at, created_by, cdc_id, class_id, categories(name)')
-        .order('created_at', { ascending: false });
-      if (!error && Array.isArray(data)) {
+      const data = await dedupeInFlight(
+        'admin-materials',
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('materials')
+            .select('id, title, type, age_range, status, content_text, created_at, created_by, cdc_id, class_id, categories(name)')
+            .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+            .not('title', 'like', '[ECCD_ASSESSMENT]%')
+            .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+            .not('title', 'like', '[MEDIA_CHUNK]%')
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 45_000 }
+      );
+      if (Array.isArray(data)) {
         setMaterials(data);
         const liveActivities = data
           .filter((m) => isAuthenticSupabaseMaterial(m))
@@ -561,6 +597,7 @@ export default function AdminDashboard({ profile }) {
       throw new Error(error.message || 'Failed to update learner and guardian details.');
     }
 
+    invalidateCache('admin-learners');
     await loadLearners();
   }
 
@@ -582,7 +619,7 @@ export default function AdminDashboard({ profile }) {
 
   const loadAssessments = useCallback(async () => {
     try {
-      const synced = await fetchEccdAssessmentsFromSupabase({ migrateLocal: true });
+      const synced = await fetchEccdAssessmentsFromSupabase({ migrateLocal: false });
       setAssessments(synced);
     } catch {
       setAssessments(getLocalCachedEccdAssessments());
@@ -592,14 +629,18 @@ export default function AdminDashboard({ profile }) {
   // Live synchronization: auto-reload when learners register or teachers record assessments or profile updates
   useEffect(() => {
     function handleSync(e) {
+      const rtTable = e.type === 'earlylearn_realtime_sync' ? e?.detail?.table : null;
       if (
         e.type === 'earlylearn_learners_updated' ||
+        rtTable === 'students' ||
+        rtTable === 'enrollments' ||
         (e.type === 'storage' && e.key === 'earlylearn_registered_learners')
       ) {
         loadLearners();
       }
       if (
         e.type === 'earlylearn_assessments_updated' ||
+        rtTable === 'eccd_assessments' ||
         (e.type === 'storage' && e.key === 'earlylearn_teacher_eccd_assessments')
       ) {
         loadAssessments();
@@ -607,6 +648,8 @@ export default function AdminDashboard({ profile }) {
       if (
         e.type === 'earlylearn_teachers_updated' ||
         e.type === 'earlylearn_teacher_profile_saved' ||
+        rtTable === 'teachers' ||
+        rtTable === 'profiles' ||
         (e.type === 'storage' && e.key === 'earlylearn_teacher_profiles_override')
       ) {
         loadTeachers();
@@ -619,33 +662,13 @@ export default function AdminDashboard({ profile }) {
     window.addEventListener('earlylearn_teachers_updated', handleSync);
     window.addEventListener('earlylearn_teacher_profile_saved', handleSync);
 
-    let channel;
-    try {
-      channel = supabase
-        .channel('mswd-admin-live-sync')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'teachers' }, () => {
-          loadTeachers();
-        })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-          loadTeachers();
-        })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'materials' }, () => {
-          loadTeachers();
-        })
-        .subscribe();
-    } catch {
-      // Realtime channel optional fallback
-    }
-
     return () => {
       window.removeEventListener('storage', handleSync);
+      window.removeEventListener('earlylearn_realtime_sync', handleSync);
       window.removeEventListener('earlylearn_learners_updated', handleSync);
       window.removeEventListener('earlylearn_assessments_updated', handleSync);
       window.removeEventListener('earlylearn_teachers_updated', handleSync);
       window.removeEventListener('earlylearn_teacher_profile_saved', handleSync);
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
     };
   }, [loadLearners, loadTeachers, loadAssessments]);
 
@@ -655,7 +678,11 @@ export default function AdminDashboard({ profile }) {
       setSummaryLoading(true);
       setSummaryError('');
       try {
-        const data = await fetchAdminDashboardSummary();
+        const data = await dedupeInFlight(
+          'admin-summary',
+          () => fetchAdminDashboardSummary(),
+          { ttlMs: 45_000 }
+        );
         if (active) setDbSummary(data);
       } catch (err) {
         if (active) setSummaryError(err?.message || 'Summary view unavailable');
@@ -667,24 +694,20 @@ export default function AdminDashboard({ profile }) {
     loadCdcs();
     loadLearners();
     loadTeachers();
-    loadAssessments();
-    loadUsers();
-    loadCategories();
-    loadMaterials();
-    loadApprovals();
     return () => {
       active = false;
     };
-  }, [
-    loadCdcs,
-    loadLearners,
-    loadTeachers,
-    loadAssessments,
-    loadUsers,
-    loadCategories,
-    loadMaterials,
-    loadApprovals,
-  ]);
+  }, [loadCdcs, loadLearners, loadTeachers]);
+
+  // Lazy-load secondary tab datasets only when the admin visits those tabs
+  useEffect(() => {
+    if (activeTab === 'reports') {
+      loadAssessments();
+      loadMaterials();
+    } else if (activeTab === 'categories') {
+      loadCategories();
+    }
+  }, [activeTab, loadAssessments, loadMaterials, loadCategories]);
 
   if (!routeInfo.valid || routeInfo.redirectTo) {
     return <Navigate to={`${routeInfo.redirectTo || '/admin/overview'}${location.search || ''}`} replace />;
@@ -772,6 +795,9 @@ export default function AdminDashboard({ profile }) {
           pendingVerificationCount={dbSummary?.pending_materials ?? 0}
           assessmentsCount={dbSummary?.total_assessments ?? 0}
           onRetry={() => {
+            invalidateCache('admin-learners');
+            invalidateCache('admin-cdcs');
+            invalidateCache('admin-teachers');
             loadLearners();
             loadCdcs();
             loadTeachers();

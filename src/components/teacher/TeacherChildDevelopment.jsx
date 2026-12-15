@@ -73,48 +73,43 @@ export default function TeacherChildDevelopment({
     }
   }, [teacherProfile, learners, teacherBarangay, cdcName]);
 
+  const loadAssessmentsRef = useCallback(() => {
+    return loadAssessmentsFromSupabase();
+  }, [loadAssessmentsFromSupabase]);
+
+  // Initial load on mount / teacher change (avoid re-fetching on every learners array identity change)
   useEffect(() => {
     loadAssessmentsFromSupabase();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teacherId, teacherBarangay, cdcName]);
 
+  useEffect(() => {
     const handleSync = () => {
-      loadAssessmentsFromSupabase();
+      loadAssessmentsRef();
     };
     const handleStorageChange = (e) => {
       if (
         e.key === 'earlylearn_teacher_eccd_assessments' ||
         e.key === 'earlylearn_registered_learners'
       ) {
-        loadAssessmentsFromSupabase();
+        loadAssessmentsRef();
+      }
+    };
+    const handleRealtimeSync = (e) => {
+      if (['eccd_assessments', 'learners'].includes(e?.detail?.table)) {
+        loadAssessmentsRef();
       }
     };
     window.addEventListener('earlylearn_assessments_updated', handleSync);
     window.addEventListener('storage', handleStorageChange);
-
-    const channel = supabase
-      .channel('teacher-eccd-assessments-sync')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'eccd_assessments' },
-        () => loadAssessmentsFromSupabase()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'learners' },
-        () => loadAssessmentsFromSupabase()
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'materials' },
-        () => loadAssessmentsFromSupabase()
-      )
-      .subscribe();
+    window.addEventListener('earlylearn_realtime_sync', handleRealtimeSync);
 
     return () => {
       window.removeEventListener('earlylearn_assessments_updated', handleSync);
       window.removeEventListener('storage', handleStorageChange);
-      supabase.removeChannel(channel);
+      window.removeEventListener('earlylearn_realtime_sync', handleRealtimeSync);
     };
-  }, [loadAssessmentsFromSupabase]);
+  }, [loadAssessmentsRef]);
 
   // Map assessments by child_id or child_name
   const assessmentMap = useMemo(() => {

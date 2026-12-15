@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabaseClient';
+import { dedupeInFlight } from '../../lib/requestGuard.js';
 import Icon from '../Icons.jsx';
 import {
   isAuthenticSupabaseMaterial,
@@ -105,12 +106,25 @@ export default function MswdOverview({
   const loadCompliedActivities = useCallback(async () => {
     const localList = getLocalCompliedActivities();
     try {
-      const { data, error } = await supabase
-        .from('materials')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const data = await dedupeInFlight(
+        'admin-overview-materials',
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('materials')
+            .select('id, title, type, age_range, status, content_text, created_by, created_at')
+            .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+            .not('title', 'like', '[ECCD_ASSESSMENT]%')
+            .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+            .not('title', 'like', '[MEDIA_CHUNK]%')
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 45_000 }
+      );
 
-      if (!error && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         const mapped = data
           .filter((m) => isAuthenticSupabaseMaterial(m))
           .map((m) => {

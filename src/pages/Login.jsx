@@ -194,7 +194,8 @@ export default function Login({ embedded = false, isFlipping = false }) {
     setMsg({ text: '', type: '' });
 
     const trimmedInput = (identifier || '').trim();
-    const { authEmail } = normalizeAuthIdentifier(trimmedInput);
+    const normalizedInput = normalizeAuthIdentifier(trimmedInput);
+    const { authEmail, isPhone } = normalizedInput;
     if (!authEmail && !trimmedInput) {
       triggerAlert({
         text: 'Enter your email or mobile number.',
@@ -217,9 +218,13 @@ export default function Login({ embedded = false, isFlipping = false }) {
     try {
       outcome = await feedback.withLoader(
         async () => {
-          // Resolve candidate emails for teachers and parents
-    const teacherMatch = await resolveTeacherForLogin(trimmedInput);
-    const parentMatch = !teacherMatch ? await resolveParentForLogin(trimmedInput) : null;
+          const isDirectEmail = trimmedInput.includes('@');
+          // Direct email logins do not need pre-login directory lookups
+          const teacherMatch = isDirectEmail ? null : await resolveTeacherForLogin(trimmedInput);
+          const parentMatch =
+            !isDirectEmail && !isPhone && !teacherMatch
+              ? await resolveParentForLogin(trimmedInput)
+              : null;
 
     const rawTeacherContact = String(teacherMatch?.contact_number || '').split('||')[0].trim();
     const teacherDigits = rawTeacherContact.replace(/\D/g, '');
