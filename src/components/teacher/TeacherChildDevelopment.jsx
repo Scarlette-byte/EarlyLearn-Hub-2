@@ -12,6 +12,7 @@ import TeacherReportSheet, {
   formatAgeInYears,
   getRatingBadgeClass,
 } from './TeacherReportSheet.jsx';
+import { fetchReportSignatories } from '../../lib/reportSignatories.js';
 import Icon from '../Icons.jsx';
 
 export default function TeacherChildDevelopment({
@@ -23,6 +24,17 @@ export default function TeacherChildDevelopment({
 }) {
   const teacherId = teacherProfile?.id;
   const teacherName = teacherProfile?.full_name || 'Child Development Teacher';
+  const [notedByName, setNotedByName] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchReportSignatories().then((res) => {
+      if (active && res?.notedBy) setNotedByName(res.notedBy);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Multi-device state: loaded strictly from Supabase (never localStorage or IndexedDB)
   const [assessments, setAssessments] = useState([]);
@@ -884,8 +896,9 @@ export default function TeacherChildDevelopment({
                 <div>
                   <div className="text-dash-ink-soft mb-4">Noted by:</div>
                   <div className="font-bold text-dash-ink border-b border-gray-400 pb-0.5">
-                    MSWDO
+                    {notedByName || 'MSWDO'}
                   </div>
+                  {notedByName && <div className="text-[11px] text-dash-ink-soft mt-0.5">MSWDO</div>}
                 </div>
               </div>
             </div>
