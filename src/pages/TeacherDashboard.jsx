@@ -7,8 +7,6 @@ import { dedupeInFlight, invalidateCache, isAuthStatusOrError } from '../lib/req
 import { formatFriendlyProgressError } from '../lib/progressFlowService.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import {
-  preK1Curriculum,
-  preK2Curriculum,
   getCleanCurriculumAssignments,
   extractMswdTopicChoices,
   isAuthenticSupabaseMaterial,
@@ -32,7 +30,12 @@ import {
   createParentAccountByTeacher,
   parseTeacherContactAndCode,
 } from '../lib/learnersService.js';
-import { fetchCurriculaFromDb } from '../lib/curriculumService.js';
+import {
+  fetchCurriculaFromDb,
+  fetchMswdTopicAssignments,
+  updateMswdTopicAssignmentStatus,
+  deleteMswdTopicAssignment,
+} from '../lib/curriculumService.js';
 import {
   computeChildAge,
   formatAgeLabel,
@@ -259,7 +262,6 @@ const handleOpenInNewTabOrDownload = useCallback(
   );
 
 const [categoryOptions, setCategoryOptions] = useState([]);
-const [matCategory, setMatCategory] = useState('');
 const [myMaterials, setMyMaterials] = useState([]);
 const [uploadMsg, setUploadMsg] = useState({ text: '', type: '' });
 
@@ -334,7 +336,6 @@ const [dbCdcs, setDbCdcs] = useState([]);
 const [myBio, setMyBio] = useState('');
 const [profileSaving, setProfileSaving] = useState(false);
 const [profileMsg, setProfileMsg] = useState({ text: '', type: '' });
-const baselineTeacherRef = useRef(null);
 const myFullNameRef = useRef(myFullName);
 myFullNameRef.current = myFullName;
 const myBarangayRef = useRef(myBarangay);
@@ -345,8 +346,6 @@ const myClassNameRef = useRef('');
 const teacherRegCodeRef = useRef('');
 const bootstrappedUserIdRef = useRef(null);
 const legacySubmissionsLoadedRef = useRef(false);
-const legacyAnnouncementsLoadedRef = useRef(false);
-const cachedLegacyAnnouncementsRef = useRef([]);
 
 // My Learners tab — strictly children enrolled in this teacher's class, separated from Pending Link Requests
 const [myLearners, setMyLearners] = useState([]);
@@ -454,49 +453,41 @@ const loadMyMaterials = useCallback(async () => {
     const data = await dedupeInFlight(
       `teacher-materials:${currentUserId}`,
       async () => {
-        const { data: rows, error } = await supabase
-          .from('materials')
-          .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at, categories(name)')
-          .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
-          .not('title', 'like', '[ECCD_ASSESSMENT]%')
-          .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
-          .not('title', 'like', '[MEDIA_CHUNK]%')
-          .order('created_at', { ascending: false });
+        const [{ data: rows, error }, sbAssigns] = await Promise.all([
+          supabase
+            .from('materials')
+            .select('id, title, type, age_range, status, file_url, content_url, description, metadata, content_text, created_by, created_at, categories(name)')
+            .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+            .not('title', 'like', '[ECCD_ASSESSMENT]%')
+            .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+            .not('title', 'like', '[MEDIA_CHUNK]%')
+            .order('created_at', { ascending: false }),
+          fetchMswdTopicAssignments().catch(() => []),
+        ]);
         if (error) throw error;
-        return rows;
+        return { rows: rows || [], sbAssigns: sbAssigns || [] };
       },
       { ttlMs: 45_000 }
     );
 
-    if (Array.isArray(data)) {
-      // 1. Extract any MSWD curriculum topic assignments stored in Supabase
-      const sbAssigns = [];
+    if (data && Array.isArray(data.rows)) {
+      const sbAssigns = Array.isArray(data.sbAssigns) ? data.sbAssigns : [];
       const regularMats = [];
       const normMyTeacherName = normalizeTeacherName(myFullNameRef.current || profile?.full_name || '');
 
-      data.forEach((m) => {
-        if (m.title?.startsWith('[MSWD_ASSIGNMENT]')) {
-          if (m.content_text && m.content_text.trim().startsWith('{')) {
-            try {
-              const parsed = JSON.parse(m.content_text);
-              if (parsed && parsed.__mswd_assignment && parsed.assignment) {
-                sbAssigns.push({
-                  ...parsed.assignment,
-                  _sbMaterialId: m.id,
-                });
-              }
-            } catch { }
-          }
-          return;
-        }
+      data.rows.forEach((m) => {
 
         // Exclude the 70+ static student bilingual category review items
         if (!isAuthenticSupabaseMaterial(m)) {
           return;
         }
 
-        let meta = {};
-        if (m.content_text && m.content_text.trim().startsWith('{')) {
+        let meta =
+          m.metadata && typeof m.metadata === 'object' && m.metadata.__metadata
+            ? m.metadata
+            : {};
+        if (!meta.__metadata && m.content_text && m.content_text.trim().startsWith('{')) {
           try {
             const parsed = JSON.parse(m.content_text);
             if (parsed && parsed.__metadata) meta = parsed;
@@ -505,6 +496,7 @@ const loadMyMaterials = useCallback(async () => {
 
         const normMetaTeacher = normalizeTeacherName(meta.teacher_name || '');
         const isMine =
+          m.teacher_id === currentUserId ||
           m.created_by === currentUserId ||
           (normMyTeacherName.length >= 3 &&
             normMetaTeacher.length >= 3 &&
@@ -513,7 +505,10 @@ const loadMyMaterials = useCallback(async () => {
               normMyTeacherName.includes(normMetaTeacher)));
 
         if (isMine) {
-          regularMats.push(m);
+          regularMats.push({
+            ...m,
+            content_url: m.file_url || m.content_url || null,
+          });
         }
       });
 
@@ -1193,9 +1188,16 @@ const handleFileSelected = async (file) => {
             category_id: catId,
             type: dbType,
             title: uploadTitle.trim(),
-            age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
+            description: uploadDescription.trim() || null,
+            age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '5-6',
+            file_url: dbSafeContentUrl,
+            mime_type: uploadFileType || null,
+            metadata: metadataPayload,
             content_url: dbSafeContentUrl,
             content_text: JSON.stringify(metadataPayload),
+            teacher_id: currentUserId,
+            class_id: myClassId || null,
+            is_published: false,
             status: 'pending',
           })
           .eq('id', existingMat.id)
@@ -1213,10 +1215,17 @@ const handleFileSelected = async (file) => {
             category_id: catId,
             type: dbType,
             title: uploadTitle.trim(),
-            age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
+            description: uploadDescription.trim() || null,
+            age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '5-6',
+            file_url: dbSafeContentUrl,
+            mime_type: uploadFileType || null,
+            metadata: metadataPayload,
             content_url: dbSafeContentUrl,
             content_text: JSON.stringify(metadataPayload),
+            teacher_id: currentUserId,
+            class_id: myClassId || null,
             created_by: currentUserId,
+            is_published: false,
             status: 'pending',
           })
           .select()
@@ -1320,44 +1329,11 @@ const handleFileSelected = async (file) => {
         console.warn('Failed saving assignment status:', err);
       }
 
-      // Synchronize completed status to Supabase so it reflects across all teacher & admin devices
+      // Synchronize completed status to `mswd_topic_assignments`
       const targetAsg = updatedAssignments.find((a) => a.id === activeAssignmentId);
       if (targetAsg) {
         try {
-          if (targetAsg._sbMaterialId) {
-            await supabase
-              .from('materials')
-              .update({
-                content_text: JSON.stringify({
-                  __mswd_assignment: true,
-                  assignment: targetAsg,
-                }),
-              })
-              .eq('id', targetAsg._sbMaterialId);
-          } else {
-            const { data: rows } = await supabase
-              .from('materials')
-              .select('id, content_text')
-              .ilike('title', '[MSWD_ASSIGNMENT]%');
-            if (Array.isArray(rows)) {
-              for (const r of rows) {
-                try {
-                  const p = JSON.parse(r.content_text || '{}');
-                  if (p?.assignment?.id === activeAssignmentId) {
-                    await supabase
-                      .from('materials')
-                      .update({
-                        content_text: JSON.stringify({
-                          __mswd_assignment: true,
-                          assignment: targetAsg,
-                        }),
-                      })
-                      .eq('id', r.id);
-                  }
-                } catch { }
-              }
-            }
-          }
+          await updateMswdTopicAssignmentStatus(targetAsg, { status: 'Completed' });
         } catch { }
       }
     }
@@ -1544,9 +1520,12 @@ const handleFileSelected = async (file) => {
       if (isUuid) {
         const updatePayload = {
           status: 'approved',
+          is_published: true,
+          metadata: updatedMeta,
           content_text: JSON.stringify(updatedMeta),
         };
         if (urlToPersist && !String(urlToPersist).startsWith('idb://')) {
+          updatePayload.file_url = urlToPersist;
           updatePayload.content_url = urlToPersist;
         }
         await supabase
@@ -1560,10 +1539,16 @@ const handleFileSelected = async (file) => {
             category_id: catId,
             type: postingMaterial.type === 'video' ? 'video' : 'activity',
             title: postingMaterial.title,
-            age_range: postingMaterial.level?.toLowerCase().includes('1') ? '3-4' : '4-5',
+            description: postingMaterial.content_text || null,
+            age_range: postingMaterial.level?.toLowerCase().includes('1') ? '3-4' : '5-6',
+            file_url: urlToPersist || null,
+            metadata: updatedMeta,
             content_url: urlToPersist || null,
             content_text: JSON.stringify(updatedMeta),
+            teacher_id: currentUserId,
+            class_id: myClassId || null,
             created_by: currentUserId,
+            is_published: true,
             status: 'approved',
           })
           .select()
@@ -1755,40 +1740,7 @@ const handleFileSelected = async (file) => {
     } catch { }
 
     try {
-      if (asg._sbMaterialId) {
-        await supabase
-          .from('materials')
-          .update({
-            content_text: JSON.stringify({
-              __mswd_assignment: true,
-              assignment: updatedAsg,
-            }),
-          })
-          .eq('id', asg._sbMaterialId);
-      } else {
-        const { data: rows } = await supabase
-          .from('materials')
-          .select('id, content_text')
-          .ilike('title', '[MSWD_ASSIGNMENT]%');
-        if (Array.isArray(rows)) {
-          for (const r of rows) {
-            try {
-              const p = JSON.parse(r.content_text || '{}');
-              if (p?.assignment?.id === asg.id) {
-                await supabase
-                  .from('materials')
-                  .update({
-                    content_text: JSON.stringify({
-                      __mswd_assignment: true,
-                      assignment: updatedAsg,
-                    }),
-                  })
-                  .eq('id', r.id);
-              }
-            } catch { }
-          }
-        }
-      }
+      await updateMswdTopicAssignmentStatus(asg, { deleted_at: new Date().toISOString() });
     } catch { }
 
     const topicName = asg.topicTitle || asg.subTheme || 'Assigned Topic';
@@ -1809,40 +1761,7 @@ const handleFileSelected = async (file) => {
     } catch { }
 
     try {
-      if (asg._sbMaterialId) {
-        await supabase
-          .from('materials')
-          .update({
-            content_text: JSON.stringify({
-              __mswd_assignment: true,
-              assignment: restoredAsg,
-            }),
-          })
-          .eq('id', asg._sbMaterialId);
-      } else {
-        const { data: rows } = await supabase
-          .from('materials')
-          .select('id, content_text')
-          .ilike('title', '[MSWD_ASSIGNMENT]%');
-        if (Array.isArray(rows)) {
-          for (const r of rows) {
-            try {
-              const p = JSON.parse(r.content_text || '{}');
-              if (p?.assignment?.id === asg.id) {
-                await supabase
-                  .from('materials')
-                  .update({
-                    content_text: JSON.stringify({
-                      __mswd_assignment: true,
-                      assignment: restoredAsg,
-                    }),
-                  })
-                  .eq('id', r.id);
-              }
-            } catch { }
-          }
-        }
-      }
+      await updateMswdTopicAssignmentStatus(asg, { deleted_at: null });
     } catch { }
 
     const topicName = asg.topicTitle || asg.subTheme || 'Assigned Topic';
@@ -1873,24 +1792,7 @@ const handleFileSelected = async (file) => {
     } catch { }
 
     try {
-      if (asg._sbMaterialId) {
-        await supabase.from('materials').delete().eq('id', asg._sbMaterialId);
-      } else {
-        const { data: rows } = await supabase
-          .from('materials')
-          .select('id, content_text')
-          .ilike('title', '[MSWD_ASSIGNMENT]%');
-        if (Array.isArray(rows)) {
-          for (const r of rows) {
-            try {
-              const p = JSON.parse(r.content_text || '{}');
-              if (p?.assignment?.id === asg.id) {
-                await supabase.from('materials').delete().eq('id', r.id);
-              }
-            } catch { }
-          }
-        }
-      }
+      await deleteMswdTopicAssignment(asg);
     } catch { }
 
     showTeacherToast(`Permanently deleted "${topicName}".`);
@@ -1947,47 +1849,6 @@ const handleFileSelected = async (file) => {
         console.warn('Could not load announcements:', err?.message || 'Announcements unavailable');
       }
     }
-
-    // 2. Legacy `materials` `[TEACHER_ANNOUNCEMENT]` fallback (runs at most ONCE per mount)
-    if (!legacyAnnouncementsLoadedRef.current) {
-      legacyAnnouncementsLoadedRef.current = true;
-      try {
-        const { data: matAnns, error: legErr } = await supabase
-          .from('materials')
-          .select('id, title, content_text, created_by, created_at')
-          .ilike('title', '[TEACHER_ANNOUNCEMENT]%')
-          .eq('created_by', currentUserId)
-          .order('created_at', { ascending: false });
-
-        if (!legErr && Array.isArray(matAnns)) {
-          cachedLegacyAnnouncementsRef.current = matAnns;
-        }
-      } catch {}
-    }
-
-    (cachedLegacyAnnouncementsRef.current || []).forEach((row) => {
-      try {
-        const parsed = JSON.parse(row.content_text || '{}');
-        if (parsed && parsed.__teacher_announcement) {
-          const key = `${(parsed.title || '').trim().toLowerCase()}::${(parsed.message || '').trim().toLowerCase()}`;
-          const exists = Array.from(mergedMap.values()).some(
-            (x) => `${(x.title || '').trim().toLowerCase()}::${(x.message || '').trim().toLowerCase()}` === key
-          );
-          if (!exists) {
-            mergedMap.set(row.id, {
-              id: row.id,
-              _sbMaterialId: row.id,
-              title: parsed.title || row.title.replace(/^\[TEACHER_ANNOUNCEMENT\]\s*/, ''),
-              message: parsed.message || '',
-              target_type: parsed.target_student_id && parsed.target_student_id !== 'all' ? 'student' : 'class',
-              target_student_id: parsed.target_student_id || 'all',
-              target_student_name: parsed.target_student_name || 'All Class Learners',
-              created_at: parsed.created_at || row.created_at || new Date().toISOString(),
-            });
-          }
-        }
-      } catch {}
-    });
 
     const finalList = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
@@ -2344,143 +2205,6 @@ const handleFileSelected = async (file) => {
     loadProgress();
   }
 
-  // Soft-Delete student submission (moves to Deleted / Retrieve tab)
-  async function handleDeleteSubmission(targetSub) {
-    if (!targetSub) return;
-    const idsToDelete = targetSub.allIds || [targetSub.id];
-    const rawRows = targetSub.rawRows || [targetSub];
-    const deletedAt = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: '2-digit',
-      year: 'numeric',
-    });
-
-    for (const row of rawRows) {
-      if (!row?.id || String(row.id).startsWith('stu-')) continue;
-      const baseMeta = row.parsed_meta || {
-        __submission_meta: true,
-        student_name: cleanStudentName(targetSub.profiles?.full_name || 'Learner'),
-        material_title: targetSub.materials?.title || 'Activity Submission',
-        answer_text: row.answer_text || '',
-        file_url: row.mediaUrl || null,
-        file_name: row.fileName || null,
-        file_type: row.fileType || null,
-        file_size: row.fileSize || null,
-        teacher_checked: targetSub.status === 'checked',
-      };
-      const updatedAnswerText = JSON.stringify({
-        ...baseMeta,
-        is_deleted: true,
-        deleted_at: deletedAt,
-      });
-      try {
-        await supabase
-          .from('submissions')
-          .update({ answer_text: updatedAnswerText })
-          .eq('id', row.id);
-      } catch { }
-    }
-
-    try {
-      const targetStudentName = cleanStudentName(targetSub.profiles?.full_name || '').toLowerCase();
-      const localStudentUploads = JSON.parse(localStorage.getItem('earlylearn_student_uploads') || '[]');
-      const updated = localStudentUploads.map((u) => {
-        const uStudent = cleanStudentName(u.studentName || '').toLowerCase();
-        if (idsToDelete.includes(u.id) || (targetStudentName && uStudent === targetStudentName)) {
-          return { ...u, is_deleted: true, deleted_at: deletedAt };
-        }
-        return u;
-      });
-      localStorage.setItem('earlylearn_student_uploads', JSON.stringify(updated));
-      if (targetSub.student_id) {
-        localStorage.setItem(`earlylearn_student_uploads_${targetSub.student_id}`, JSON.stringify(updated));
-      }
-    } catch { }
-
-    loadSubmissions();
-    showTeacherToast(
-      `Deleted submission for ${cleanStudentName(targetSub.profiles?.full_name || 'Student')}. Moved to Deleted / Retrieve tab.`,
-      () => handleRetrieveSubmission(targetSub)
-    );
-  }
-
-  // Retrieve soft-deleted student submission
-  async function handleRetrieveSubmission(targetSub) {
-    if (!targetSub) return;
-    const idsToRestore = targetSub.allIds || [targetSub.id];
-    const rawRows = targetSub.rawRows || [targetSub];
-
-    for (const row of rawRows) {
-      if (!row?.id || String(row.id).startsWith('stu-')) continue;
-      if (row.parsed_meta) {
-        const updatedAnswerText = JSON.stringify({
-          ...row.parsed_meta,
-          is_deleted: false,
-          deleted_at: null,
-        });
-        try {
-          await supabase
-            .from('submissions')
-            .update({ answer_text: updatedAnswerText })
-            .eq('id', row.id);
-        } catch { }
-      }
-    }
-
-    try {
-      const targetStudentName = cleanStudentName(targetSub.profiles?.full_name || '').toLowerCase();
-      const localStudentUploads = JSON.parse(localStorage.getItem('earlylearn_student_uploads') || '[]');
-      const updated = localStudentUploads.map((u) => {
-        const uStudent = cleanStudentName(u.studentName || '').toLowerCase();
-        if (idsToRestore.includes(u.id) || (targetStudentName && uStudent === targetStudentName)) {
-          return { ...u, is_deleted: false, deleted_at: null };
-        }
-        return u;
-      });
-      localStorage.setItem('earlylearn_student_uploads', JSON.stringify(updated));
-      if (targetSub.student_id) {
-        localStorage.setItem(`earlylearn_student_uploads_${targetSub.student_id}`, JSON.stringify(updated));
-      }
-    } catch { }
-
-    loadSubmissions();
-    showTeacherToast(
-      `Retrieved submission for ${cleanStudentName(targetSub.profiles?.full_name || 'Student')}!`
-    );
-  }
-
-  // Permanently delete student submission
-  async function handlePermanentDeleteSubmission(targetSub) {
-    if (!targetSub) return;
-    const stName = cleanStudentName(targetSub.profiles?.full_name || 'Student');
-    if (!confirm(`Permanently delete submission for ${stName}? This cannot be undone.`)) return;
-
-    const idsToRemove = targetSub.allIds || [targetSub.id];
-    for (const id of idsToRemove) {
-      if (!id || String(id).startsWith('stu-')) continue;
-      try {
-        await supabase.from('submissions').delete().eq('id', id);
-      } catch { }
-    }
-
-    try {
-      const targetStudentName = stName.toLowerCase();
-      const localStudentUploads = JSON.parse(localStorage.getItem('earlylearn_student_uploads') || '[]');
-      const updated = localStudentUploads.filter((u) => {
-        const uStudent = cleanStudentName(u.studentName || '').toLowerCase();
-        return !idsToRemove.includes(u.id) && (!targetStudentName || uStudent !== targetStudentName);
-      });
-      localStorage.setItem('earlylearn_student_uploads', JSON.stringify(updated));
-      if (targetSub.student_id) {
-        localStorage.setItem(`earlylearn_student_uploads_${targetSub.student_id}`, JSON.stringify(updated));
-      }
-    } catch { }
-
-    loadSubmissions();
-    loadProgress();
-    showTeacherToast(`Permanently deleted submission for ${stName}.`);
-  }
-
   // --- Progress (1 record per student only, student name only without parent name) ---
   const loadProgress = useCallback(async (scopedLearners = null) => {
     // Strictly scope progress to learners belonging to this teacher's CDC
@@ -2600,7 +2324,7 @@ const handleFileSelected = async (file) => {
         if (teachData.contact_number) loadedContact = teachData.contact_number;
         if (teachData.email) loadedEmail = teachData.email;
         if (teachData.cdc_id) loadedCdcId = teachData.cdc_id;
-        if (teachData.cdcs?.name) loadedCdcName = teachData.cdcs.name;
+        if (teachData.child_development_centers?.name) loadedCdcName = teachData.child_development_centers.name;
       }
     } catch {
       // ignore
@@ -4531,7 +4255,7 @@ const handleFileSelected = async (file) => {
                                         setOpenLearnerActionId(null);
                                         setWithdrawModal({
                                           learner: l,
-                                          status: 'withdrawn',
+                                          status: 'dropped',
                                           reason: '',
                                           loading: false,
                                           error: '',
@@ -4946,7 +4670,7 @@ const handleFileSelected = async (file) => {
                       onChange={(e) => setWithdrawModal((p) => ({ ...p, status: e.target.value }))}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
                     >
-                      <option value="withdrawn">Withdrawn</option>
+                      <option value="dropped">Withdrawn</option>
                       <option value="transferred">Transferred</option>
                     </select>
                   </div>
