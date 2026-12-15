@@ -150,6 +150,7 @@ export async function exportFormattedReportPdf({
   rows = [],
   filenamePrefix = 'report',
   filters = {},
+  notedBy = '',
 }) {
   const doc = new jsPDF({
     orientation: columns.length > 5 ? 'landscape' : 'portrait',
@@ -260,6 +261,10 @@ export async function exportFormattedReportPdf({
   const rightSigX = pageWidth - 220;
   doc.setFont('helvetica', 'normal');
   doc.text('Noted by:', rightSigX, finalY);
+  if (notedBy && String(notedBy).trim()) {
+    doc.setFont('helvetica', 'bold');
+    doc.text(String(notedBy).trim(), rightSigX, finalY + 23);
+  }
   doc.line(rightSigX, finalY + 28, pageWidth - 50, finalY + 28);
   doc.setFont('helvetica', 'bold');
   doc.text('MSWDO', rightSigX, finalY + 40);

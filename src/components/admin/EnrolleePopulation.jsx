@@ -10,6 +10,7 @@ import {
   getAgeBracketDisplayLabel,
 } from '../../lib/ageBrackets.js';
 import { exportReportToCsv } from '../../lib/reportRegistry.js';
+import { safeLogEvent } from '../../lib/auditService.js';
 import {
   computeChildAge,
   formatAgeLabel,
@@ -354,7 +355,9 @@ export default function EnrolleePopulation({
   }
 
   function handleDownloadReport() {
+    const filename = `enrollee_population_${selectedBarangay.toLowerCase()}.csv`;
     exportReportToCsv(
+      filename,
       [
         { key: 'no', label: 'No.' },
         { key: 'barangay', label: 'Barangay' },
@@ -366,9 +369,15 @@ export default function EnrolleePopulation({
         { key: 'total', label: 'CDC Total' },
         { key: 'barangayTotal', label: 'Barangay Total' },
       ],
-      filteredPopulation,
-      `enrollee_population_${selectedBarangay.toLowerCase()}`
+      filteredPopulation
     );
+    safeLogEvent('report_export', {
+      table_name: 'generated_reports',
+      report_id: 'enrollee_population',
+      mode: 'overview',
+      format: 'csv',
+      row_count: filteredPopulation.length,
+    });
   }
 
   return (

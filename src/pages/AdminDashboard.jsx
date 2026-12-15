@@ -21,6 +21,8 @@ import ProgramMonitoring from '../components/admin/ProgramMonitoring.jsx';
 import CurriculumGuides from '../components/admin/CurriculumGuides.jsx';
 import AdminManageUsers from '../components/admin/AdminManageUsers.jsx';
 import AdminEmailLog from '../components/admin/AdminEmailLog.jsx';
+import AdminAuditLogs from '../components/admin/AdminAuditLogs.jsx';
+import { safeLogEvent } from '../lib/auditService.js';
 import {
   cleanTeacherDisplayName,
   isDummyTeacherAccount,
@@ -74,6 +76,7 @@ const TABS = [
   { key: 'curriculum', label: 'Curriculum Guides', icon: <IconMaterials className="w-4 h-4" /> },
   { key: 'users', label: 'Manage Users', icon: <IconUsers className="w-4 h-4" /> },
   { key: 'email_log', label: 'Email Log', icon: <Icon name="mail" size={16} /> },
+  { key: 'audit_logs', label: 'Audit Logs', icon: <Icon name="shield" size={16} /> },
   { key: 'categories', label: 'Categories', icon: <IconCategories className="w-4 h-4" /> },
 ];
 
@@ -369,6 +372,7 @@ export default function AdminDashboard({ profile }) {
     if (error) {
       setCatMsg({ text: error.message, type: 'error' });
     } else {
+      safeLogEvent('category_created', { table_name: 'categories', icon: cleanIconKey });
       setCatMsg({ text: 'Category added!', type: 'ok' });
       setNewCatIcon('book');
       setNewCatName('');
@@ -385,7 +389,10 @@ export default function AdminDashboard({ profile }) {
     if (!ok) return;
     await feedback.withLoader(async () => {
       const { error } = await supabase.from('categories').delete().eq('id', id);
-      if (!error) await loadCategories();
+      if (!error) {
+        safeLogEvent('category_deleted', { table_name: 'categories', record_id: String(id) });
+        await loadCategories();
+      }
     });
   }
 
@@ -832,6 +839,8 @@ export default function AdminDashboard({ profile }) {
       )}
 
       {activeTab === 'email_log' && <AdminEmailLog />}
+
+      {activeTab === 'audit_logs' && <AdminAuditLogs />}
 
       {/* ---------------------------------------------------- */}
       {/* CATEGORIES MANAGEMENT                                */}

@@ -18,6 +18,7 @@ export const REPORT_REGISTRY = [
     title: 'Class Enrollment Report',
     description: 'Active and pending enrolled children grouped by Barangay, CDC, and Teacher / Class (one row per child).',
     allowedRoles: ['admin', 'teacher'],
+    supportsOverview: true,
     columns: [
       { key: 'full_name', label: 'Child Name' },
       { key: 'birthdate', label: 'Birthdate' },
@@ -121,6 +122,7 @@ export const REPORT_REGISTRY = [
     title: 'Student Individual Progress Report',
     description: 'Per-learner activity completion and latest assessment summary.',
     allowedRoles: ['admin', 'teacher'],
+    supportsOverview: true,
     columns: [
       { key: 'full_name', label: 'Learner Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -160,6 +162,7 @@ export const REPORT_REGISTRY = [
     title: 'Student Development Report',
     description: 'ECCD developmental domain scores and interpretation per learner.',
     allowedRoles: ['admin', 'teacher'],
+    supportsOverview: true,
     columns: [
       { key: 'learner_name', label: 'Learner Name' },
       { key: 'barangay', label: 'Barangay' },
@@ -198,6 +201,7 @@ export const REPORT_REGISTRY = [
     description:
       'ECCD Council Form 1.1 style summary: domain scaled scores, overall standard score, and 3–6 month improvement.',
     allowedRoles: ['admin', 'teacher'],
+    supportsOverview: true,
     columns: [
       { key: 'cdc_name', label: 'Child Development Center' },
       { key: 'barangay', label: 'Barangay' },
@@ -329,11 +333,127 @@ export function exportReportToCsv(filename, columns, rows) {
   URL.revokeObjectURL(url);
 }
 
-export async function logReportExport(supabase, { reportId, title = '', format, filters, rowCount = 0 }) {
+export const OVERVIEW_REPORT_COLUMNS = [
+  { key: 'scope_level', label: 'Scope' },
+  { key: 'barangay', label: 'Barangay' },
+  { key: 'cdc_name', label: 'Child Development Center' },
+  { key: 'cdc_count', label: 'CDCs' },
+  { key: 'total_children', label: 'Total Children' },
+  { key: 'approved_children', label: 'Approved' },
+  { key: 'pending_children', label: 'Pending' },
+  { key: 'ited_count', label: '0-2 y/o' },
+  { key: 'prek1_count', label: 'Pre-K1 (3-3.11)' },
+  { key: 'prek2_count', label: 'Pre-K2 (4-4.11)' },
+  { key: 'kinder_count', label: '5+ Transition' },
+];
+
+function computeBracketBreakdownTotals(rows = []) {
+  return rows.reduce(
+    (acc, r) => ({
+      ited: acc.ited + Number(r.ited_count || 0),
+      prek1: acc.prek1 + Number(r.prek1_count || 0),
+      prek2: acc.prek2 + Number(r.prek2_count || 0),
+      kinder: acc.kinder + Number(r.kinder_count || 0),
+    }),
+    { ited: 0, prek1: 0, prek2: 0, kinder: 0 }
+  );
+}
+
+export function buildOverviewSummaryRows(overviewData) {
+  if (!overviewData || typeof overviewData !== 'object') return [];
+  const totals = overviewData.totals || {};
+  const byBarangay = Array.isArray(overviewData.by_barangay) ? overviewData.by_barangay : [];
+  const byCdc = Array.isArray(overviewData.by_cdc) ? overviewData.by_cdc : [];
+  const totalCount = Number(totals.total_children || 0);
+  if (totalCount === 0 && byBarangay.length === 0 && byCdc.length === 0) {
+    return [];
+  }
+
+  const ageSums = computeBracketBreakdownTotals(byBarangay);
+  const rows = [
+    {
+      id: 'overview-total',
+      scope_level: 'Overall Total',
+      barangay: overviewData.scope?.barangay || 'All Barangays',
+      cdc_name: `${totals.total_cdcs ?? byCdc.length} CDC(s)`,
+      cdc_count: Number(totals.total_cdcs ?? byCdc.length),
+      total_children: totalCount,
+      approved_children: Number(totals.approved_children || 0),
+      pending_children: Number(totals.pending_children || 0),
+      ited_count: ageSums.ited,
+      prek1_count: ageSums.prek1,
+      prek2_count: ageSums.prek2,
+      kinder_count: ageSums.kinder,
+    },
+  ];
+
+  byBarangay.forEach((b, idx) => {
+    rows.push({
+      id: `brgy-${idx}-${b.barangay || 'unspec'}`,
+      scope_level: 'Barangay',
+      barangay: b.barangay || 'Unspecified',
+      cdc_name: `${b.cdc_count ?? 0} CDC(s)`,
+      cdc_count: Number(b.cdc_count || 0),
+      total_children: Number(b.total_children || 0),
+      approved_children: Number(b.approved_children || 0),
+      pending_children: Number(b.pending_children || 0),
+      ited_count: Number(b.ited_count || 0),
+      prek1_count: Number(b.prek1_count || 0),
+      prek2_count: Number(b.prek2_count || 0),
+      kinder_count: Number(b.kinder_count || 0),
+    });
+  });
+
+  byCdc.forEach((c, idx) => {
+    rows.push({
+      id: `cdc-${c.cdc_id || idx}`,
+      scope_level: 'CDC',
+      barangay: c.barangay || 'Unspecified',
+      cdc_name: c.cdc_name || 'Unassigned CDC',
+      cdc_count: 1,
+      total_children: Number(c.total_children || 0),
+      approved_children: Number(c.approved_children || 0),
+      pending_children: Number(c.pending_children || 0),
+      ited_count: Number(c.ited_count || 0),
+      prek1_count: Number(c.prek1_count || 0),
+      prek2_count: Number(c.prek2_count || 0),
+      kinder_count: Number(c.kinder_count || 0),
+    });
+  });
+
+  return rows;
+}
+
+export async function fetchOverviewReportCounts(supabase, filters = {}) {
+  const { data, error } = await supabase.rpc('get_report_overview_counts', {
+    p_school_year: filters.schoolYear || null,
+    p_barangay: filters.barangay || null,
+    p_cdc_id: filters.cdcId || null,
+    p_class_id: filters.classId || null,
+    p_date_from: filters.dateFrom || null,
+    p_date_to: filters.dateTo || null,
+  });
+  if (error) throw error;
+  return data || null;
+}
+
+export async function logReportExport(
+  supabase,
+  { reportId, title = '', format, filters = {}, rowCount = 0, mode = 'detailed' }
+) {
+  const normalizedMode = mode === 'overview' ? 'overview' : 'detailed';
   try {
     await supabase.rpc('log_event', {
       p_event_type: 'report_export',
-      p_metadata: { report_id: reportId, format, filters, row_count: rowCount },
+      p_metadata: {
+        table_name: 'generated_reports',
+        report_id: reportId,
+        report_title: title || reportId,
+        mode: normalizedMode,
+        format,
+        filters,
+        row_count: rowCount,
+      },
     });
   } catch {
     // Non-blocking audit log
@@ -345,12 +465,12 @@ export async function logReportExport(supabase, { reportId, title = '', format, 
     if (!uid) return;
     await supabase.from('generated_reports').insert({
       report_type: reportId,
-      title: title || reportId,
+      title: `${title || reportId}${normalizedMode === 'overview' ? ' — Overview (Counts Only)' : ''}`,
       format,
       cdc_id: filters?.cdcId || null,
       class_id: filters?.classId || null,
       school_year: filters?.schoolYear || null,
-      filters: filters || {},
+      filters: { ...(filters || {}), mode: normalizedMode },
       row_count: rowCount,
       status: 'completed',
       generated_by: uid,

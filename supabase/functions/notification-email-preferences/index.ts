@@ -255,6 +255,18 @@ Deno.serve(async (req: Request) => {
           verification_expires_at: null,
           updated_at: new Date().toISOString(),
         });
+      try {
+        await supabaseAdmin.schema('audit').from('logs').insert({
+          actor_uid: caller.id,
+          actor_role: 'user',
+          table_name: 'user_notification_settings',
+          op: 'EVENT',
+          event_type: 'notification_email_cleared',
+          metadata: { user_id: caller.id },
+        });
+      } catch {
+        // Non-blocking audit log
+      }
       return jsonResponse({ ok: true, cleared: true });
     }
 
@@ -372,6 +384,18 @@ Deno.serve(async (req: Request) => {
           role: prof?.role || 'parent',
         });
       }
+    }
+    try {
+      await supabaseAdmin.schema('audit').from('logs').insert({
+        actor_uid: caller.id,
+        actor_role: 'user',
+        table_name: 'user_notification_settings',
+        op: 'EVENT',
+        event_type: 'notification_email_prefs_updated',
+        metadata: { user_id: caller.id, prefs: nextPrefs, delivery_enabled: anyEnabled },
+      });
+    } catch {
+      // Non-blocking audit log
     }
     return jsonResponse({ ok: true, prefs: nextPrefs });
   }

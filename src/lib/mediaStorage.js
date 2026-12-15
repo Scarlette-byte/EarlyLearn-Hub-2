@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient.js';
+import { safeLogEvent } from './auditService.js';
 
 const FILE_SIZE_LIMITS = {
   image: 10 * 1024 * 1024,    // 10 MB
@@ -95,6 +96,14 @@ export async function uploadMediaToStorage({
   if (uploadErr) {
     throw new Error(`Storage upload failed: ${uploadErr.message}`);
   }
+
+  safeLogEvent('file_uploaded', {
+    table_name: 'materials',
+    bucket,
+    path: objectPath,
+    mime_type: file.type || 'application/octet-stream',
+    size_bytes: file.size || 0,
+  });
 
   const { data: signedData } = await supabase.storage
     .from(bucket)

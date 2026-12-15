@@ -79,6 +79,39 @@ async def fetch_supabase_rows(table: str, user_token: str, params: dict | None =
         return resp.json()
 
 
+async def fetch_supabase_rpc(rpc_name: str, user_token: str, payload: dict | None = None):
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    anon_key = os.getenv("SUPABASE_ANON_KEY", "")
+    if not supabase_url or not anon_key:
+        return None
+
+    headers = {
+        "apikey": anon_key,
+        "Authorization": f"Bearer {user_token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            f"{supabase_url}/rest/v1/rpc/{rpc_name}",
+            headers=headers,
+            json=payload or {},
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=resp.status_code, detail=f"Database RPC failed for {rpc_name}.")
+        return resp.json()
+
+
+async def fetch_report_noted_by(user_token: str) -> str:
+    try:
+        res = await fetch_supabase_rpc("get_report_signatories", user_token, {})
+        if isinstance(res, dict):
+            return str(res.get("noted_by") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 async def log_report_export(user_token: str, report_key: str, filters: dict) -> None:
     supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
     anon_key = os.getenv("SUPABASE_ANON_KEY", "")

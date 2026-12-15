@@ -6,6 +6,7 @@ import {
   getEffectiveRole,
   getRoleDashboardPath,
 } from '../src/lib/roles.js';
+import { isPathAllowedForRole } from '../src/lib/routes.js';
 
 describe('Role resolution & route matrix (server-trusted app_metadata)', () => {
   it('returns null when app_metadata is absent (never trusts user_metadata)', () => {
@@ -28,5 +29,12 @@ describe('Role resolution & route matrix (server-trusted app_metadata)', () => {
     expect(getRoleDashboardPath(ROLE_STUDENT)).toBe('/parent/home');
     expect(getRoleDashboardPath('superadmin')).toBe('/login');
     expect(getRoleDashboardPath(null)).toBe('/login');
+  });
+
+  it('restricts /admin/audit-logs strictly to admin role', () => {
+    expect(isPathAllowedForRole('/admin/audit-logs', ROLE_ADMIN)).toBe('/admin/audit-logs');
+    expect(isPathAllowedForRole('/admin/audit-logs', ROLE_TEACHER)).toBeNull();
+    expect(isPathAllowedForRole('/admin/audit-logs', ROLE_STUDENT)).toBeNull();
+    expect(isPathAllowedForRole('/admin/audit-logs', null)).toBeNull();
   });
 });

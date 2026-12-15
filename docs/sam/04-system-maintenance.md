@@ -14,7 +14,7 @@
    * All approved active teachers show `would_pass_verify = true`.
    * Zero incomplete sign-ups (`missing_profile`, `missing_student_parents`, or missing active enrollment).
    * Header KPI `Registered Children` matches `counts.sql` totals.
-2. **Audit Review (`audit.logs`):** Inspect administrative account actions (`admin_invite_*`, `account_archived`, `account_deleted`, `password_reset`, `email_daily_cap_reached`).
+2. **Audit Review (`/admin/audit-logs` & `audit.logs`):** Inspect administrative account actions (`admin_invite_*`, `account_archived`, `account_deleted`, `password_reset`, `report_setting_updated`, `login_failed`, `email_daily_cap_reached`) via the **Audit Logs** sidebar view (`keyset pagination`, CSV export, redacted diffs), and run `supabase/diagnostics/audit_coverage.sql` after schema changes.
 3. **Storage Bucket Quota Check (`[PROPOSED]`):** Review total storage usage across `teacher-materials`, `student-submissions`, and `teacher-proofs` in **Supabase Dashboard → Storage** against plan quota.
 
 ### Monthly / Quarterly / Annual Checks
@@ -37,7 +37,7 @@
 | Check Email Notification Log (`Today vs Cap`, `Failed`) | Daily | MSWD Admin | `/admin/email-log` | **`[IMPLEMENTED]`** |
 | Inspect Supabase Edge Function & Postgres error logs | Daily | IT SysAdmin | Supabase Dashboard → Logs | **`[DOCUMENTED, NOT TESTED]`** |
 | Run `counts.sql`, `registration_codes.sql`, `incomplete_signups.sql` | Weekly | IT SysAdmin | Supabase SQL Editor | **`[IMPLEMENTED]`** |
-| Review `audit.logs` & `registration_code_attempts` | Weekly | MSWDO / IT | Supabase SQL Editor / Reports | **`[IMPLEMENTED]`** |
+| Review `audit.logs` & `registration_code_attempts` | Weekly | MSWDO / IT | `/admin/audit-logs` & SQL Editor | **`[IMPLEMENTED]`** |
 | Check Vercel Analytics, error rate & Storage quota | Weekly | IT SysAdmin | Vercel & Supabase Dashboards | **`[PROPOSED]`** |
 | Run `SELECT public.archive_old_notifications(90);` | Monthly | IT SysAdmin | SQL Editor / Scheduled Cron | **`[IMPLEMENTED]`** |
 | Run `npm audit`, `npm outdated`, `pip list --outdated` | Monthly | IT / Dev | Local Terminal | **`[IMPLEMENTED]`** |

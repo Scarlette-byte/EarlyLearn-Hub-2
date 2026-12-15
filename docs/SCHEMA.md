@@ -91,7 +91,8 @@ erDiagram
 | `consents` | Parent/guardian consent records | `id`, `student_id` (FK), `parent_id` (FK), `consent_type`, `granted`, `granted_at`, `revoked_at` |
 | `notifications` / `notifications_archive` | In-app notifications & archive | `notifications(id, user_id FK, title, message, link, read_at)`; `notifications_archive` (`archived_from_user_id` FK added in `050`) |
 | `user_notification_settings` / `email_outbox` | Email preferences & outbound queue | `user_notification_settings(user_id PK/FK, notification_email, email_verified_at, unsubscribed_at)`; `email_outbox(id, user_id FK, recipient_email_masked, event_type, status)` |
-| `admin_invites` / `registration_code_attempts` / `cdc_monitoring_reports` / `generated_reports` / `audit.logs` | Admin invites, brute-force throttle, monitoring snapshots, report history & immutable audit logs | Indexed FKs added in `050`; RLS & RPC grants hardened in `052` |
+| `app_settings` | Admin-configurable global app & report settings (`055`) | `key` (PK), `value` (`report_noted_by_name` seeded), `updated_by` (FK -> `profiles`); Admin all via RLS; narrow read via `get_report_signatories()` |
+| `admin_invites` / `registration_code_attempts` / `cdc_monitoring_reports` / `generated_reports` / `audit.logs` | Admin invites, brute-force throttle, monitoring snapshots, report history & append-only audit logs | Indexed FKs added in `050`; RLS & RPC grants hardened in `052`; `audit.logs` extended in `056` (`occurred_at`, `actor_id`, `source`, `action`, `record_id`, `entity_label`, `changed_fields`, `request_context`, `status`) with `audit.sensitive_columns`, `audit.table_exclusions`, `audit.enable_all_tables()`, and `get_audit_logs()` RPC |
 
 ## Compatibility Views (`051`)
 

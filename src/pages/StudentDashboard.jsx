@@ -22,6 +22,7 @@ import PineappleLogo from '../components/PineappleLogo.jsx';
 import NotificationBell from '../components/NotificationBell.jsx';
 import NotificationEmailSettings from '../components/NotificationEmailSettings.jsx';
 import { feedback, Modal } from '../components/ui/index.js';
+import { safeLogEvent } from '../lib/auditService.js';
 import {
   getDefaultTeacherForBarangay,
   syncStudentLogin,
@@ -600,6 +601,10 @@ export default function StudentDashboard({ profile }) {
 
   async function handleLogout() {
     await feedback.withLoader(async () => {
+      await Promise.race([
+        safeLogEvent('logout', { table_name: 'auth.users' }),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
       await supabase.auth.signOut();
       navigate('/login', { replace: true });
     }, 'Signing out...');

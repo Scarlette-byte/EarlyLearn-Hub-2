@@ -10,6 +10,7 @@ import { feedback } from './ui/index.js';
 import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { DashboardTabSkeleton } from './ui/Skeleton.jsx';
 import AppIdentityFooter from './AppIdentityFooter.jsx';
+import { safeLogEvent } from '../lib/auditService.js';
 
 /**
  * Shared Supabase-style hover-expand sage sidebar shell for Admin & Teacher dashboards.
@@ -116,7 +117,13 @@ export default function DashboardLayout({
   }, [location.pathname, location.key, navigationType]);
 
   async function handleLogout() {
-    await feedback.withLoader(() => supabase.auth.signOut(), { minMs: AUTH_LOADER_MIN_MS });
+    await feedback.withLoader(async () => {
+      await Promise.race([
+        safeLogEvent('logout', { table_name: 'auth.users' }),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+      await supabase.auth.signOut();
+    }, { minMs: AUTH_LOADER_MIN_MS });
     navigate('/login');
   }
 
