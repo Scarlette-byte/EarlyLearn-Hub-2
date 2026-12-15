@@ -5,7 +5,15 @@ import {
   exportFormattedReportPdf,
 } from '../../lib/templateExport.js';
 import { supabase, barangays } from '../../lib/supabaseClient';
-import { REPORT_REGISTRY, exportReportToCsv, logReportExport } from '../../lib/reportRegistry.js';
+import {
+  REPORT_REGISTRY,
+  OVERVIEW_REPORT_COLUMNS,
+  buildOverviewSummaryRows,
+  fetchOverviewReportCounts,
+  exportReportToCsv,
+  logReportExport,
+} from '../../lib/reportRegistry.js';
+import { fetchReportSignatories, saveReportSignatory } from '../../lib/reportSignatories.js';
 import { Button, Table, FormField, Badge, EmptyState, feedback } from '../ui/index.js';
 
 export default function Reports({
@@ -24,6 +32,7 @@ export default function Reports({
 
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedReportId = searchParams.get('type') || scopedReports[0]?.id || 'class_enrollment';
+  const rawMode = searchParams.get('mode') === 'overview' ? 'overview' : 'detailed';
   const schoolYear = searchParams.get('sy') || '2026-2027';
   const barangay = searchParams.get('barangay') || '';
   const cdcId = searchParams.get('cdc') || '';
@@ -35,7 +44,7 @@ export default function Reports({
     (patch) => {
       const next = new URLSearchParams(searchParams);
       Object.entries(patch).forEach(([k, v]) => {
-        if (!v || (k === 'sy' && v === '2026-2027')) next.delete(k);
+        if (!v || (k === 'sy' && v === '2026-2027') || (k === 'mode' && v === 'detailed')) next.delete(k);
         else next.set(k, String(v));
       });
       setSearchParams(next, { replace: true });
@@ -44,6 +53,7 @@ export default function Reports({
   );
 
   const setSelectedReportId = (v) => updateReportParams({ type: v });
+  const setReportMode = (v) => updateReportParams({ mode: v });
   const setSchoolYear = (v) => updateReportParams({ sy: v });
   const setBarangay = (v) => updateReportParams({ barangay: v });
   const setCdcId = (v) => updateReportParams({ cdc: v });
@@ -54,18 +64,96 @@ export default function Reports({
     [scopedReports, selectedReportId]
   );
 
+  const effectiveMode = activeReport?.supportsOverview && rawMode === 'overview' ? 'overview' : 'detailed';
+
   const filters = useMemo(
     () => ({ schoolYear, barangay, cdcId, classId, dateFrom, dateTo }),
     [schoolYear, barangay, cdcId, classId, dateFrom, dateTo]
   );
 
-  const rows = useMemo(() => {
-    if (!activeReport) return [];
+  // Admin-editable "Noted by" signatory (fetched from app_settings via RPC)
+  const [notedByName, setNotedByName] = useState('');
+  const [notedByDraft, setNotedByDraft] = useState('');
+  const [savingSignatory, setSavingSignatory] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchReportSignatories().then((res) => {
+      if (!active) return;
+      const val = res?.notedBy || '';
+      setNotedByName(val);
+      setNotedByDraft(val);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSaveSignatory(e) {
+    e.preventDefault();
+    const clean = String(notedByDraft || '').replace(/\s+/g, ' ').trim();
+    if (!clean) {
+      feedback.error({ title: 'Validation Error', message: 'Please enter a signatory name.' });
+      return;
+    }
+    setSavingSignatory(true);
+    try {
+      const saved = await saveReportSignatory(clean);
+      setNotedByName(saved.notedBy);
+      setNotedByDraft(saved.notedBy);
+      feedback.success({
+        title: 'Signatory Saved',
+        message: `"Noted by" updated to ${saved.notedBy} for upcoming report downloads.`,
+      });
+    } catch (err) {
+      feedback.error({
+        title: 'Save Failed',
+        message: err?.message || 'Unable to update report signatory.',
+      });
+    } finally {
+      setSavingSignatory(false);
+    }
+  }
+
+  // DB-computed Overview (counts only — detailed rows never loaded or passed into overview state)
+  const [overviewData, setOverviewData] = useState(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
+
+  const loadOverviewCounts = useCallback(async () => {
+    if (effectiveMode !== 'overview') return;
+    setOverviewLoading(true);
+    setOverviewError('');
+    try {
+      const res = await fetchOverviewReportCounts(supabase, filters);
+      setOverviewData(res);
+    } catch (err) {
+      setOverviewError(err?.message || 'Unable to load aggregate overview counts.');
+      setOverviewData(null);
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [effectiveMode, filters]);
+
+  useEffect(() => {
+    loadOverviewCounts();
+  }, [loadOverviewCounts]);
+
+  const overviewRows = useMemo(
+    () => (effectiveMode === 'overview' ? buildOverviewSummaryRows(overviewData) : []),
+    [effectiveMode, overviewData]
+  );
+
+  const detailedRows = useMemo(() => {
+    if (!activeReport || effectiveMode === 'overview') return [];
     return activeReport.buildRows(
       { learners, cdcs, teachers, assessments, activityReports, classes },
       filters
     );
-  }, [activeReport, learners, cdcs, teachers, assessments, activityReports, classes, filters]);
+  }, [activeReport, effectiveMode, learners, cdcs, teachers, assessments, activityReports, classes, filters]);
+
+  const previewColumns = effectiveMode === 'overview' ? OVERVIEW_REPORT_COLUMNS : activeReport?.columns || [];
+  const previewRows = effectiveMode === 'overview' ? overviewRows : detailedRows;
 
   const [generating, setGenerating] = useState(false);
   const [exportErr, setExportErr] = useState('');
@@ -76,6 +164,7 @@ export default function Reports({
     student_progress: 'nutritional_status',
     teachers_list: 'cdc_monitoring',
     activity: 'cdc_monitoring',
+    eccd_form_1_1: 'cdc_monitoring',
   };
 
   const handleGenerateReport = async () => {
@@ -90,11 +179,17 @@ export default function Reports({
 
         if (serviceUrl) {
           try {
-            const tplKey = REPORT_TEMPLATE_MAP[activeReport.id] || 'cdc_monitoring';
-            await downloadOfficialTemplate(tplKey, barangay || 'MSWDO', {
+            const tplKey =
+              effectiveMode === 'overview'
+                ? 'overview_summary'
+                : REPORT_TEMPLATE_MAP[activeReport.id] || 'cdc_monitoring';
+            const endpointKey = effectiveMode === 'overview' ? 'cdc_monitoring' : tplKey;
+            await downloadOfficialTemplate(endpointKey, barangay || 'MSWDO', {
               school_year: schoolYear,
               barangay,
               cdc_id: cdcId,
+              class_id: classId,
+              mode: effectiveMode,
               format: 'pdf',
             });
             generatedViaService = true;
@@ -104,13 +199,17 @@ export default function Reports({
         }
 
         if (!generatedViaService) {
+          const isOverview = effectiveMode === 'overview';
           await exportFormattedReportPdf({
-            reportTitle: activeReport.title,
-            description: activeReport.description,
-            columns: activeReport.columns,
-            rows,
-            filenamePrefix: activeReport.id,
+            reportTitle: isOverview ? `${activeReport.title} — Overview (Counts Only)` : activeReport.title,
+            description: isOverview
+              ? 'Aggregate child counts grouped by Barangay, CDC, and Overall Total (no individual learner details).'
+              : activeReport.description,
+            columns: previewColumns,
+            rows: previewRows,
+            filenamePrefix: isOverview ? `${activeReport.id}_overview` : activeReport.id,
             filters,
+            notedBy: notedByName,
           });
         }
         await logReportExport(supabase, {
@@ -118,7 +217,8 @@ export default function Reports({
           title: activeReport.title,
           format: 'pdf',
           filters,
-          rowCount: rows.length,
+          rowCount: previewRows.length,
+          mode: effectiveMode,
         });
         loadReportHistory();
       });
@@ -130,16 +230,22 @@ export default function Reports({
   };
 
   const handleExportCsv = async () => {
-    if (!activeReport) return;
+    if (!activeReport || previewRows.length === 0) return;
+    const isOverview = effectiveMode === 'overview';
     await feedback.withLoader(async () => {
       await logReportExport(supabase, {
         reportId: activeReport.id,
         title: activeReport.title,
         format: 'csv',
         filters,
-        rowCount: rows.length,
+        rowCount: previewRows.length,
+        mode: effectiveMode,
       });
-      exportReportToCsv(`${activeReport.id}_${schoolYear}.csv`, activeReport.columns, rows);
+      exportReportToCsv(
+        `${activeReport.id}${isOverview ? '_overview' : ''}_${schoolYear}.csv`,
+        previewColumns,
+        previewRows
+      );
       loadReportHistory();
     });
   };
@@ -171,6 +277,34 @@ export default function Reports({
 
   return (
     <div className="space-y-5 min-w-0">
+      {userRole === 'admin' && (
+        <form
+          onSubmit={handleSaveSignatory}
+          className="bg-white rounded-2xl border border-[#ece6da] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-3"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <label htmlFor="report-noted-by" className="block text-xs font-bold text-[#2b261c]">
+              Report Signatories — &ldquo;Noted by&rdquo; Name
+            </label>
+            <input
+              id="report-noted-by"
+              type="text"
+              maxLength={120}
+              value={notedByDraft}
+              onChange={(e) => setNotedByDraft(e.target.value)}
+              placeholder="Enter signatory name"
+              className="w-full max-w-md px-3 py-1.5 text-sm rounded-lg border border-[#ddd5c5] bg-white text-[#2b261c]"
+            />
+            <p className="text-[11px] text-[#7c725e] m-0">
+              Shown on every generated Word (.docx), PDF, and printable report sheet. Existing template position titles stay intact.
+            </p>
+          </div>
+          <Button type="submit" variant="secondary" size="sm" disabled={savingSignatory}>
+            {savingSignatory ? 'Saving...' : 'Save Signatory'}
+          </Button>
+        </form>
+      )}
+
       <div className="bg-white rounded-2xl border border-[#ece6da] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -178,7 +312,7 @@ export default function Reports({
               Reports
             </h3>
             <p className="text-xs text-[#7c725e] mt-1 m-0 break-words">
-              Role-scoped MSWD &amp; ECCD formatted PDF and CSV reports.
+              Role-scoped MSWD &amp; ECCD formatted PDF, Word, and CSV reports.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -186,7 +320,7 @@ export default function Reports({
               variant="secondary"
               size="sm"
               onClick={handleExportCsv}
-              disabled={rows.length === 0 || generating}
+              disabled={previewRows.length === 0 || generating || overviewLoading}
             >
               Export CSV
             </Button>
@@ -194,7 +328,7 @@ export default function Reports({
               variant="primary"
               size="sm"
               onClick={handleGenerateReport}
-              disabled={generating}
+              disabled={generating || overviewLoading || (effectiveMode === 'overview' && previewRows.length === 0)}
             >
               {generating ? 'Generating PDF...' : 'Generate Report (PDF)'}
             </Button>
@@ -223,6 +357,37 @@ export default function Reports({
             </button>
           ))}
         </div>
+
+        {/* Report Output Mode (Detailed vs Overview counts-only) */}
+        {activeReport?.supportsOverview && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#f2ede3]">
+            <span className="text-xs font-bold text-[#5c5342]">Report Detail Level:</span>
+            <div className="inline-flex rounded-xl border border-[#ddd5c5] bg-[#faf8f4] p-0.5">
+              <button
+                type="button"
+                onClick={() => setReportMode('detailed')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold border-none cursor-pointer transition-colors ${
+                  effectiveMode === 'detailed'
+                    ? 'bg-white text-[#2b261c] shadow-xs'
+                    : 'bg-transparent text-[#6e6450]'
+                }`}
+              >
+                Detailed
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportMode('overview')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold border-none cursor-pointer transition-colors ${
+                  effectiveMode === 'overview'
+                    ? 'bg-white text-[#2b261c] shadow-xs'
+                    : 'bg-transparent text-[#6e6450]'
+                }`}
+              >
+                Overview (counts only)
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 pt-2 border-t border-[#f2ede3]">
@@ -315,24 +480,50 @@ export default function Reports({
             <div className="min-w-0">
               <h4 className="text-base font-bold text-[#2b261c] m-0 break-words">
                 {activeReport.title}
+                {effectiveMode === 'overview' ? ' — Overview (Counts Only)' : ''}
               </h4>
-              <p className="text-xs text-[#7c725e] m-0 break-words">{activeReport.description}</p>
+              <p className="text-xs text-[#7c725e] m-0 break-words">
+                {effectiveMode === 'overview'
+                  ? 'Aggregate child counts grouped by Barangay, CDC, and Overall Total. No individual learner details are shown or exported.'
+                  : activeReport.description}
+              </p>
             </div>
-            <Badge variant="info">{rows.length} record(s)</Badge>
+            <Badge variant="info">
+              {effectiveMode === 'overview'
+                ? `${overviewData?.totals?.total_children ?? 0} total learner(s)`
+                : `${previewRows.length} record(s)`}
+            </Badge>
           </div>
 
-          {rows.length === 0 ? (
+          {effectiveMode === 'overview' && overviewError ? (
+            <EmptyState
+              icon="alert-circle"
+              title="Overview counts unavailable"
+              description={overviewError}
+              action={<Button size="sm" variant="secondary" onClick={loadOverviewCounts}>Retry</Button>}
+            />
+          ) : effectiveMode === 'overview' && overviewLoading ? (
+            <div className="py-8 text-center text-xs text-[#7c725e]">Loading aggregate counts...</div>
+          ) : previewRows.length === 0 ? (
             <EmptyState
               icon="bar-chart"
               title="No matching records"
               description="Adjust the school year, barangay, CDC, class, or date range filters to view data."
             />
           ) : (
-            <Table
-              columns={activeReport.columns}
-              data={rows}
-              keyField={rows.some((r) => r?.id) ? 'id' : activeReport.columns[0]?.key || 'id'}
-            />
+            <>
+              <Table
+                columns={previewColumns}
+                data={previewRows}
+                keyField={previewRows.some((r) => r?.id) ? 'id' : previewColumns[0]?.key || 'id'}
+              />
+              <div className="pt-3 border-t border-[#f2ede3] flex flex-wrap justify-between items-center gap-2 text-xs text-[#6e6450]">
+                <span>{userRole === 'teacher' ? 'Scoped to your assigned class(es)' : 'Municipal / Filtered Scope'}</span>
+                <span>
+                  Noted by: <strong className="text-[#2b261c]">{notedByName || 'MSWDO'}</strong>
+                </span>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -357,7 +548,10 @@ export default function Reports({
               >
                 <div>
                   <div className="font-bold text-[#2b261c]">
-                    {h.title} <span className="uppercase font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#ece6da] ml-1">{h.format}</span>
+                    {h.title}{' '}
+                    <span className="uppercase font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#ece6da] ml-1">
+                      {h.format}
+                    </span>
                   </div>
                   <div className="text-[11px] text-[#7c725e]">
                     {new Date(h.created_at).toLocaleString()} • {h.row_count} row(s)
@@ -367,23 +561,40 @@ export default function Reports({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const tpl = scopedReports.find((r) => r.id === h.report_type);
                     if (!tpl) return;
-                    const histRows = tpl.buildRows(
-                      { learners, cdcs, teachers, assessments, activityReports, classes },
-                      h.filters || {}
-                    );
+                    const isOverviewHist =
+                      h.filters?.mode === 'overview' || String(h.title || '').includes('Overview');
+                    let cols = tpl.columns;
+                    let histRows = [];
+                    if (isOverviewHist) {
+                      const ov = await fetchOverviewReportCounts(supabase, h.filters || {});
+                      cols = OVERVIEW_REPORT_COLUMNS;
+                      histRows = buildOverviewSummaryRows(ov);
+                    } else {
+                      histRows = tpl.buildRows(
+                        { learners, cdcs, teachers, assessments, activityReports, classes },
+                        h.filters || {}
+                      );
+                    }
                     if (h.format === 'csv') {
-                      exportReportToCsv(`${h.report_type}_${h.school_year || 'report'}.csv`, tpl.columns, histRows);
+                      exportReportToCsv(
+                        `${h.report_type}${isOverviewHist ? '_overview' : ''}_${h.school_year || 'report'}.csv`,
+                        cols,
+                        histRows
+                      );
                     } else {
                       exportFormattedReportPdf({
-                        reportTitle: tpl.title,
-                        description: tpl.description,
-                        columns: tpl.columns,
+                        reportTitle: isOverviewHist ? `${tpl.title} — Overview (Counts Only)` : tpl.title,
+                        description: isOverviewHist
+                          ? 'Aggregate counts grouped by Barangay, CDC, and Overall Total (no individual learner details).'
+                          : tpl.description,
+                        columns: cols,
                         rows: histRows,
-                        filenamePrefix: h.report_type,
+                        filenamePrefix: isOverviewHist ? `${h.report_type}_overview` : h.report_type,
                         filters: h.filters || {},
+                        notedBy: notedByName,
                       });
                     }
                   }}
