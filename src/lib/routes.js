@@ -10,6 +10,7 @@ export const ADMIN_TAB_TO_PATH = {
   curriculum: '/admin/curriculum',
   users: '/admin/users/teachers',
   email_log: '/admin/email-log',
+  audit_logs: '/admin/audit-logs',
   categories: '/admin/categories',
 };
 
@@ -94,6 +95,7 @@ export function resolveAdminRoute(pathname = '') {
     return { tabKey: 'users', segment, valid: true };
   }
   if (clean === '/admin/email-log') return { tabKey: 'email_log', valid: true };
+  if (clean === '/admin/audit-logs') return { tabKey: 'audit_logs', valid: true };
   if (clean === '/admin/categories') return { tabKey: 'categories', valid: true };
 
   return { tabKey: 'overview', redirectTo: '/admin/overview', valid: false };
