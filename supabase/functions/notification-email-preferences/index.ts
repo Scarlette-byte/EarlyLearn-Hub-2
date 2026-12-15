@@ -127,8 +127,9 @@ Deno.serve(async (req: Request) => {
         .select('child_development_centers(name)')
         .eq('id', row.user_id)
         .maybeSingle();
-      classOrCdcName = (tRow?.cdcs as { name?: string } | null)?.name || '';
-    } else if (prof?.role === 'parent') {
+      classOrCdcName =
+        (tRow?.child_development_centers as { name?: string } | null)?.name || '';
+    } else if (prof?.role === 'student' || prof?.role === 'parent') {
       const { data: spRow } = await supabaseAdmin
         .from('student_parents')
         .select('student:students(child_development_centers(name))')
@@ -136,7 +137,8 @@ Deno.serve(async (req: Request) => {
         .limit(1)
         .maybeSingle();
       classOrCdcName =
-        ((spRow?.student as { cdcs?: { name?: string } } | null)?.cdcs?.name) || '';
+        ((spRow?.student as { child_development_centers?: { name?: string } } | null)
+          ?.child_development_centers?.name) || '';
     }
 
     const firstName = String(prof?.full_name || '').trim().split(/\s+/)[0] || 'User';
