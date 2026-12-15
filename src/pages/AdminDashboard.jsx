@@ -129,10 +129,6 @@ export default function AdminDashboard({ profile }) {
   const [assessments, setAssessments] = useState([]);
   const [activityReports, setActivityReports] = useState([]);
 
-  // Users tab
-  const [profiles, setProfiles] = useState([]);
-  const [usersMsg, setUsersMsg] = useState({ text: '', type: '' });
-
   // Categories tab
   const [categories, setCategories] = useState([]);
   const [newCatIcon, setNewCatIcon] = useState('book');
@@ -144,9 +140,6 @@ export default function AdminDashboard({ profile }) {
 
   // Materials tab
   const [materials, setMaterials] = useState([]);
-
-  // Approvals tab
-  const [approvals, setApprovals] = useState([]);
 
   // --- Load CDCs & Barangays from Supabase ---
   const loadCdcs = useCallback(async () => {
@@ -354,25 +347,6 @@ export default function AdminDashboard({ profile }) {
     }
   }, []);
 
-  // --- Load Users ---
-  const loadUsers = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('id, full_name, role, barangay')
-        .order('full_name');
-
-      if (error || !data) {
-        setUsersMsg({ text: error?.message || 'Failed to load users', type: 'error' });
-        return;
-      }
-      const cleanData = data.filter((u) => !isDummyTeacherAccount(u));
-      setProfiles(cleanData);
-    } catch {
-      setProfiles([]);
-    }
-  }, []);
-
   // --- Load Categories ---
   const loadCategories = useCallback(async () => {
     try {
@@ -489,46 +463,7 @@ export default function AdminDashboard({ profile }) {
     }
   }, []);
 
-  async function deleteMaterial(id) {
-    const ok = await feedback.confirm({
-      title: 'Delete Material?',
-      message: 'This learning material will be permanently removed.',
-      confirmLabel: 'Delete',
-    });
-    if (!ok) return;
-    await feedback.withLoader(async () => {
-      const { error } = await supabase.from('materials').delete().eq('id', id);
-      if (!error) {
-        await loadMaterials();
-        await loadApprovals();
-      }
-    });
-  }
-
-  // --- Load Approvals ---
-  const loadApprovals = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from('materials')
-        .select('id, title, type, categories(name)')
-        .eq('status', 'pending')
-        .order('created_at', { ascending: false });
-      if (!error && data) setApprovals(data);
-      else setApprovals([]);
-    } catch {
-      setApprovals([]);
-    }
-  }, []);
-
-  async function decideApproval(id, action) {
-    const { error } = await supabase.from('materials').update({ status: action }).eq('id', id);
-    if (!error) {
-      loadApprovals();
-      loadMaterials();
-    }
-  }
-
-  // --- Handlers for Child Records (Core Function 1) ---
+  // --- Handlers for Child Records (Normalized `public.students`) ---
   async function handleAddLearner(newLearnerData) {
     const tempId = 'lrn-' + Date.now();
     const created = {
@@ -539,14 +474,24 @@ export default function AdminDashboard({ profile }) {
     setLearners((prev) => [created, ...prev]);
 
     try {
-      await supabase.from('learners').insert({
-        full_name: newLearnerData.full_name,
-        birthdate: newLearnerData.birthdate,
-        barangay: newLearnerData.barangay,
+      const parts = String(newLearnerData.full_name || '').trim().split(/\s+/).filter(Boolean);
+      const firstName = parts[0] || 'Learner';
+      const lastName = parts.length > 1 ? parts.slice(1).join(' ') : firstName;
+      const matchedBrgy = barangaysList.find(
+        (b) => String(b.name || '').trim().toLowerCase() === String(newLearnerData.barangay || '').trim().toLowerCase()
+      );
+      const { error } = await supabase.from('students').insert({
+        first_name: firstName,
+        last_name: lastName,
+        birthdate: newLearnerData.birthdate || null,
+        barangay_id: newLearnerData.barangay_id || matchedBrgy?.id || null,
         cdc_id: newLearnerData.cdc_id || null,
-        parent_name: newLearnerData.parent_name || null,
-        parent_contact: newLearnerData.parent_contact || null,
+        approval_status: 'approved',
       });
+      if (!error) {
+        invalidateCache('admin-learners');
+        await loadLearners();
+      }
     } catch {
       // optimistic update retained
     }
@@ -604,7 +549,8 @@ export default function AdminDashboard({ profile }) {
   async function handleDeleteLearner(id) {
     setLearners((prev) => prev.filter((l) => l.id !== id));
     try {
-      await supabase.from('learners').delete().eq('id', id);
+      await supabase.from('students').delete().eq('id', id);
+      invalidateCache('admin-learners');
     } catch {
       // handled
     }
