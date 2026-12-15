@@ -6,23 +6,21 @@ import { invalidateCache } from '../lib/requestGuard.js';
 
 const TABLE_TO_KEYS = {
   teachers: [QUERY_KEYS.teachers, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary],
-  profiles: [QUERY_KEYS.teachers],
   students: [QUERY_KEYS.students, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
-  learners: [QUERY_KEYS.students],
-  student_parents: [QUERY_KEYS.students, QUERY_KEYS.teacherSummary],
   enrollments: [QUERY_KEYS.enrollments, QUERY_KEYS.students, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary],
   classes: [QUERY_KEYS.classes, QUERY_KEYS.students, QUERY_KEYS.teachers],
   child_development_centers: [QUERY_KEYS.cdcs, QUERY_KEYS.adminSummary],
   curricula: [QUERY_KEYS.curricula],
   curriculum_guide_assignments: [QUERY_KEYS.curricula],
+  mswd_topic_assignments: [QUERY_KEYS.assignments, QUERY_KEYS.curricula],
   assignments: [QUERY_KEYS.assignments, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
   materials: [QUERY_KEYS.materials, QUERY_KEYS.adminSummary, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
   submissions: [QUERY_KEYS.submissions, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
-  submission_feedback: [QUERY_KEYS.submissions],
   submission_teacher_feedback: [QUERY_KEYS.submissions],
   topic_skill_ratings: [QUERY_KEYS.submissions, QUERY_KEYS.teacherSummary, QUERY_KEYS.studentSummary],
   student_badges: [QUERY_KEYS.studentSummary],
   eccd_assessments: [QUERY_KEYS.adminSummary, QUERY_KEYS.studentSummary],
+  eccd_domain_scores: [QUERY_KEYS.adminSummary, QUERY_KEYS.studentSummary],
   announcements: [QUERY_KEYS.announcements, QUERY_KEYS.studentSummary],
   notifications: [QUERY_KEYS.notifications],
   generated_reports: [QUERY_KEYS.generatedReports],
@@ -62,10 +60,10 @@ export function useRealtimeSync(enabled = true) {
                 invalidateCache('admin-overview-materials');
                 invalidateCache('admin-materials');
                 invalidateCache('synced-teachers-list');
-              } else if (table === 'teachers' || table === 'profiles') {
+              } else if (table === 'teachers') {
                 invalidateCache('synced-teachers-list');
                 invalidateCache('admin-teachers');
-              } else if (table === 'students' || table === 'enrollments' || table === 'student_parents') {
+              } else if (table === 'students' || table === 'enrollments') {
                 invalidateCache('teacher-roster:');
                 invalidateCache('parent-children:');
                 invalidateCache('parent-curriculum-flow:');
@@ -77,7 +75,7 @@ export function useRealtimeSync(enabled = true) {
               } else if (table === 'announcements') {
                 invalidateCache('teacher-announcements:');
                 invalidateCache('parent-announcements:');
-              } else if (table === 'eccd_assessments' || table === 'learners') {
+              } else if (table === 'eccd_assessments' || table === 'eccd_domain_scores') {
                 invalidateCache('eccd-assessments:');
               } else if (table === 'child_development_centers') {
                 invalidateCache('admin-cdcs');

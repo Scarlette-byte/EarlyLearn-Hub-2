@@ -11,8 +11,6 @@ import { AUTH_LOADER_MIN_MS } from '../lib/loadingTimings.js';
 import { DashboardTabSkeleton } from './ui/Skeleton.jsx';
 import AppIdentityFooter from './AppIdentityFooter.jsx';
 
-const PIN_STORAGE_KEY = 'earlylearn_sidebar_pinned';
-
 /**
  * Shared Supabase-style hover-expand sage sidebar shell for Admin & Teacher dashboards.
  * - Default desktop state: 68px icon rail, expands smoothly to 240px on hover/focus (overlays content).

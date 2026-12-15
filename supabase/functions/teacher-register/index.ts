@@ -206,20 +206,20 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Failed to create teacher application.' }, 500);
   }
 
-  await supabaseAdmin.from('consents').insert({
-    user_id: userId,
-    consent_type: 'privacy_policy',
-    accepted: true,
-    accepted_at: new Date().toISOString(),
-  });
-
+  // Record teacher privacy notice acknowledgement in audit.logs
+  // (public.consents requires student_id + parent_id NOT NULL for parent-child consents)
   await supabaseAdmin.schema('audit').from('logs').insert({
     actor_uid: userId,
     actor_role: 'teacher',
     table_name: 'teachers',
     op: 'EVENT',
     event_type: 'teacher_registered',
-    metadata: { teacher_id: userId, cdc_id: cdcRow.id },
+    metadata: {
+      teacher_id: userId,
+      cdc_id: cdcRow.id,
+      privacy_consent_accepted: true,
+      privacy_consent_accepted_at: new Date().toISOString(),
+    },
   });
 
   // Note: `trg_notify_teacher_application` (migration 043) fires AFTER INSERT ON `public.teachers`

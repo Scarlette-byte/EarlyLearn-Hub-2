@@ -386,37 +386,222 @@ export async function removeCurriculumGuideAssignment(assignmentId, curriculumTi
   });
 }
 
-export async function createTopicInDb({ curriculumId, title, quarter = 1, sortOrder = 0 }) {
-  const { data, error } = await supabase
-    .from('topics')
-    .insert({
-      curriculum_id: curriculumId,
-      title: String(title || '').trim(),
-      quarter,
-      sort_order: sortOrder,
-    })
-    .select()
-    .single();
+const VALID_MSWD_LEVELS = new Set(['Pre-K1', 'Pre-K2', 'Kindergarten']);
 
-  if (error) throw new Error(`Failed to create topic: ${error.message}`);
-  return data;
+function mapMswdDbRowToUi(row) {
+  if (!row) return null;
+  const teacherName =
+    row.teacher?.profiles?.full_name ||
+    row.teacher?.full_name ||
+    (row.target_type === 'all' ? 'All Teachers' : '');
+  const cdcName =
+    row.cdc?.name ||
+    (row.target_type === 'all' ? 'All Child Development Centers' : '');
+  const barangayName = row.brgy?.name || (row.target_type === 'all' ? 'all' : '');
+  const statusMap = {
+    pending: 'Pending',
+    complied: 'Complied',
+    overdue: 'Overdue',
+  };
+  const items = Array.isArray(row.mswd_topic_assignment_items)
+    ? [...row.mswd_topic_assignment_items]
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+        .map((it) => ({
+          quarter: it.quarter || row.quarter || 1,
+          week: it.week_label || '',
+          subTheme: it.sub_theme || it.topic_title || '',
+          topicTitle: it.topic_title || it.sub_theme || '',
+          theme: it.theme || '',
+          suggestedContent: it.suggested_content || '',
+          suggestedActivities: it.suggested_activities || '',
+        }))
+    : [];
+
+  return {
+    id: row.client_ref || row.id,
+    _dbId: row.id,
+    _sbMaterialId: row.legacy_material_id || null,
+    targetType: row.target_type || 'teacher',
+    teacherId: row.teacher_id || 'all',
+    teacherAuthId: row.teacher_id || null,
+    teacherName,
+    barangay: barangayName,
+    cdcId: row.cdc_id || null,
+    cdcName,
+    level: row.level || 'Pre-K1',
+    quarters: Array.isArray(row.quarters) && row.quarters.length > 0 ? row.quarters : [row.quarter || 1],
+    quarter: row.quarter || 1,
+    weeks: Array.isArray(row.weeks) ? row.weeks : [],
+    week: row.week_label || '',
+    topicTitle: row.topic_title || '',
+    subTheme: row.sub_theme || row.topic_title || '',
+    theme: row.theme || '',
+    suggestedContent: row.suggested_content || '',
+    suggestedActivities: row.suggested_activities || '',
+    assignedTopics: items,
+    deadline: row.due_date || '',
+    notes: row.notes || '',
+    schoolYear: row.school_year || '',
+    status: statusMap[row.compliance_status] || 'Pending',
+    assignedDate: row.assigned_date || String(row.created_at || '').slice(0, 10),
+    is_deleted: Boolean(row.deleted_at),
+    deleted_at: row.deleted_at ? String(row.deleted_at).slice(0, 10) : null,
+  };
 }
 
-export async function createAssignmentInDb({ topicId, classId, teacherId, title, instructions = '', dueAt = null, maxScore = null }) {
+export async function fetchMswdTopicAssignments() {
   const { data, error } = await supabase
-    .from('assignments')
-    .insert({
-      topic_id: topicId || null,
-      class_id: classId,
-      teacher_id: teacherId,
-      title: String(title || '').trim(),
-      instructions: instructions || null,
-      due_at: dueAt || null,
-      max_score: maxScore,
-    })
-    .select()
-    .single();
+    .from('mswd_topic_assignments')
+    .select(
+      'id, client_ref, target_type, curriculum_id, teacher_id, cdc_id, barangay_id, level, quarter, quarters, week_label, weeks, topic_title, sub_theme, theme, suggested_content, suggested_activities, due_date, notes, school_year, compliance_status, assigned_date, legacy_material_id, deleted_at, created_at, teacher:teachers(id, full_name, profiles:profiles!teachers_id_fkey(full_name)), cdc:child_development_centers(id, name), brgy:barangays(name), mswd_topic_assignment_items(id, quarter, week_label, topic_title, sub_theme, theme, suggested_content, suggested_activities, sort_order)'
+    )
+    .order('created_at', { ascending: false });
 
-  if (error) throw new Error(`Failed to create assignment: ${error.message}`);
-  return data;
+  if (!error && Array.isArray(data)) {
+    return data.map(mapMswdDbRowToUi).filter(Boolean);
+  }
+
+  // Fallback for pre-051 environments before migrations are applied
+  const { data: legacyRows, error: legErr } = await supabase
+    .from('materials')
+    .select('id, title, content_text, created_at')
+    .ilike('title', '[MSWD_ASSIGNMENT]%')
+    .order('created_at', { ascending: false });
+
+  if (legErr || !Array.isArray(legacyRows)) return [];
+  return legacyRows
+    .map((row) => {
+      try {
+        const parsed = JSON.parse(row.content_text || '{}');
+        if (parsed?.__mswd_assignment && parsed.assignment) {
+          return {
+            ...parsed.assignment,
+            _sbMaterialId: row.id,
+            sb_row_id: row.id,
+          };
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+export async function createMswdTopicAssignments(createdOnly = [], assignedBy = null) {
+  if (!Array.isArray(createdOnly) || createdOnly.length === 0) return [];
+  const { data: allBrgys } = await supabase.from('barangays').select('id, name');
+  const brgyByName = new Map(
+    (allBrgys || []).map((b) => [String(b.name || '').trim().toLowerCase(), b.id])
+  );
+  const { data: allCdcs } = await supabase
+    .from('child_development_centers')
+    .select('id, name, barangay_id')
+    .is('deleted_at', null);
+  const cdcByName = new Map(
+    (allCdcs || []).map((c) => [String(c.name || '').trim().toLowerCase(), c])
+  );
+
+  const insertedRows = [];
+  for (const asg of createdOnly) {
+    const matchedCdc = asg.cdcId
+      ? (allCdcs || []).find((c) => c.id === asg.cdcId)
+      : cdcByName.get(String(asg.cdcName || '').trim().toLowerCase());
+    const brgyId =
+      asg.barangay && asg.barangay !== 'all'
+        ? brgyByName.get(String(asg.barangay).trim().toLowerCase()) || matchedCdc?.barangay_id || null
+        : null;
+    const isUuid = (v) =>
+      typeof v === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+    const payload = {
+      client_ref: asg.id || null,
+      target_type: ['all', 'teacher', 'barangay', 'cdc'].includes(asg.targetType)
+        ? asg.targetType
+        : 'teacher',
+      teacher_id: isUuid(asg.teacherAuthId) ? asg.teacherAuthId : isUuid(asg.teacherId) ? asg.teacherId : null,
+      cdc_id: matchedCdc?.id || (isUuid(asg.cdcId) ? asg.cdcId : null),
+      barangay_id: brgyId,
+      assigned_by: isUuid(assignedBy) ? assignedBy : null,
+      level: VALID_MSWD_LEVELS.has(asg.level) ? asg.level : 'Pre-K1',
+      quarter: Number(asg.quarter) || 1,
+      quarters: Array.isArray(asg.quarters) ? asg.quarters.map(Number).filter((n) => n >= 1 && n <= 4) : [],
+      week_label: asg.week || null,
+      weeks: Array.isArray(asg.weeks) ? asg.weeks.map(String) : [],
+      topic_title: String(asg.topicTitle || asg.subTheme || 'Assigned Topic').trim(),
+      sub_theme: asg.subTheme || null,
+      theme: asg.theme || null,
+      suggested_content: asg.suggestedContent || null,
+      suggested_activities: asg.suggestedActivities || null,
+      due_date: asg.deadline || null,
+      notes: asg.notes || null,
+      school_year: asg.schoolYear || null,
+      compliance_status: String(asg.status || 'pending').toLowerCase() === 'complied' ? 'complied' : 'pending',
+      assigned_date: asg.assignedDate || new Date().toISOString().slice(0, 10),
+    };
+
+    const { data: inserted, error } = await supabase
+      .from('mswd_topic_assignments')
+      .insert(payload)
+      .select('id')
+      .single();
+
+    if (!error && inserted?.id) {
+      insertedRows.push(inserted);
+      const items = Array.isArray(asg.assignedTopics) ? asg.assignedTopics : [];
+      if (items.length > 0) {
+        await supabase.from('mswd_topic_assignment_items').insert(
+          items.map((it, idx) => ({
+            assignment_id: inserted.id,
+            quarter: Number(it.quarter) || payload.quarter,
+            week_label: it.week || null,
+            topic_title: String(it.subTheme || it.topicTitle || `Topic ${idx + 1}`).trim(),
+            sub_theme: it.subTheme || null,
+            theme: it.theme || null,
+            suggested_content: it.suggestedContent || null,
+            suggested_activities: it.suggestedActivities || null,
+            sort_order: idx + 1,
+          }))
+        );
+      }
+    }
+  }
+  return insertedRows;
+}
+
+export async function updateMswdTopicAssignmentStatus(asg, updates = {}) {
+  if (!asg) return;
+  const dbPatch = { updated_at: new Date().toISOString() };
+  if (updates.status !== undefined) {
+    const low = String(updates.status).toLowerCase();
+    dbPatch.compliance_status =
+      low === 'completed' || low === 'complied' ? 'complied' : low === 'overdue' ? 'overdue' : 'pending';
+  }
+  if (updates.deleted_at !== undefined) {
+    dbPatch.deleted_at = updates.deleted_at;
+  }
+
+  let query = supabase.from('mswd_topic_assignments').update(dbPatch);
+  if (asg._dbId) {
+    query = query.eq('id', asg._dbId);
+  } else if (asg.id) {
+    query = query.eq('client_ref', asg.id);
+  }
+  await query;
+}
+
+export async function deleteMswdTopicAssignment(asgOrId) {
+  const id = typeof asgOrId === 'object' ? asgOrId.id : asgOrId;
+  const dbId = typeof asgOrId === 'object' ? asgOrId._dbId : null;
+  const sbMatId = typeof asgOrId === 'object' ? asgOrId._sbMaterialId || asgOrId.sb_row_id : null;
+
+  if (dbId) {
+    await supabase.from('mswd_topic_assignments').delete().eq('id', dbId);
+  } else if (id) {
+    await supabase.from('mswd_topic_assignments').delete().eq('client_ref', id);
+  }
+  if (sbMatId) {
+    await supabase.from('materials').delete().eq('id', sbMatId);
+  }
 }

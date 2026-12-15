@@ -1140,137 +1140,118 @@ export function canTeacherManageLearnerAssessment(
  */
 async function upsertSingleAssessmentInSupabase(normRecord) {
   let savedRecord = { ...normRecord };
-  let savedToDedicatedTable = false;
 
-  // 1. Primary: Try `public.eccd_assessments` table
+  // 1. Primary: Normalized `public.eccd_assessments` + `public.eccd_domain_scores`
   try {
-    const dbPayload = {
-      child_id: normRecord.child_id ? String(normRecord.child_id) : null,
-      child_name: normRecord.child_name,
-      age: Number(normRecord.age) || 3,
-      level: normRecord.level || 'PRE-K 1',
-      barangay: normRecord.barangay || null,
-      cdc_name: normRecord.cdc_name || null,
-      teacher_id: isValidUuid(normRecord.teacher_id) ? normRecord.teacher_id : null,
-      teacher_name: normRecord.teacher_name || null,
-      assessment_date: normRecord.date,
-      cognitive_status: normRecord.cognitive_status,
-      physical_status: normRecord.physical_status,
-      social_status: normRecord.social_status,
-      language_status: normRecord.language_status,
-      overall_status: normRecord.overall_status,
-      observations: normRecord.observations || '',
-      recommendation: normRecord.recommendation || '',
-      mswd_verified: Boolean(normRecord.mswd_verified),
-      updated_at: normRecord.updated_at || new Date().toISOString(),
-    };
-
-    // Check if an assessment already exists for this child in `eccd_assessments`
-    let existingRowId = isValidUuid(normRecord.id) ? normRecord.id : null;
-    if (!existingRowId) {
-      const { data: existingRows, error: findErr } = await supabase
-        .from('eccd_assessments')
-        .select('id, child_id, child_name')
-        .ilike('child_name', normRecord.child_name)
-        .limit(5);
-
-      if (!findErr && Array.isArray(existingRows) && existingRows.length > 0) {
-        const exact =
-          existingRows.find(
-            (r) =>
-              (normRecord.child_id && String(r.child_id) === String(normRecord.child_id)) ||
-              cleanStudentName(r.child_name).toLowerCase() === normRecord.child_name.toLowerCase()
-          ) || existingRows[0];
-        if (exact?.id) existingRowId = exact.id;
-      }
+    let targetStudentId = isValidUuid(normRecord.child_id) ? normRecord.child_id : null;
+    if (!targetStudentId && normRecord.child_name) {
+      const { data: sRows } = await supabase
+        .from('students')
+        .select('id, first_name, middle_name, last_name')
+        .limit(50);
+      const wanted = cleanStudentName(normRecord.child_name).toLowerCase();
+      const hit = (sRows || []).find(
+        (s) =>
+          cleanStudentName([s.first_name, s.middle_name, s.last_name].filter(Boolean).join(' ')).toLowerCase() === wanted
+      );
+      if (hit?.id) targetStudentId = hit.id;
     }
 
-    if (existingRowId) {
-      const { data: updated, error: updErr } = await supabase
-        .from('eccd_assessments')
-        .update(dbPayload)
-        .eq('id', existingRowId)
-        .select()
-        .single();
-      if (!updErr && updated) {
-        savedRecord = normalizeEccdAssessmentRecord({ ...normRecord, ...updated, date: updated.assessment_date });
-        savedToDedicatedTable = true;
-      }
+    let assessorId = isValidUuid(normRecord.teacher_id) ? normRecord.teacher_id : null;
+    if (!assessorId) {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user?.id) assessorId = user.id;
     }
 
-    if (!savedToDedicatedTable) {
-      const { data: inserted, error: insErr } = await supabase
+    if (targetStudentId && assessorId) {
+      const { data: enr } = await supabase
+        .from('enrollments')
+        .select('class_id')
+        .eq('student_id', targetStudentId)
+        .eq('status', 'active')
+        .limit(1)
+        .maybeSingle();
+
+      const period = ['BOSY', 'MOSY', 'EOSY'].includes(String(normRecord.assessment_period || '').toUpperCase())
+        ? String(normRecord.assessment_period).toUpperCase()
+        : 'BOSY';
+
+      const domainScoresObj = {
+        cognitive_status: normRecord.cognitive_status || '',
+        physical_status: normRecord.physical_status || '',
+        social_status: normRecord.social_status || '',
+        language_status: normRecord.language_status || '',
+        overall_status: normRecord.overall_status || '',
+      };
+
+      const normalizedPayload = {
+        student_id: targetStudentId,
+        class_id: enr?.class_id || null,
+        assessor_id: assessorId,
+        assessment_period: period,
+        assessed_at: String(normRecord.date || new Date().toISOString()).slice(0, 10),
+        domain_scores: domainScoresObj,
+        interpretation: normRecord.overall_status || null,
+        remarks: [normRecord.observations, normRecord.recommendation].filter(Boolean).join('\n\n') || null,
+        updated_at: new Date().toISOString(),
+      };
+
+      let existingQuery = supabase
         .from('eccd_assessments')
-        .insert(dbPayload)
-        .select()
-        .single();
-      if (!insErr && inserted) {
-        savedRecord = normalizeEccdAssessmentRecord({ ...normRecord, ...inserted, date: inserted.assessment_date });
-        savedToDedicatedTable = true;
-      }
-    }
-  } catch {
-    // Fallback below if `eccd_assessments` table is not yet created in Supabase
-  }
-
-  // 2. Legacy `public.learners` metadata no longer written with ||META: (stored cleanly in `eccd_assessments`)
-
-  // 3. Cross-Device Sync Bridge via `public.materials` (`[ECCD_ASSESSMENT] <child_name>`)
-  try {
-    const syncTitle = `[ECCD_ASSESSMENT] ${normRecord.child_name}`;
-    const payloadJson = JSON.stringify({
-      __eccd_assessment: true,
-      ...savedRecord,
-    });
-
-    const { data: existingMat } = await supabase
-      .from('materials')
-      .select('id, title')
-      .ilike('title', syncTitle)
-      .limit(1);
-
-    if (Array.isArray(existingMat) && existingMat.length > 0 && existingMat[0]?.id) {
-      await supabase
-        .from('materials')
-        .update({
-          title: syncTitle,
-          content_text: payloadJson,
-          status: 'approved',
-        })
-        .eq('id', existingMat[0].id);
-      if (!savedToDedicatedTable) {
-        savedRecord.id = existingMat[0].id;
-      }
-    } else {
-      let catId = null;
-      const { data: cats } = await supabase.from('categories').select('id').limit(1);
-      if (Array.isArray(cats) && cats.length > 0) catId = cats[0].id;
-
-      const { data: insertedMat } = await supabase
-        .from('materials')
-        .insert({
-          category_id: catId,
-          type: 'story',
-          title: syncTitle,
-          age_range: normRecord.level?.includes('2') ? '4-5' : '3-4',
-          content_text: payloadJson,
-          created_by: isValidUuid(normRecord.teacher_id) ? normRecord.teacher_id : null,
-          status: 'approved',
-        })
         .select('id')
-        .single();
+        .eq('student_id', targetStudentId)
+        .eq('assessment_period', period);
+      if (enr?.class_id) existingQuery = existingQuery.eq('class_id', enr.class_id);
+      else existingQuery = existingQuery.is('class_id', null);
 
-      if (insertedMat?.id && !savedToDedicatedTable) {
-        savedRecord.id = insertedMat.id;
+      const { data: existingRow } = await existingQuery.maybeSingle();
+      let savedAssessment = null;
+      if (existingRow?.id) {
+        const { data: updated, error: updErr } = await supabase
+          .from('eccd_assessments')
+          .update(normalizedPayload)
+          .eq('id', existingRow.id)
+          .select('id, assessed_at')
+          .single();
+        if (!updErr && updated) savedAssessment = updated;
+      } else {
+        const { data: inserted, error: insErr } = await supabase
+          .from('eccd_assessments')
+          .insert(normalizedPayload)
+          .select('id, assessed_at')
+          .single();
+        if (!insErr && inserted) savedAssessment = inserted;
+      }
+
+      if (savedAssessment?.id) {
+        savedRecord = normalizeEccdAssessmentRecord({
+          ...normRecord,
+          id: savedAssessment.id,
+          child_id: targetStudentId,
+          date: savedAssessment.assessed_at || normRecord.date,
+        });
+        const domainRows = [
+          { domain_code: 'cognitive', status_label: normRecord.cognitive_status || null },
+          { domain_code: 'physical_status', status_label: normRecord.physical_status || null },
+          { domain_code: 'social_status', status_label: normRecord.social_status || null },
+          { domain_code: 'language_status', status_label: normRecord.language_status || null },
+          { domain_code: 'overall_status', status_label: normRecord.overall_status || null },
+        ]
+          .filter((d) => d.status_label)
+          .map((d) => ({ assessment_id: savedAssessment.id, ...d }));
+
+        if (domainRows.length > 0) {
+          await supabase
+            .from('eccd_domain_scores')
+            .upsert(domainRows, { onConflict: 'assessment_id,domain_code' });
+        }
       }
     }
   } catch {
-    // Ignore fallback error
+    // Offline fallback below retains client copy if offline/transiently unavailable
   }
 
-  // 4. Offline & Realtime Client Cache: ALWAYS store in localStorage so that
-  // regardless of database table readiness or network status, evaluations
-  // immediately persist and reflect on the student dashboard!
+  // 2. Client cache sync (kept lightweight so student/teacher views reflect immediately)
   try {
     if (typeof localStorage !== 'undefined') {
       const localKey = ECCD_ASSESSMENTS_STORAGE_KEY;
@@ -1357,10 +1338,10 @@ async function _fetchEccdAssessmentsUncached({
   const fromLearnersMeta = [];
   const fromMaterialsBridge = [];
 
-  // 1. Query `public.eccd_assessments` (scoped by barangay/teacher when provided)
+  // 1. Primary: Normalized `v_eccd_assessments_compat` view (joins students, domains, teachers, CDCs, barangays)
   try {
     let query = supabase
-      .from('eccd_assessments')
+      .from('v_eccd_assessments_compat')
       .select('*')
       .order('updated_at', { ascending: false });
 
@@ -1374,84 +1355,57 @@ async function _fetchEccdAssessmentsUncached({
 
     if (!error && Array.isArray(data)) {
       data.forEach((row) => {
+        const obsParts = String(row.remarks || '').split('\n\n');
         const norm = normalizeEccdAssessmentRecord({
           ...row,
-          date: row.assessment_date || row.date,
+          date: row.assessment_date || row.assessed_at,
+          observations: row.observations || obsParts[0] || '',
+          recommendation: row.recommendation || obsParts.slice(1).join('\n\n') || '',
         });
         if (norm) fromDedicatedTable.push(norm);
       });
     }
   } catch {
-    // Table may not exist yet
+    // Compatibility view not deployed yet; fallback below handles legacy rows
   }
 
-  // 2. Query `public.learners` for embedded `eccd_assessment` metadata (scoped by barangay when provided)
-  try {
-    let lQuery = supabase
-      .from('learners')
-      .select('*')
-      .order('created_at', { ascending: false });
+  // 2. Fallback read from legacy `materials` `[ECCD_ASSESSMENT]%` only if `v_eccd_assessments_compat` unavailable/empty
+  if (fromDedicatedTable.length === 0) {
+    try {
+      let mQuery = supabase
+        .from('materials')
+        .select('id, title, content_text, created_by, created_at')
+        .ilike('title', '[ECCD_ASSESSMENT]%')
+        .order('created_at', { ascending: false });
 
-    if (barangay && barangay.trim()) {
-      lQuery = lQuery.ilike('barangay', barangay.trim());
-    }
+      if (teacherId && isValidUuid(teacherId) && !barangay) {
+        mQuery = mQuery.eq('created_by', teacherId);
+      }
 
-    const { data: learnerRows, error: lErr } = await lQuery;
+      const { data: matRows, error: matErr } = await mQuery;
 
-    if (!lErr && Array.isArray(learnerRows)) {
-      learnerRows.forEach((row) => {
-        const unpacked = unpackLearnerRow(row);
-        if (unpacked?.eccd_assessment) {
-          const norm = normalizeEccdAssessmentRecord({
-            ...unpacked.eccd_assessment,
-            child_id: unpacked.eccd_assessment.child_id || unpacked.id,
-            child_name: unpacked.eccd_assessment.child_name || unpacked.full_name,
-            barangay: unpacked.eccd_assessment.barangay || unpacked.barangay,
-            cdc_name: unpacked.eccd_assessment.cdc_name || unpacked.cdc_name,
-          });
-          if (norm) fromLearnersMeta.push(norm);
-        }
-      });
-    }
-  } catch {
-    // Ignore
-  }
-
-  // 3. Query `public.materials` `[ECCD_ASSESSMENT]%` bridge
-  try {
-    let mQuery = supabase
-      .from('materials')
-      .select('id, title, content_text, created_by, created_at')
-      .ilike('title', '[ECCD_ASSESSMENT]%')
-      .order('created_at', { ascending: false });
-
-    if (teacherId && isValidUuid(teacherId) && !barangay) {
-      mQuery = mQuery.eq('created_by', teacherId);
-    }
-
-    const { data: matRows, error: matErr } = await mQuery;
-
-    if (!matErr && Array.isArray(matRows)) {
-      matRows.forEach((m) => {
-        if (!m.content_text || !m.content_text.trim().startsWith('{')) return;
-        try {
-          const parsed = JSON.parse(m.content_text);
-          if (parsed && (parsed.__eccd_assessment || parsed.child_name)) {
-            const norm = normalizeEccdAssessmentRecord({
-              ...parsed,
-              id: parsed.id || m.id,
-              teacher_id: parsed.teacher_id || m.created_by || null,
-              updated_at: parsed.updated_at || m.created_at,
-            });
-            if (norm) fromMaterialsBridge.push(norm);
+      if (!matErr && Array.isArray(matRows)) {
+        matRows.forEach((m) => {
+          if (!m.content_text || !m.content_text.trim().startsWith('{')) return;
+          try {
+            const parsed = JSON.parse(m.content_text);
+            if (parsed && (parsed.__eccd_assessment || parsed.child_name)) {
+              const norm = normalizeEccdAssessmentRecord({
+                ...parsed,
+                id: parsed.id || m.id,
+                teacher_id: parsed.teacher_id || m.created_by || null,
+                updated_at: parsed.updated_at || m.created_at,
+              });
+              if (norm) fromMaterialsBridge.push(norm);
+            }
+          } catch {
+            // ignore malformed JSON
           }
-        } catch {
-          // ignore malformed JSON
-        }
-      });
+        });
+      }
+    } catch {
+      // Ignore
     }
-  } catch {
-    // Ignore
   }
 
   const remoteMerged = deduplicateEccdAssessments([

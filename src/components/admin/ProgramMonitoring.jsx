@@ -118,7 +118,7 @@ export default function ProgramMonitoring({
       const finalUrl = syncedUrl || idbKey;
 
       if (mod.id && !String(mod.id).startsWith('mod-') && syncedUrl) {
-        await supabase.from('materials').update({ content_url: syncedUrl }).eq('id', mod.id);
+        await supabase.from('materials').update({ file_url: syncedUrl, content_url: syncedUrl }).eq('id', mod.id);
       }
 
       setModules((prev) => {
@@ -162,7 +162,7 @@ export default function ProgramMonitoring({
         async () => {
           const { data: rows, error } = await supabase
             .from('materials')
-            .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at')
+            .select('id, title, type, age_range, status, file_url, content_url, description, metadata, content_text, created_by, created_at')
             .not('title', 'like', '[MSWD_ASSIGNMENT]%')
             .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
             .not('title', 'like', '[ECCD_ASSESSMENT]%')
@@ -170,7 +170,10 @@ export default function ProgramMonitoring({
             .not('title', 'like', '[MEDIA_CHUNK]%')
             .order('created_at', { ascending: false });
           if (error) throw error;
-          return rows || [];
+          return (rows || []).map((r) => ({
+            ...r,
+            content_url: r.file_url || r.content_url || null,
+          }));
         },
         { ttlMs: 45_000, force }
       );

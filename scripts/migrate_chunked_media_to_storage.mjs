@@ -72,10 +72,11 @@ for (const [key, chunkRows] of groups.entries()) {
     ? combinedText.split(';base64,').slice(1).join(';base64,')
     : combinedText;
 
+  const sbUrl = `sbchunk://${key}`;
   const { data: linkedMats } = await supabase
     .from('materials')
-    .select('id, title, content_url')
-    .eq('content_url', `sbchunk://${key}`);
+    .select('id, title, content_url, file_url')
+    .or(`content_url.eq.${sbUrl},file_url.eq.${sbUrl}`);
 
   if (!APPLY) {
     console.log(
@@ -88,9 +89,10 @@ for (const [key, chunkRows] of groups.entries()) {
     console.log(`[SKIP-ORPHAN] ${key} has no referencing sbchunk:// material row.`);
   } else {
     const buffer = Buffer.from(base64Payload, 'base64');
+    const mime = guessMime(key);
     const { error: upErr } = await supabase.storage
       .from('teacher-materials')
-      .upload(objectPath, buffer, { contentType: guessMime(key), upsert: true });
+      .upload(objectPath, buffer, { contentType: mime, upsert: true });
 
     if (upErr) {
       console.error(`[ERROR] upload ${key}: ${upErr.message}`);
@@ -100,7 +102,12 @@ for (const [key, chunkRows] of groups.entries()) {
     for (const mat of linkedMats) {
       const { error: updErr } = await supabase
         .from('materials')
-        .update({ content_url: storageRef })
+        .update({
+          content_url: storageRef,
+          file_url: storageRef,
+          mime_type: mime,
+          file_size_bytes: buffer.length,
+        })
         .eq('id', mat.id);
       if (updErr) {
         console.error(`[ERROR] update material ${mat.id}: ${updErr.message}`);

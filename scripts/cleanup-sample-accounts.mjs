@@ -89,10 +89,10 @@ for (const c of candidates) {
   if (c.role === 'teacher') {
     const { data: tRow } = await supabase
       .from('teachers')
-      .select('cdc_id, cdcs(name)')
+      .select('cdc_id, child_development_centers(name)')
       .eq('id', c.id)
       .maybeSingle();
-    cdcName = tRow?.cdcs?.name || '-';
+    cdcName = tRow?.child_development_centers?.name || '-';
     const { count: clsCount } = await supabase
       .from('classes')
       .select('id', { count: 'exact', head: true })
@@ -101,10 +101,18 @@ for (const c of candidates) {
   } else if (c.role === 'student') {
     const { data: spRows } = await supabase
       .from('student_parents')
-      .select('student_id, students(id, full_name)')
+      .select('student_id, students(id, first_name, middle_name, last_name)')
       .eq('parent_id', c.id);
     const sIds = (spRows || []).map((r) => r.student_id).filter(Boolean);
-    linkedChildren = (spRows || []).map((r) => r.students?.full_name).filter(Boolean);
+    linkedChildren = (spRows || [])
+      .map((r) =>
+        r.students
+          ? [r.students.first_name, r.students.middle_name, r.students.last_name]
+              .filter(Boolean)
+              .join(' ')
+          : ''
+      )
+      .filter(Boolean);
     if (sIds.length > 0) {
       const { count: eCount } = await supabase
         .from('enrollments')
@@ -205,7 +213,7 @@ try {
       await supabase.from('parents').delete().eq('id', target.id);
     }
     await supabase.from('notifications').delete().eq('user_id', target.id);
-    await supabase.from('consents').delete().eq('user_id', target.id);
+    await supabase.from('consents').delete().eq('parent_id', target.id);
     await supabase.from('profiles').delete().eq('id', target.id);
     await supabase.auth.admin.deleteUser(target.id);
     console.log(`  Done: ${target.id}`);

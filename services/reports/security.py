@@ -55,9 +55,7 @@ def verify_supabase_jwt(authorization: str | None = Header(default=None)) -> dic
 
     app_meta = payload.get("app_metadata") or {}
     role = str(app_meta.get("role") or "").lower().strip()
-    if app_meta.get("is_superadmin") is True:
-        role = "superadmin"
-    if role not in ("superadmin", "admin", "teacher"):
+    if role not in ("admin", "teacher"):
         raise HTTPException(status_code=403, detail="Only MSWDO admins and teachers may generate official reports.")
 
     return {"user_id": payload.get("sub"), "role": role, "token": token}
@@ -96,7 +94,10 @@ async def log_report_export(user_token: str, report_key: str, filters: dict) -> 
             await client.post(
                 f"{supabase_url}/rest/v1/rpc/log_event",
                 headers=headers,
-                json={"p_action": "report_export_docx", "p_target_type": report_key, "p_metadata": filters},
+                json={
+                    "p_event_type": "report_export_docx",
+                    "p_metadata": {"report_key": report_key, **(filters or {})},
+                },
             )
     except Exception:
         pass

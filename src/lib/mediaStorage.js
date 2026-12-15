@@ -1,15 +1,12 @@
 import { supabase } from './supabaseClient.js';
 
-export const FILE_SIZE_LIMITS = {
+const FILE_SIZE_LIMITS = {
   image: 10 * 1024 * 1024,    // 10 MB
   document: 25 * 1024 * 1024, // 25 MB
   video: 25 * 1024 * 1024,    // 25 MB
   audio: 25 * 1024 * 1024,    // 25 MB
   default: 25 * 1024 * 1024,  // 25 MB
 };
-
-export const ACCEPTED_FILE_TYPES_STRING =
-  'image/*,application/pdf,.doc,.docx,.ppt,.pptx,audio/*,video/mp4,video/webm,video/quicktime';
 
 export function formatFileSize(bytes) {
   const num = Number(bytes || 0);

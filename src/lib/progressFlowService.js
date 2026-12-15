@@ -2,7 +2,7 @@ import { supabase } from './supabaseClient.js';
 import { uploadMediaToStorage, resolveViewableMediaUrl, validateActivityFile } from './mediaStorage.js';
 import { queryClient, QUERY_KEYS } from './queryClient.js';
 
-export function invalidateSubmissionQueries() {
+function invalidateSubmissionQueries() {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.submissions }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.teacherSummary }),

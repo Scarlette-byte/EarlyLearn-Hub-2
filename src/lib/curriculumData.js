@@ -600,7 +600,8 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
           .from('profiles')
           .update({
             full_name: cleanName,
-            barangay: effectiveBarangay,
+            phone_number: cleanContact || null,
+            updated_at: new Date().toISOString(),
           })
           .eq('id', syncRecord.auth_id);
       } catch {
@@ -608,14 +609,31 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
       }
     }
 
-    // 3. Update Supabase `teachers` table with valid normalized columns + ensure active class
+    // 3. Update Supabase `teachers` table with normalized columns + ensure active class
     if (syncRecord.auth_id) {
       try {
+        let resolvedBarangayId = null;
+        if (effectiveBarangay) {
+          const { data: bRow } = await supabaseClient
+            .from('barangays')
+            .select('id')
+            .ilike('name', effectiveBarangay)
+            .maybeSingle();
+          resolvedBarangayId = bRow?.id || null;
+        }
         const teacherUpdate = {
+          full_name: cleanName,
+          contact_number: cleanContact || null,
           updated_at: new Date().toISOString(),
         };
         if (resolvedCdcUuid) {
           teacherUpdate.cdc_id = resolvedCdcUuid;
+        }
+        if (resolvedBarangayId) {
+          teacherUpdate.barangay_id = resolvedBarangayId;
+        }
+        if (effectiveBarangay) {
+          teacherUpdate.barangay = effectiveBarangay;
         }
         if (profileInput.registration_code) {
           teacherUpdate.registration_code = String(profileInput.registration_code).trim().toUpperCase();
@@ -645,79 +663,6 @@ export async function saveTeacherProfileSyncToSupabase(supabaseClient, profileIn
       } catch {
         // ignore
       }
-    }
-
-    // 4. Update `official_teacher_name` on the matched `cdcs` row if we have a UUID
-    if (resolvedCdcUuid && cleanName) {
-      try {
-        await supabaseClient
-          .from('child_development_centers')
-          .update({ official_teacher_name: cleanName })
-          .eq('id', resolvedCdcUuid);
-      } catch {
-        // ignore
-      }
-    }
-
-    // 5. Upsert `[TEACHER_PROFILE_SYNC]` record in `public.materials` for guaranteed cross-device MSWD sync
-    try {
-      const syncKey = baselineId || syncRecord.auth_id || normalizeTeacherName(cleanName);
-      const syncTitle = `[TEACHER_PROFILE_SYNC] ${syncKey}`;
-
-      const { data: existingRows } = await supabaseClient
-        .from('materials')
-        .select('id, title, content_text')
-        .ilike('title', '[TEACHER_PROFILE_SYNC]%');
-
-      let matchingMatId = null;
-      if (Array.isArray(existingRows)) {
-        for (const r of existingRows) {
-          if (r.title === syncTitle) {
-            matchingMatId = r.id;
-            break;
-          }
-          try {
-            const p = JSON.parse(r.content_text || '{}');
-            if (
-              p?.__teacher_profile_sync &&
-              ((baselineId && p.baseline_id === baselineId) ||
-                (syncRecord.auth_id && p.auth_id === syncRecord.auth_id) ||
-                (normalizeTeacherName(p.full_name) &&
-                  normalizeTeacherName(p.full_name) === normalizeTeacherName(cleanName)))
-            ) {
-              matchingMatId = r.id;
-              break;
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
-
-      if (matchingMatId) {
-        await supabaseClient
-          .from('materials')
-          .update({
-            title: syncTitle,
-            content_text: JSON.stringify(syncRecord),
-            status: 'approved',
-          })
-          .eq('id', matchingMatId);
-      } else {
-        let catId = null;
-        const { data: cats } = await supabaseClient.from('categories').select('id').limit(1);
-        catId = cats?.[0]?.id || null;
-        await supabaseClient.from('materials').insert({
-          category_id: catId,
-          type: 'story',
-          title: syncTitle,
-          age_range: '3-5',
-          status: 'approved',
-          content_text: JSON.stringify(syncRecord),
-        });
-      }
-    } catch {
-      // ignore
     }
   }
 
@@ -848,11 +793,16 @@ async function _fetchSyncedTeachersListUncached(supabaseClient) {
   };
 
   if (supabaseClient) {
-    // 1. Load from Supabase `teachers` table
+    // 1. Load from Supabase `teachers` + joined `child_development_centers` & `barangays`
     try {
       const { data: teachersData } = await supabaseClient
         .from('teachers')
-        .select('id, full_name, barangay, contact_number, email, cdc_id, child_development_centers(id, name, barangay)')
+        .select(
+          'id, full_name, barangay, contact_number, email, cdc_id, barangay_id, ' +
+          'profiles:profiles!teachers_id_fkey(full_name, phone_number), ' +
+          'child_development_centers(id, name, barangay, barangays(name)), ' +
+          'barangays(name)'
+        )
         .order('full_name');
       if (Array.isArray(teachersData)) {
         teachersData.forEach((t) => {
@@ -870,6 +820,9 @@ async function _fetchSyncedTeachersListUncached(supabaseClient) {
           }
           applyUpdateToRoster({
             ...t,
+            full_name: t.profiles?.full_name || t.full_name,
+            contact_number: t.profiles?.phone_number || t.contact_number,
+            barangay: t.barangays?.name || t.child_development_centers?.barangays?.name || t.barangay,
             cdc_name: t.child_development_centers?.name || t.cdc_name || null,
           });
         });
@@ -878,11 +831,11 @@ async function _fetchSyncedTeachersListUncached(supabaseClient) {
       // ignore
     }
 
-    // 2. Load from Supabase `profiles` table
+    // 2. Overlay Supabase `profiles` (role = teacher)
     try {
       const { data: profilesData } = await supabaseClient
         .from('profiles')
-        .select('*')
+        .select('id, full_name, email, phone_number, role')
         .eq('role', 'teacher')
         .order('full_name');
       if (Array.isArray(profilesData)) {
@@ -890,30 +843,10 @@ async function _fetchSyncedTeachersListUncached(supabaseClient) {
           if (isDummyTeacherAccount(prof)) {
             return;
           }
-          applyUpdateToRoster(prof);
-        });
-      }
-    } catch {
-      // ignore
-    }
-
-    // 3. Load `[TEACHER_PROFILE_SYNC]` records from Supabase `materials`
-    try {
-      const { data: syncMats } = await supabaseClient
-        .from('materials')
-        .select('id, title, content_text, created_at')
-        .ilike('title', '[TEACHER_PROFILE_SYNC]%')
-        .order('created_at', { ascending: true });
-      if (Array.isArray(syncMats)) {
-        syncMats.forEach((row) => {
-          try {
-            const parsed = JSON.parse(row.content_text || '{}');
-            if (parsed && parsed.__teacher_profile_sync && !isDummyTeacherAccount(parsed)) {
-              applyUpdateToRoster(parsed);
-            }
-          } catch {
-            // ignore
-          }
+          applyUpdateToRoster({
+            ...prof,
+            contact_number: prof.phone_number || null,
+          });
         });
       }
     } catch {

@@ -1,27 +1,28 @@
 # EarlyLearn Hub — Report Templates & Export Audit
 
-**Date:** 2026-11-27  
-**Templates Folder:** `templates/reports/`  
-**Registry:** `src/lib/reportRegistry.js`
+**Updated:** 2026-12-15  
+**Templates Folder:** `templates/reports/` (and `public/templates/reports/` fallback for client downloads when `VITE_REPORT_SERVICE_URL` is unset)  
+**Registry:** `src/lib/reportRegistry.js`  
+**Docx/PDF Service:** `services/reports/main.py` + `services/reports/generator.py`
 
 ---
 
-## 1. Template Inventory & Registry Mapping
+## 1. Template Inventory, Generator Endpoints & Normalized DB Sources
 
-| Template File | What It Is | Closest Report(s) in `REPORT_REGISTRY` | Fields Needed & DB Source | Fields System Lacks |
-| --- | --- | --- | --- | --- |
-| `templates/reports/CHILD-DEVELOPMENT-CENTER-MONITORING-REPORT.docx` | MSWDO Child Development Center (CDC) Monitoring Report (`.docx`, 558 KB) | `class_enrollment`, `teachers_list` | CDC name (`cdcs.name`), Barangay (`cdcs.barangay`), CDW/Teacher (`teachers.full_name`), Enrollees (`students` / `enrollments`) | Physical facility checklist, feeding/session attendance counts, monitoring officer remarks |
-| `templates/reports/COMMUNITY-MAPPING-2.0.docx` | Community Mapping 2.0 Household / Child Survey (`.docx`, 188 KB) | `class_enrollment` (closest) | Child name (`students.full_name`), DOB/Age (`students.birth_date`), Parent/Guardian (`parents.full_name`), Barangay (`cdcs.barangay`) | Household income, 4Ps/indigent flags, out-of-school youth indicators, disability/special-needs survey fields |
-| `templates/reports/UPON-ENTRY-Nutritional-Status.docx` | Upon-Entry Nutritional Status Assessment Sheet (`.docx`, 172 KB) | `student_development` (closest) | Learner name (`students.full_name`), Sex/DOB (`students.sex`, `students.birth_date`), CDC/Barangay (`cdcs.name`, `cdcs.barangay`) | Weight (kg), Height (cm), Weight-for-Age / Height-for-Age / BMI-for-Age status, deworming/vitamin A dates |
-
----
-
-## 2. Recommended Generation Method (100% Fidelity)
-- **Method:** Fill the `.docx` templates directly using `pizzip` + `docxtemplater` (preserving all original Word tables, borders, logos, fonts, and signature blocks), then convert `.docx` → `.pdf` via a Supabase Edge Function (or LibreOffice headless service) on demand.
-- **Security & Privacy:** Generate on demand only, enforce role/CDC scoping via RLS + Edge Function JWT verification, never cache/store generated PDFs in public buckets, and log every export via `log_event`.
+| Template File | Service Endpoint & Builder | Normalized DB Sources (`049`–`054`) | Output Columns / Paragraph Fields |
+|---|---|---|---|
+| `templates/reports/CHILD-DEVELOPMENT-CENTER-MONITORING-REPORT.docx` | `/reports/cdc-monitoring` → `generate_cdc_monitoring_docx()` | `child_development_centers`, `barangays` (via `barangay_id`), `teachers` + `profiles` (live CDW/teacher lookup with snapshot fallback on `cdc_monitoring_reports`), `enrollments` (`status = 'active'`) | `t0` cells (`cdc_name`, `barangay`, `teacher_name`, `monitoring_date` / `enrolled_summary`), paragraphs (`observations`, `areas_for_improvement`, `recommendations`) |
+| `templates/reports/UPON-ENTRY-Nutritional-Status.docx` | `/reports/nutritional-status` → `generate_nutritional_status_docx()` | `students`, `enrollments`, `classes`, `child_development_centers`, `barangays` | 18-column row table (`cols 0..17`): index, `full_name`, `sex`, `birthdate`, `household_id`, `disability_flag`, `ip_flag`, `solo_parent_flag`, `dewormed_date`, `vit_a_date`, `measurement_date`, `weight_kg`, `height_cm`, `age_months`, `age_years`, `weight_for_age`, `height_for_age`, `weight_for_height` |
+| `templates/reports/COMMUNITY-MAPPING-2.0.docx` | `/reports/community-mapping` → `generate_community_mapping_docx()` | `students`, `student_parents`, `parents`, `profiles`, `child_development_centers`, `barangays` | Paragraph colon-label injection (single-field Form 1 and multi-field Forms 2–4): `Child’s Name:`/`Child's Name:`, `Age:`, `Birth date:`, `Sex:`, `Address:`, `Contact Number:`, `Parent/Guardian:`, `Guardian:`, `Occupation:`, `Relationship to the Child:` |
 
 ---
 
-## 3. Existing Export / Print Audit
-- **CSV Export (`src/lib/reportRegistry.js`):** **Working** — role-scoped (`allowedRoles`), UTF-8 BOM-safe, escapes commas/quotes, and logs exports.
-- **ECCD Report Sheet (`src/components/teacher/TeacherReportSheet.jsx`):** **Working** — uses `@media print` with `.no-print` hiding dashboard chrome.
+## 2. Generation Method & Security Controls
+- **Method:** `python-docx` (`docx.Document` + XML row deep-copy and run-preserving cell/paragraph replacement in `services/reports/generator.py`; unused `docxtpl` removed from `services/reports/requirements.txt`), with optional LibreOffice headless conversion (`convert_docx_to_pdf_if_available`).
+- **Security & Privacy:** `services/reports/security.py` verifies Supabase JWTs, checks role/CDC scope (`admin`, or `teacher` scoped to their CDC/class), forbids public caching, and logs exports via the canonical Postgres `log_event(p_action, p_entity_type, p_entity_id, p_meta)` RPC (`_meta` renamed to `p_meta` and `"report_download"`/`"report"` args aligned with Postgres signature).
+
+---
+
+## 3. Existing Export / Print Support
+- **CSV Export (`src/lib/reportRegistry.js`):** Role-scoped (`allowedRoles`), UTF-8 BOM-safe, escapes commas/quotes, logs exports via `log_event`.
+- **ECCD Report Sheet (`src/components/teacher/TeacherReportSheet.jsx`):** Print stylesheet (`@media print` + `.no-print`), backed by `v_eccd_assessments_compat` / normalized `eccd_assessments` + `eccd_domain_scores`.

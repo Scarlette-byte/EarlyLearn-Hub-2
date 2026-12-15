@@ -27,6 +27,9 @@ import {
   validateCurriculumGuideFile,
   saveCurriculumGuideAssignments,
   removeCurriculumGuideAssignment,
+  fetchMswdTopicAssignments,
+  createMswdTopicAssignments,
+  deleteMswdTopicAssignment,
 } from '../../lib/curriculumService.js';
 import CurriculumTopicsSkillsModal from './CurriculumTopicsSkillsModal.jsx';
 import {
@@ -137,52 +140,30 @@ export default function CurriculumGuides({
 
     async function fetchSupabaseAssignments() {
       try {
-        const { data, error } = await supabase
-          .from('materials')
-          .select('id, title, content_text, created_at')
-          .ilike('title', '[MSWD_ASSIGNMENT]%')
-          .order('created_at', { ascending: false });
-
-        if (!error && Array.isArray(data) && data.length > 0) {
-          const sbAssigns = [];
-          data.forEach((row) => {
-            if (row.content_text && row.content_text.trim().startsWith('{')) {
-              try {
-                const parsed = JSON.parse(row.content_text);
-                if (parsed && parsed.__mswd_assignment && parsed.assignment) {
-                  const asg = parsed.assignment;
-                  if (asg.is_deleted || isDummyTeacherAccount(asg.teacherName)) {
-                    return;
-                  }
-                  sbAssigns.push({
-                    ...asg,
-                    sb_row_id: row.id,
-                  });
-                }
-              } catch {}
+        const sbAssigns = await fetchMswdTopicAssignments();
+        const filtered = (sbAssigns || []).filter(
+          (asg) => !asg.is_deleted && !isDummyTeacherAccount(asg.teacherName)
+        );
+        if (filtered.length > 0) {
+          const localClean = getCleanCurriculumAssignments();
+          const seen = new Set();
+          const merged = [];
+          [...filtered, ...localClean].forEach((a) => {
+            if (
+              a &&
+              a.id &&
+              !a.is_deleted &&
+              !isDummyTeacherAccount(a.teacherName) &&
+              !seen.has(a.id)
+            ) {
+              seen.add(a.id);
+              merged.push(a);
             }
           });
-          if (sbAssigns.length > 0) {
-            const localClean = getCleanCurriculumAssignments();
-            const seen = new Set();
-            const merged = [];
-            [...sbAssigns, ...localClean].forEach((a) => {
-              if (
-                a &&
-                a.id &&
-                !a.is_deleted &&
-                !isDummyTeacherAccount(a.teacherName) &&
-                !seen.has(a.id)
-              ) {
-                seen.add(a.id);
-                merged.push(a);
-              }
-            });
-            setAssignments(merged);
-            try {
-              localStorage.setItem('earlylearn_curriculum_assignments', JSON.stringify(merged));
-            } catch {}
-          }
+          setAssignments(merged);
+          try {
+            localStorage.setItem('earlylearn_curriculum_assignments', JSON.stringify(merged));
+          } catch {}
         }
       } catch {
         // ignore
@@ -506,31 +487,11 @@ export default function CurriculumGuides({
       // Ignored
     }
 
-    // Sync newly assigned topics to Supabase so teachers on other devices see them immediately
+    // Sync newly assigned topics to normalized `mswd_topic_assignments`
     (async () => {
       try {
-        let catId = null;
-        try {
-          const { data: cats } = await supabase.from('categories').select('id').limit(1);
-          catId = cats?.[0]?.id || null;
-        } catch { }
-
         const { data: { user } } = await supabase.auth.getUser();
-        const rowsToInsert = createdOnly.map((asg) => ({
-          category_id: catId,
-          title: `[MSWD_ASSIGNMENT] ${asg.id}`,
-          type: 'text',
-          age_range: asg.level === 'Pre-K1' ? '3-4' : '4-5',
-          status: 'approved',
-          created_by: user?.id || null,
-          content_text: JSON.stringify({
-            __mswd_assignment: true,
-            assignment: asg,
-          }),
-        }));
-        if (rowsToInsert.length > 0) {
-          await supabase.from('materials').insert(rowsToInsert);
-        }
+        await createMswdTopicAssignments(createdOnly, user?.id || null);
       } catch {}
     })();
 
@@ -558,11 +519,7 @@ export default function CurriculumGuides({
       // Ignored
     }
     try {
-      if (target?.sb_row_id) {
-        await supabase.from('materials').delete().eq('id', target.sb_row_id);
-      } else {
-        await supabase.from('materials').delete().eq('title', `[MSWD_ASSIGNMENT] ${id}`);
-      }
+      await deleteMswdTopicAssignment(target || id);
     } catch {}
   };
 
