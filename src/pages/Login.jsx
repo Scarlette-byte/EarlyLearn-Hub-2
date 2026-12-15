@@ -23,6 +23,7 @@ import Icon from '../components/Icons.jsx';
 import Loader from '../components/ui/Loader.jsx';
 import GoogleAuthButton from '../components/GoogleAuthButton.jsx';
 import AppIdentityFooter from '../components/AppIdentityFooter.jsx';
+import { safeLogEvent, safeLogAuthAttempt } from '../lib/auditService.js';
 
 async function checkMustChangePassword(user, effectiveRole) {
   if (!user) return false;
@@ -263,6 +264,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
       lastError = error;
       const errMsg = String(error?.message || '').toLowerCase();
       if (error?.status === 429 || errMsg.includes('rate limit') || errMsg.includes('too many')) {
+        safeLogAuthAttempt({ eventType: 'login_rate_limited', identifier, route: '/login' });
         return {
           status: 'error',
           message: 'Too many sign-in attempts. Please wait a few minutes and try again.',
@@ -273,11 +275,13 @@ export default function Login({ embedded = false, isFlipping = false }) {
     if (!authSuccessData) {
       const rawErr = String(lastError?.message || '').toLowerCase();
       if (rawErr.includes('email not confirmed')) {
+        safeLogAuthAttempt({ eventType: 'login_unconfirmed', identifier, route: '/login' });
         return {
           status: 'error',
           message: 'Please confirm your email address first before signing in.',
         };
       }
+      safeLogAuthAttempt({ eventType: 'login_failed', identifier, route: '/login' });
       return {
         status: 'error',
         message: 'Incorrect email, mobile number or password.',
@@ -386,6 +390,7 @@ export default function Login({ embedded = false, isFlipping = false }) {
     setLoading(false);
 
     if (outcome.status === 'ok') {
+      safeLogEvent('login_success', { table_name: 'auth.users', role: outcome.effectiveRole });
       navigate(resolveDestination(outcome.effectiveRole), { replace: true });
       return;
     }
@@ -1073,6 +1078,11 @@ export default function Login({ embedded = false, isFlipping = false }) {
                                   setResetEmailMsg('');
                                   await supabase.auth.resetPasswordForEmail(clean, {
                                     redirectTo: `${window.location.origin}/login`,
+                                  });
+                                  safeLogAuthAttempt({
+                                    eventType: 'password_reset_requested',
+                                    identifier: clean,
+                                    route: '/login',
                                   });
                                   setSendingReset(false);
                                   setResetEmailMsg('If an account with that email exists, a reset link has been sent.');
