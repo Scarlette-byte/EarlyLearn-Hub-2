@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient.js';
 import { getEffectiveRole, getRoleDashboardPath } from '../lib/roles.js';
 import { LoaderOverlay } from '../components/ui/Loader.jsx';
+import { safeLogEvent } from '../lib/auditService.js';
 
 function friendlyProviderError(rawError, rawDesc) {
   const code = String(rawError || '').toLowerCase();
@@ -60,6 +61,7 @@ export default function AuthCallback() {
           return;
         }
 
+        safeLogEvent('google_oauth_login_success', { table_name: 'auth.users', role: effectiveRole });
         navigate(getRoleDashboardPath(effectiveRole), { replace: true });
       } catch (err) {
         window.history.replaceState({}, '', '/auth/callback');
