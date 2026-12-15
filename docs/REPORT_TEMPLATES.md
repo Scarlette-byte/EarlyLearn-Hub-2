@@ -19,7 +19,8 @@
 
 ## 2. Generation Method & Security Controls
 - **Method:** `python-docx` (`docx.Document` + XML row deep-copy and run-preserving cell/paragraph replacement in `services/reports/generator.py`; unused `docxtpl` removed from `services/reports/requirements.txt`), with optional LibreOffice headless conversion (`convert_docx_to_pdf_if_available`).
-- **Security & Privacy:** `services/reports/security.py` verifies Supabase JWTs, checks role/CDC scope (`admin`, or `teacher` scoped to their CDC/class), forbids public caching, and logs exports via the canonical Postgres `log_event(p_action, p_entity_type, p_entity_id, p_meta)` RPC (`_meta` renamed to `p_meta` and `"report_download"`/`"report"` args aligned with Postgres signature).
+- **Security & Privacy:** `services/reports/security.py` verifies Supabase JWTs, checks role/CDC scope (`admin`, or `teacher` scoped to their CDC/class), reads `get_report_signatories()` and `get_report_overview_counts()` under the caller's own JWT, forbids public caching, and logs exports via `public.log_event(p_event_type, p_metadata, p_context)` (`"report_export_docx"` + `"mode": "overview" | "detailed"`).
+- **Overview (Counts Only) & Signatories:** Choosing `Overview (counts only)` executes `get_report_overview_counts()` in PostgreSQL so no per-child rows or PII reach the report service or browser export. `"Noted by"` reads dynamically from `public.app_settings` (`report_noted_by_name`).
 
 ---
 
