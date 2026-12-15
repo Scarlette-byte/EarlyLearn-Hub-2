@@ -75,7 +75,7 @@ Derived directly from `supabase/migrations/005`, `014`, `016`, `018`, `020`, `02
 | **`eccd_assessments`** | None | Read own child's assessments | Create/update for own class learners | Municipal read/monitoring |
 | **`admin_invites` & `admin-account-action`** | Accept invite with one-time code only | **Denied (403 / 0 rows)** | **Denied (403 / 0 rows)** | Full lifecycle (no self-target or last-admin lock) |
 | **`generated_reports` & Python Service** | None | **Denied (403)** | Read/Insert **own** generated reports; download class reports | Read/Insert **all** reports + municipal exports |
-| **`audit.logs`, `email_outbox`, `registration_code_attempts`** | None | **Denied (0 rows)** | **Denied (0 rows)** | Read-only inspection (`audit.logs` append-only) |
+| **`audit.logs`, `app_settings`, `email_outbox`, `registration_code_attempts`** | None (`log-auth-attempt` rate-limited Edge Function for failed login) | **Denied (0 rows)** (`app_settings` table Admin only; `get_report_signatories` narrow read) | **Denied (0 rows)** (`app_settings` table Admin only; `get_report_signatories` narrow read) | Read-only `/admin/audit-logs` & CSV export (`audit.logs` append-only); Admin CRUD on `app_settings` |
 
 > **Table 3.1:** Authoritative Role-Permission Matrix Verified Against Database RLS and Edge Functions.
 
@@ -99,7 +99,7 @@ Derived directly from `supabase/migrations/005`, `014`, `016`, `018`, `020`, `02
 | Phase | Action Steps | Owner | Status |
 |---|---|---|---|
 | **1. Detect & Contain** | Suspect leaked key (`BREVO_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), unauthorized admin change, or spam spike? **Immediately disable outbound email** (`npx supabase secrets set EMAIL_NOTIFICATIONS_ENABLED=false`), suspend suspect account via **Manage Users** (or ban in Supabase Auth), and capture browser/Edge logs. | MSWDO Admin / IT | **`[IMPLEMENTED]` kill switch / `[PROPOSED]` playbook** |
-| **2. Investigate** | Query `audit.logs` (`ORDER BY created_at DESC`), `registration_code_attempts`, and `email_outbox` for anomalous spikes; check Supabase **Auth Logs** and **Postgres Logs**. | IT SysAdmin | **`[DOCUMENTED, NOT TESTED]`** |
+| **2. Investigate** | Open **`/admin/audit-logs`** (or query `audit.logs` `ORDER BY occurred_at DESC`), `registration_code_attempts`, and `email_outbox` for anomalous spikes; check Supabase **Auth Logs** and **Postgres Logs**. | IT SysAdmin | **`[IMPLEMENTED]`** |
 | **3. Eradicate & Rotate** | Rotate compromised API keys (`BREVO_API_KEY`, `EMAIL_SIGNING_SECRET`, `EMAIL_WEBHOOK_SECRET`, or Supabase `JWT Secret` / `service_role` in Project Settings) and revoke affected sessions (`auth.admin.signOut(..., 'global')`). | IT SysAdmin | **`[DOCUMENTED, NOT TESTED]`** |
 | **4. Recover & Notify** | Verify system integrity with Section 2.9 smoke tests; if personal/child data was breached, follow NPC Circular 16-03 (**72-hour notification** assessment to NPC and affected guardians via MSWDO). | MSWDO Head / IT | **`[PROPOSED]`** |
 
