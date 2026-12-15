@@ -155,7 +155,7 @@ docker run --rm -p 8001:8001 --env-file services/reports/.env earlylearn-reports
 | `announcements`, `notifications`, `notifications_archive` | Class/CDC/student announcements & user bell alerts | `author_id`, `target_type`, `target_student_id`, `user_id`, `read_at` | Own `notifications` rows only; scoped parent announcement read |
 | `user_notification_settings` & `email_outbox` | Verified opt-in emails & outbound digest queue | `notification_email`, `email_verified_at`, `delivery_status`, `status`, `attempts` | Own settings row + Admin; `email_outbox` Admin SELECT only |
 | `generated_reports` & `admin_invites` | Report export history & SHA-256 admin invite tokens | `report_type`, `format`, `generated_by`, `code_hash`, `expires_at`, `used_at` | `generated_reports`: Admin all / Teacher own; `admin_invites`: Admin only |
-| `registration_code_attempts` & `audit.logs` | Rate-limit telemetry & immutable audit log | `client_key`, `outcome`, `actor_uid`, `table_name`, `op`, `event_type` | Admin read-only (`audit.logs` append-only) |
+| `registration_code_attempts`, `audit.logs`, `app_settings` | Rate-limit telemetry, immutable audit log (`056`), & admin report signatory setting (`055`) | `client_key`, `occurred_at`, `actor_id`, `source`, `action`, `table_name`, `record_id`, `entity_label`, `changed_fields`, `key`, `value` | Admin read-only (`/admin/audit-logs` append-only); `app_settings` Admin all (`get_report_signatories()` narrow read) |
 
 ---
 
@@ -163,6 +163,7 @@ docker run --rm -p 8001:8001 --env-file services/reports/.env earlylearn-reports
 
 | File | Safety | Purpose |
 |---|---|---|
+| `audit_coverage.sql` | `SELECT` only | Verifies every non-excluded `public` table has an `audit.record_change()` trigger and validates `audit.logs` append-only privileges. |
 | `counts.sql` | `SELECT` only | Shows normalized `students` counts per age bracket, `approval_status`, `enrollment_status`, `school_year`, exclusions, and unmigrated profiles. |
 | `children_count.sql` | `SELECT` only | Reconciles Admin KPI `Registered Children` against `teachers`, `profiles`, `student_parents`, and unlinked `students`. |
 | `child_names.sql` | `SELECT` only | Detects parent/child name swaps and unlinked guardians. |
