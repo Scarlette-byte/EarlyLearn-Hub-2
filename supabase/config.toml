@@ -408,6 +408,9 @@ verify_jwt = false
 [functions.delete-teacher]
 verify_jwt = false
 
+[functions.log-auth-attempt]
+verify_jwt = false
+
 [functions.notification-email-preferences]
 verify_jwt = false
 
