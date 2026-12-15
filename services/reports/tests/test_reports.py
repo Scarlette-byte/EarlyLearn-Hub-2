@@ -35,16 +35,19 @@ def test_nutritional_status_handles_empty_and_large_datasets():
     empty_doc = docx.Document(io.BytesIO(generate_nutritional_status_docx([])))
     assert len(empty_doc.tables) == 1
 
-    many = [{"full_name": f"Bata Niño {i}", "sex": "M", "weight_kg": "14.5"} for i in range(70)]
+    many = [{"full_name": f"Bata Niño {i}", "sex": "M", "weight_kg": "14.5", "age_months": "48"} for i in range(70)]
     large_doc = docx.Document(io.BytesIO(generate_nutritional_status_docx(many)))
     assert len(large_doc.tables[0].rows) >= 73
     assert large_doc.tables[0].rows[72].cells[1].text.strip() == "Bata Niño 69"
+    assert large_doc.tables[0].rows[72].cells[11].text.strip() == "14.5"
+    assert large_doc.tables[0].rows[72].cells[13].text.strip() == "48"
 
 
 def test_community_mapping_fills_fields_without_nulls():
     raw = generate_community_mapping_docx(
         {
             "child_name": "Juan Niño Dela Cruz",
+            "age": "4 yrs 2 mos",
             "sex": "M",
             "address": "Tankulan, Manolo Fortich",
             "parent_name": None,
@@ -53,10 +56,12 @@ def test_community_mapping_fills_fields_without_nulls():
     doc = docx.Document(io.BytesIO(raw))
     texts = [p.text for p in doc.paragraphs]
     assert any("Juan Niño Dela Cruz" in t for t in texts)
+    assert any("Child’s Name: Juan Niño Dela Cruz" in t and "Age: 4 yrs 2 mos" in t for t in texts)
     assert not any("None" in t for t in texts)
 
 
-def test_api_rejects_missing_auth_and_parent_role():
+def test_api_rejects_missing_auth_and_parent_role(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", "dev-secret")
     client = TestClient(app)
     assert client.get("/reports/cdc-monitoring").status_code == 401
     parent_token = _make_token("student")
