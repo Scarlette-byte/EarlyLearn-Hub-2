@@ -84,6 +84,7 @@ def generate_nutritional_status_docx(learners: list[dict]) -> bytes:
 
     for idx, item in enumerate(learners):
         row = table.rows[start_row + idx]
+        # 18 columns aligned strictly to UPON-ENTRY-Nutritional-Status.docx headers (cols 0..17)
         values = [
             str(idx + 1),
             clean_val(item.get("full_name")),
@@ -93,9 +94,13 @@ def generate_nutritional_status_docx(learners: list[dict]) -> bytes:
             clean_val(item.get("disability_flag")),
             clean_val(item.get("ip_flag")),
             clean_val(item.get("solo_parent_flag")),
+            clean_val(item.get("dewormed_date")),
+            clean_val(item.get("vit_a_date")),
+            clean_val(item.get("measurement_date")),
             clean_val(item.get("weight_kg")),
             clean_val(item.get("height_cm")),
-            clean_val(item.get("measurement_date")),
+            clean_val(item.get("age_months")),
+            clean_val(item.get("age_years")),
             clean_val(item.get("weight_for_age")),
             clean_val(item.get("height_for_age")),
             clean_val(item.get("weight_for_height")),
@@ -113,25 +118,49 @@ def generate_community_mapping_docx(record: dict) -> bytes:
     tpl_path = TEMPLATES_DIR / "COMMUNITY-MAPPING-2.0.docx"
     doc = docx.Document(str(tpl_path))
 
-    field_map = {
-        "child’s name:": record.get("child_name"),
-        "child's name:": record.get("child_name"),
-        "age:": record.get("age"),
-        "birth date:": record.get("birthdate"),
-        "sex:": record.get("sex"),
-        "address:": record.get("address"),
-        "contact number:": record.get("contact_number"),
-        "parent/guardian:": record.get("parent_name"),
-        "occupation:": record.get("occupation"),
-        "relationship to the child:": record.get("relationship"),
-    }
+    field_entries = [
+        ("Child’s Name:", record.get("child_name")),
+        ("Child's Name:", record.get("child_name")),
+        ("Age:", record.get("age")),
+        ("Birth date:", record.get("birthdate")),
+        ("Sex:", record.get("sex")),
+        ("Address:", record.get("address")),
+        ("Contact Number:", record.get("contact_number")),
+        ("Parent/Guardian:", record.get("parent_name")),
+        ("Guardian:", record.get("parent_name")),
+        ("Occupation:", record.get("occupation")),
+        ("Relationship to the Child:", record.get("relationship")),
+    ]
 
     for p in doc.paragraphs:
-        low = p.text.strip().lower()
-        for prefix, val in field_map.items():
-            if low.startswith(prefix) and clean_val(val):
-                _append_label_value(p, val)
-                break
+        if ":" not in p.text:
+            continue
+        # Handles both single-field paragraphs (Form 1) and dual-field lines (Forms 2-4)
+        updated = p.text
+        changed = False
+        low = updated.lower()
+        for label, raw_val in field_entries:
+            val = clean_val(raw_val)
+            if not val:
+                continue
+            token_low = label.lower()
+            pos = low.find(token_low)
+            if pos == -1:
+                continue
+            # Avoid matching 'Guardian:' inside 'Parent/Guardian:'
+            if label == "Guardian:" and pos >= 7 and low[pos - 7 : pos] == "parent/":
+                continue
+            end_pos = pos + len(label)
+            updated = f"{updated[:end_pos]} {val}{updated[end_pos:]}"
+            low = updated.lower()
+            changed = True
+        if changed:
+            if p.runs:
+                p.runs[0].text = updated
+                for r in p.runs[1:]:
+                    r.text = ""
+            else:
+                p.text = updated
 
     buf = io.BytesIO()
     doc.save(buf)
