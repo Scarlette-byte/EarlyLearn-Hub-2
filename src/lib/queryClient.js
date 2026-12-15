@@ -29,7 +29,3 @@ export const queryClient = new QueryClient({
     },
   },
 });
-
-export function invalidateAllDashboardData() {
-  return queryClient.invalidateQueries();
-}
