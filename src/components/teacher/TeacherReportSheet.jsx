@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { OFFICIAL_TEMPLATES, downloadOfficialTemplate } from '../../lib/templateExport.js';
 import { cleanStudentName, isPlaceholderStudentName } from '../../lib/learnersService.js';
 import { formatAgeLabel } from '../../lib/age.js';
+import { fetchReportSignatories } from '../../lib/reportSignatories.js';
+import { safeLogEvent } from '../../lib/auditService.js';
 
 export function formatAgeInYears(learner) {
   return formatAgeLabel(learner?.birthdate);
@@ -36,6 +38,17 @@ export default function TeacherReportSheet({
     (teacherBarangay ? `${teacherBarangay} Child Development Center` : 'Child Development Center');
 
   const todayDate = new Date().toISOString().split('T')[0];
+  const [notedByName, setNotedByName] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchReportSignatories().then((res) => {
+      if (active && res?.notedBy) setNotedByName(res.notedBy);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const scopedClassLearners = useMemo(() => {
     const list = [];
@@ -202,8 +215,15 @@ export default function TeacherReportSheet({
               aria-label="Download official MSWDO template"
               defaultValue=""
               onChange={(e) => {
-                if (e.target.value) {
-                  downloadOfficialTemplate(e.target.value, effectiveCenterName || 'CDC');
+                const key = e.target.value;
+                if (key) {
+                  downloadOfficialTemplate(key, effectiveCdc || 'CDC').catch(() => {});
+                  safeLogEvent('report_export', {
+                    table_name: 'generated_reports',
+                    report_id: key,
+                    mode: mode === 'class' ? 'class' : 'learner',
+                    format: 'docx',
+                  });
                   e.target.value = '';
                 }
               }}
@@ -481,7 +501,7 @@ export default function TeacherReportSheet({
               <div>
                 <div className="text-dash-ink-soft mb-6">Noted by:</div>
                 <div className="font-bold text-dash-ink border-b border-gray-400 pb-1 inline-block min-w-[220px]">
-                  MSWDO
+                  {notedByName || 'MSWDO'}
                 </div>
                 <div className="text-xs text-dash-ink-soft mt-1">
                   Municipal Social Welfare and Development Office
