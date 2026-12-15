@@ -1,7 +1,9 @@
 import { supabase, normalizeAuthIdentifier } from './supabaseClient.js';
+import { dedupeInFlight } from './requestGuard.js';
 
 const REGISTERED_LEARNERS_STORAGE_KEY = 'earlylearn_registered_learners';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let localEccdMigrationAttempted = false;
 
 export function isValidUuid(val) {
   return Boolean(val && UUID_REGEX.test(String(val).trim()));
@@ -1327,6 +1329,29 @@ export async function fetchEccdAssessmentsFromSupabase({
   teacherId = null,
   barangay = null,
   cdcName = null,
+  force = false,
+} = {}) {
+  const cacheKey = `eccd-assessments:${teacherId || 'all'}:${(barangay || '').trim().toLowerCase()}`;
+  return dedupeInFlight(
+    cacheKey,
+    () =>
+      _fetchEccdAssessmentsUncached({
+        migrateLocal,
+        includeLocal,
+        teacherId,
+        barangay,
+        cdcName,
+      }),
+    { ttlMs: migrateLocal ? 0 : 30_000, force }
+  );
+}
+
+async function _fetchEccdAssessmentsUncached({
+  migrateLocal = false,
+  includeLocal = false,
+  teacherId = null,
+  barangay = null,
+  cdcName = null,
 } = {}) {
   const fromDedicatedTable = [];
   const fromLearnersMeta = [];
@@ -1543,8 +1568,11 @@ export async function getAssessmentsForTeacher({
   const effectiveBarangay = teacherBarangay || teacherProfile?.barangay || '';
   const effectiveCdcName = cdcName || teacherProfile?.cdc_name || '';
 
+  const shouldMigrateLocal = !localEccdMigrationAttempted;
+  localEccdMigrationAttempted = true;
+
   const allAssessments = await fetchEccdAssessmentsFromSupabase({
-    migrateLocal: true,
+    migrateLocal: shouldMigrateLocal,
     includeLocal: true,
     teacherId: teacherProfile?.id || null,
     barangay: effectiveBarangay,

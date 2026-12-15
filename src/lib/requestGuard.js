@@ -42,6 +42,18 @@ export function isCircuitOpen(key) {
   return true;
 }
 
+export function invalidateCache(keyOrPrefix) {
+  if (!keyOrPrefix) {
+    cacheMap.clear();
+    return;
+  }
+  for (const k of cacheMap.keys()) {
+    if (k === keyOrPrefix || k.startsWith(keyOrPrefix)) {
+      cacheMap.delete(k);
+    }
+  }
+}
+
 export function resetCircuit(key) {
   if (key) circuitMap.delete(key);
   else circuitMap.clear();

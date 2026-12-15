@@ -1,10 +1,9 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Navigate, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { supabase } from '../lib/supabaseClient';
-import { useRealtimeSync } from '../hooks/useRealtimeSync.js';
 import { PARENT_TAB_TO_PATH, resolveParentRoute } from '../lib/routes.js';
 import { fetchStudentDashboardSummary } from '../lib/dashboardService.js';
-import { dedupeInFlight, isAuthStatusOrError } from '../lib/requestGuard.js';
+import { dedupeInFlight, invalidateCache, isAuthStatusOrError } from '../lib/requestGuard.js';
 import { getChildDisplayName, fetchLinkedChildrenForParent } from '../lib/childNameHelper.js';
 import {
   computeChildAge,
@@ -96,7 +95,7 @@ export default function StudentDashboard({ profile }) {
       const rows = await dedupeInFlight(
         `parent-children:${currentUserId}`,
         () => fetchLinkedChildrenForParent(currentUserId),
-        { ttlMs: 3000 }
+        { ttlMs: 30_000 }
       );
       setLinkedChildren(rows);
       hasLoadedChildrenRef.current = true;
@@ -332,11 +331,16 @@ export default function StudentDashboard({ profile }) {
     }
     setChildProgressError('');
     try {
-      const [asgs, ov, subHistory] = await Promise.all([
-        fetchParentAssignedActivities(childId),
-        fetchChildProgressOverview(childId),
-        fetchChildSubmissionsHistory(childId),
-      ]);
+      const [asgs, ov, subHistory] = await dedupeInFlight(
+        `parent-curriculum-flow:${childId}`,
+        () =>
+          Promise.all([
+            fetchParentAssignedActivities(childId),
+            fetchChildProgressOverview(childId),
+            fetchChildSubmissionsHistory(childId),
+          ]),
+        { ttlMs: 30_000 }
+      );
       setAssignedActivities(asgs || []);
       setChildProgressOverview(ov || null);
       const { doneSet, subMap, uploads } = mapSubmissionRowsForChild(subHistory, greetingName);
@@ -532,23 +536,6 @@ export default function StudentDashboard({ profile }) {
         setVideoPlaybackBroken(false);
       }
 
-      // Also persist to localStorage and Supabase materials if <= 15 MB so it stays synced
-      if (file.size <= 15 * 1024 * 1024) {
-        const reader = new FileReader();
-        reader.onload = async (ev) => {
-          const dataUrl = ev.target?.result;
-          if (!dataUrl) return;
-          try {
-            if (activityItem.id && !String(activityItem.id).startsWith('mod-')) {
-              await supabase
-                .from('materials')
-                .update({ content_url: dataUrl })
-                .eq('id', activityItem.id);
-            }
-          } catch { }
-        };
-        reader.readAsDataURL(file);
-      }
       try {
         const localMods = JSON.parse(localStorage.getItem('earlylearn_teacher_modules') || '[]');
         const updatedMods = localMods.map((m) =>
@@ -664,13 +651,21 @@ export default function StudentDashboard({ profile }) {
 
     // 1. Authoritative Supabase `public.announcements` (RLS enforces child & class ownership)
     try {
-      const { data, error } = await supabase
-        .from('announcements')
-        .select('id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at')
-        .order('created_at', { ascending: false })
-        .limit(20);
+      const data = await dedupeInFlight(
+        `parent-announcements:${currentUserId}`,
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('announcements')
+            .select('id, title, body, class_id, cdc_id, author_id, target_type, target_student_id, created_at')
+            .order('created_at', { ascending: false })
+            .limit(20);
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 30_000 }
+      );
 
-      if (!error && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         data.forEach((a) => {
           if (!a?.id || seenIds.has(a.id)) return;
           if (a.target_type === 'student' && a.target_student_id && !childIds.has(String(a.target_student_id))) {
@@ -761,9 +756,13 @@ export default function StudentDashboard({ profile }) {
         async () => {
           let q = supabase
             .from('materials')
-            .select('*, categories(id, name, icon)')
+            .select('id, title, type, category_id, age_range, status, content_url, content_text, created_by, teacher_id, created_at, categories(id, name, icon)')
             .eq('status', 'approved')
             .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+            .not('title', 'like', '[ECCD_ASSESSMENT]%')
+            .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+            .not('title', 'like', '[MEDIA_CHUNK]%')
             .order('created_at', { ascending: false });
 
           if (selectedChildTeacherId) {
@@ -774,7 +773,7 @@ export default function StudentDashboard({ profile }) {
           if (error) throw error;
           return rows || [];
         },
-        { ttlMs: 4000 }
+        { ttlMs: 45_000 }
       );
       setDbMaterials(data.filter((m) => isAuthenticSupabaseMaterial(m)));
     } catch {
@@ -824,15 +823,37 @@ export default function StudentDashboard({ profile }) {
     }
   }, [navTab, loadChildAssessment]);
 
-  // Listen to teacher uploads in localStorage & Supabase Realtime across devices
+  const approvedChildCount = approvedChildren.length;
+  const selectedChildId = selectedChild?.id || null;
+  const selectedChildApproval = selectedChild?.approval_status || null;
+
+  // Load announcements & materials when approved children or linked teacher changes
   useEffect(() => {
+    if (childrenLoading || approvedChildCount === 0) return;
     loadAnnouncements();
     loadDbMaterials();
-    loadStudentSubmissions();
-    loadChildAssessment();
-    loadCurriculumFlowForChild();
+  }, [childrenLoading, approvedChildCount, selectedChildTeacherId, loadAnnouncements, loadDbMaterials]);
 
-    // Ensure student registration is synced with teacher dashboard
+  // Load child curriculum activities, progress overview & assessment when selected child changes
+  useEffect(() => {
+    loadCurriculumFlowForChild();
+    if (selectedChildId && selectedChildApproval === 'approved') {
+      loadChildAssessment();
+    }
+  }, [selectedChildId, selectedChildApproval, loadCurriculumFlowForChild, loadChildAssessment]);
+
+  const syncHandlersRef = useRef({});
+  syncHandlersRef.current = {
+    refreshChildren,
+    loadAnnouncements,
+    loadDbMaterials,
+    loadStudentSubmissions,
+    loadChildAssessment,
+    loadCurriculumFlowForChild,
+  };
+
+  // Listen to localStorage & shared DashboardLayout Realtime events without polling or re-subscribing
+  useEffect(() => {
     syncStudentLogin(null, profile);
 
     function handleStorageChange(e) {
@@ -840,87 +861,62 @@ export default function StudentDashboard({ profile }) {
         setTeacherUploadedModules(getCleanTeacherModulesList());
       }
       if (e.key === 'earlylearn_announcements') {
-        loadAnnouncements();
+        syncHandlersRef.current.loadAnnouncements();
       }
       if (e.key === 'earlylearn_teacher_eccd_assessments') {
-        loadChildAssessment();
+        syncHandlersRef.current.loadChildAssessment();
       }
     }
     function handleModulesEvent() {
       setTeacherUploadedModules(getCleanTeacherModulesList());
-      loadDbMaterials();
-      loadStudentSubmissions();
-      loadAnnouncements();
-      loadCurriculumFlowForChild();
+      syncHandlersRef.current.loadDbMaterials();
+      syncHandlersRef.current.loadStudentSubmissions();
+      syncHandlersRef.current.loadAnnouncements();
+      syncHandlersRef.current.loadCurriculumFlowForChild();
     }
     function handleAnnouncementsEvent() {
-      loadAnnouncements();
+      syncHandlersRef.current.loadAnnouncements();
     }
     function handleAssessmentsEvent() {
-      loadChildAssessment();
+      syncHandlersRef.current.loadChildAssessment();
     }
-    function handleWindowFocus() {
-      refreshChildren();
-      loadCurriculumFlowForChild();
+    function handleRealtimeSync(e) {
+      const table = e?.detail?.table;
+      if (table === 'materials') {
+        syncHandlersRef.current.loadDbMaterials();
+      } else if (table === 'announcements') {
+        syncHandlersRef.current.loadAnnouncements();
+      } else if (table === 'students' || table === 'student_parents' || table === 'enrollments') {
+        syncHandlersRef.current.refreshChildren();
+      } else if (table === 'eccd_assessments') {
+        syncHandlersRef.current.loadChildAssessment();
+      } else if (table === 'submissions') {
+        syncHandlersRef.current.loadStudentSubmissions();
+        syncHandlersRef.current.loadCurriculumFlowForChild();
+      } else if (
+        table === 'assignments' ||
+        table === 'topic_skill_ratings' ||
+        table === 'submission_teacher_feedback' ||
+        table === 'student_badges'
+      ) {
+        syncHandlersRef.current.loadCurriculumFlowForChild();
+      }
     }
 
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('earlylearn_modules_updated', handleModulesEvent);
     window.addEventListener('earlylearn_announcements_updated', handleAnnouncementsEvent);
     window.addEventListener('earlylearn_assessments_updated', handleAssessmentsEvent);
-    window.addEventListener('focus', handleWindowFocus);
-    const pollId = window.setInterval(() => {
-      refreshChildren();
-      loadCurriculumFlowForChild();
-    }, 30000);
-
-    const channel = supabase
-      .channel(`student-dashboard-sync-${currentUserId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'materials' }, () => {
-        loadDbMaterials();
-        loadAnnouncements();
-        loadChildAssessment();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, () => {
-        refreshChildren();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'student_parents' }, () => {
-        refreshChildren();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'eccd_assessments' }, () => {
-        loadChildAssessment();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => {
-        loadCurriculumFlowForChild();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => {
-        loadStudentSubmissions();
-        loadCurriculumFlowForChild();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'topic_skill_ratings' }, () => {
-        loadCurriculumFlowForChild();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submission_teacher_feedback' }, () => {
-        loadCurriculumFlowForChild();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'student_badges' }, () => {
-        loadCurriculumFlowForChild();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, () => {
-        loadAnnouncements();
-      })
-      .subscribe();
+    window.addEventListener('earlylearn_realtime_sync', handleRealtimeSync);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('earlylearn_modules_updated', handleModulesEvent);
       window.removeEventListener('earlylearn_announcements_updated', handleAnnouncementsEvent);
       window.removeEventListener('earlylearn_assessments_updated', handleAssessmentsEvent);
-      window.removeEventListener('focus', handleWindowFocus);
-      window.clearInterval(pollId);
-      supabase.removeChannel(channel);
+      window.removeEventListener('earlylearn_realtime_sync', handleRealtimeSync);
     };
-  }, [loadAnnouncements, loadDbMaterials, loadStudentSubmissions, loadChildAssessment, loadCurriculumFlowForChild, currentUserId, profile]);
+  }, [currentUserId, profile]);
 
   // -------------------------------------------------------------------------
   // "MY ACTIVITIES": STRICTLY BASED ON:
@@ -1350,6 +1346,7 @@ export default function StudentDashboard({ profile }) {
         file: activityFileObj,
       });
 
+      invalidateCache(`parent-curriculum-flow:${selectedChild.id}`);
       await loadCurriculumFlowForChild();
       setActivityFileObj(null);
       setSubmitted(true);
@@ -1436,6 +1433,7 @@ export default function StudentDashboard({ profile }) {
         file: uploadFileObj,
       });
 
+      invalidateCache(`parent-curriculum-flow:${selectedChild.id}`);
       await loadCurriculumFlowForChild();
       feedback.success('Submitted activity work to your teacher!');
       setIsUploadModalOpen(false);
@@ -1592,7 +1590,13 @@ export default function StudentDashboard({ profile }) {
               linkedChildren.some((c) => c.approval_status === 'pending' || c.approval_status === 'rejected')))) &&
         (navTab === 'home' || navTab === 'my_child') ? (
           <div className="mb-6">
-            <ParentOnboarding linkedChildren={linkedChildren} onRefreshChildren={refreshChildren} />
+            <ParentOnboarding
+              linkedChildren={linkedChildren}
+              onRefreshChildren={() => {
+                invalidateCache(`parent-children:${currentUserId}`);
+                return refreshChildren();
+              }}
+            />
           </div>
         ) : null}
         <>
@@ -1954,7 +1958,10 @@ export default function StudentDashboard({ profile }) {
                           childName={greetingName}
                           assignedActivities={assignedActivities}
                           loading={assignedActivitiesLoading}
-                          onSubmitted={loadCurriculumFlowForChild}
+                          onSubmitted={() => {
+                    invalidateCache(`parent-curriculum-flow:${selectedChild?.id}`);
+                    return loadCurriculumFlowForChild();
+                  }}
                           onPreviewFile={handleOpenStudentPreviewModal}
                         />
                         {teacherActivities.length === 0 && assignedActivities.length === 0 ? (
@@ -2720,7 +2727,10 @@ export default function StudentDashboard({ profile }) {
                         childName={greetingName}
                         assignedActivities={assignedActivities}
                         loading={assignedActivitiesLoading}
-                        onSubmitted={loadCurriculumFlowForChild}
+                        onSubmitted={() => {
+                    invalidateCache(`parent-curriculum-flow:${selectedChild?.id}`);
+                    return loadCurriculumFlowForChild();
+                  }}
                         onPreviewFile={handleOpenStudentPreviewModal}
                       />
                       {teacherActivities.length === 0 && assignedActivities.length === 0 ? (

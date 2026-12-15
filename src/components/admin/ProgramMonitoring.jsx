@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { supabase, barangays } from '../../lib/supabaseClient';
+import { dedupeInFlight } from '../../lib/requestGuard.js';
 import { feedback } from '../ui/index.js';
 import {
   initialTeacherModules,
@@ -154,14 +155,27 @@ export default function ProgramMonitoring({
   };
 
   // --- Load Materials directly from Supabase (Sync across all devices) ---
-  const loadSupabaseModules = useCallback(async () => {
+  const loadSupabaseModules = useCallback(async ({ force = false } = {}) => {
     try {
-      const { data, error } = await supabase
-        .from('materials')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const data = await dedupeInFlight(
+        'admin-program-monitoring-materials',
+        async () => {
+          const { data: rows, error } = await supabase
+            .from('materials')
+            .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at')
+            .not('title', 'like', '[MSWD_ASSIGNMENT]%')
+            .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+            .not('title', 'like', '[ECCD_ASSESSMENT]%')
+            .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+            .not('title', 'like', '[MEDIA_CHUNK]%')
+            .order('created_at', { ascending: false });
+          if (error) throw error;
+          return rows || [];
+        },
+        { ttlMs: 45_000, force }
+      );
 
-      if (!error && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         const mapped = data
           .filter((m) => isAuthenticSupabaseMaterial(m))
           .map((m) => {
@@ -295,7 +309,7 @@ export default function ProgramMonitoring({
     }
   }, []);
 
-  // Real-time synchronization with Teacher Dashboard posts
+  // Real-time synchronization with Teacher Dashboard posts (uses shared DashboardLayout realtime bus)
   useEffect(() => {
     loadSupabaseModules();
 
@@ -308,24 +322,20 @@ export default function ProgramMonitoring({
       });
     };
 
+    const handleRealtimeSync = (e) => {
+      if (e?.detail?.table === 'materials') {
+        loadSupabaseModules();
+      }
+    };
+
     window.addEventListener('storage', handleSync);
     window.addEventListener('earlylearn_modules_updated', handleSync);
-
-    // Supabase Realtime channel for live cross-device sync
-    let channel;
-    try {
-      channel = supabase
-        .channel('program-monitoring-materials')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'materials' }, () => {
-          loadSupabaseModules();
-        })
-        .subscribe();
-    } catch { }
+    window.addEventListener('earlylearn_realtime_sync', handleRealtimeSync);
 
     return () => {
       window.removeEventListener('storage', handleSync);
       window.removeEventListener('earlylearn_modules_updated', handleSync);
-      if (channel) supabase.removeChannel(channel);
+      window.removeEventListener('earlylearn_realtime_sync', handleRealtimeSync);
     };
   }, [loadSupabaseModules]);
 

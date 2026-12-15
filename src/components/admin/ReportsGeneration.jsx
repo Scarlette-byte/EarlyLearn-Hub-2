@@ -160,7 +160,11 @@ export default function Reports({
 
   useEffect(() => {
     loadReportHistory();
-    const onSync = () => loadReportHistory();
+    const onSync = (e) => {
+      if (e?.detail?.table === 'generated_reports') {
+        loadReportHistory();
+      }
+    };
     window.addEventListener('earlylearn_realtime_sync', onSync);
     return () => window.removeEventListener('earlylearn_realtime_sync', onSync);
   }, [loadReportHistory]);

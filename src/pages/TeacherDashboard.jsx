@@ -3,7 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { supabase, barangays } from '../lib/supabaseClient';
 import { TEACHER_TAB_TO_PATH, resolveTeacherRoute } from '../lib/routes.js';
 import { fetchTeacherDashboardSummary } from '../lib/dashboardService.js';
-import { dedupeInFlight, isAuthStatusOrError } from '../lib/requestGuard.js';
+import { dedupeInFlight, invalidateCache, isAuthStatusOrError } from '../lib/requestGuard.js';
 import { formatFriendlyProgressError } from '../lib/progressFlowService.js';
 import DashboardLayout from '../components/DashboardLayout.jsx';
 import {
@@ -457,11 +457,15 @@ const loadMyMaterials = useCallback(async () => {
         const { data: rows, error } = await supabase
           .from('materials')
           .select('id, title, type, age_range, status, content_url, content_text, created_by, created_at, categories(name)')
+          .not('title', 'like', '[TEACHER_PROFILE_SYNC]%')
+          .not('title', 'like', '[ECCD_ASSESSMENT]%')
+          .not('title', 'like', '[TEACHER_ANNOUNCEMENT]%')
+          .not('title', 'like', '[MEDIA_CHUNK]%')
           .order('created_at', { ascending: false });
         if (error) throw error;
         return rows;
       },
-      { ttlMs: 4000 }
+      { ttlMs: 45_000 }
     );
 
     if (Array.isArray(data)) {
@@ -593,7 +597,7 @@ const loadCurriculumProgressData = useCallback(async () => {
           fetchTeacherAssignmentSubmissions(currentUserId),
           fetchTeacherClassProgressSummary(),
         ]),
-      { ttlMs: 4000 }
+      { ttlMs: 45_000 }
     );
     setCurriculumSubmissions(subs);
     if (summary) setClassProgressSummary(summary);
@@ -609,46 +613,27 @@ const loadCurriculumProgressData = useCallback(async () => {
   }
 }, [currentUserId]);
 
-// Real-time Supabase sync for materials status and student submissions
+// Real-time Supabase sync for materials status and student submissions (uses shared DashboardLayout realtime bus)
 useEffect(() => {
-  loadMyMaterials();
-  loadCurriculumProgressData();
-
-  let channel;
-  try {
-    channel = supabase
-      .channel('teacher-dashboard-materials-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'materials' }, () => {
-        loadMyMaterials();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'submissions' }, () => {
-        loadSubmissions();
-        loadProgress();
-        loadCurriculumProgressData();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => {
-        setCurriculumRefreshTick((t) => t + 1);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'topic_skill_ratings' }, () => {
-        loadCurriculumProgressData();
-      })
-      .subscribe();
-  } catch { }
-
-  const onFocus = () => {
-    loadCurriculumProgressData();
-  };
-  window.addEventListener('focus', onFocus);
-  const pollId = window.setInterval(() => {
-    loadCurriculumProgressData();
-  }, 30000);
-
+  function onRealtimeSync(e) {
+    const table = e?.detail?.table;
+    if (table === 'materials') {
+      loadMyMaterials();
+    } else if (table === 'submissions') {
+      loadSubmissions();
+      loadProgress();
+      loadCurriculumProgressData();
+    } else if (table === 'assignments') {
+      setCurriculumRefreshTick((t) => t + 1);
+    } else if (table === 'topic_skill_ratings') {
+      loadCurriculumProgressData();
+    }
+  }
+  window.addEventListener('earlylearn_realtime_sync', onRealtimeSync);
   return () => {
-    window.removeEventListener('focus', onFocus);
-    window.clearInterval(pollId);
-    if (channel) supabase.removeChannel(channel);
+    window.removeEventListener('earlylearn_realtime_sync', onRealtimeSync);
   };
-}, [loadMyMaterials, loadCurriculumProgressData]);
+}, [loadMyMaterials, loadCurriculumProgressData, loadSubmissions, loadProgress]);
 
 // Combined uploaded materials list (merges Supabase materials + localTeacherModules for MSWD status & student post status)
 const combinedUploadedMaterials = useMemo(() => {
@@ -948,39 +933,16 @@ const handleFileSelected = async (file) => {
       setUploadTitle(effectiveTitleForIdb);
     }
 
-    // Immediately create a live preview URL so the file is ready even before FileReader finishes
+    // Immediately create a live preview URL so the file is ready without base64 conversion
     const immediateBlobUrl = URL.createObjectURL(file);
     setUploadFilePreview(immediateBlobUrl);
 
-    // Always cache the file Blob in IndexedDB (by key, filename, and title) so videos up to 50 MB play back reliably
-    let generatedIdbKey = null;
     try {
-      generatedIdbKey = await saveMediaBlobToIndexedDB(file, effectiveTitleForIdb);
+      const generatedIdbKey = await saveMediaBlobToIndexedDB(file, effectiveTitleForIdb);
       if (generatedIdbKey) {
         setUploadUrl(generatedIdbKey);
       }
     } catch { }
-
-    // For very large files (> 20 MB up to 50 MB), use IndexedDB key + Blob URL preview directly
-    if (file.size > 20 * 1024 * 1024 && generatedIdbKey) {
-      return;
-    }
-
-    // Read file as data URL so Supabase can sync it across devices, while IndexedDB caches it locally
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target.result;
-      if (dataUrl) {
-        setUploadFilePreview(dataUrl);
-        setUploadUrl(dataUrl);
-      }
-    };
-    reader.onerror = () => {
-      if (generatedIdbKey) {
-        setUploadUrl(generatedIdbKey);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleRemoveSelectedFile = () => {
@@ -1141,18 +1103,6 @@ const handleFileSelected = async (file) => {
           rawUploadUrl = idbKey;
         }
       } catch { }
-
-      if (!rawUploadUrl.startsWith('data:') && uploadFile.size <= 15 * 1024 * 1024) {
-        try {
-          const dataUrl = await new Promise((resolve) => {
-            const r = new FileReader();
-            r.onload = (ev) => resolve(ev.target?.result || '');
-            r.onerror = () => resolve('');
-            r.readAsDataURL(uploadFile);
-          });
-          if (dataUrl) rawUploadUrl = dataUrl;
-        } catch { }
-      }
     }
 
     const effectiveUrl = rawUploadUrl || uploadFilePreview || null;
@@ -1165,23 +1115,36 @@ const handleFileSelected = async (file) => {
 
     const catId = categoryOptions.length > 0 ? categoryOptions[0].id : null;
 
-    // Persist large video/file uploads to Supabase chunks so both Teacher and Student can play inline on any device without downloading
+    // Upload files to Supabase Storage (`storage://...`) instead of embedding base64 in Postgres rows
     let supabaseSyncedUrl = effectiveUrl;
-    if (uploadFile || (rawUploadUrl && rawUploadUrl.startsWith('data:'))) {
+    if (uploadFile) {
       try {
-        const chunkedOrDirectUrl = await saveMediaToSupabaseChunks({
+        const storageRef = await saveMediaToSupabaseChunks({
           file: uploadFile,
-          dataUrl: rawUploadUrl.startsWith('data:') ? rawUploadUrl : '',
-          fileName: effectiveFileName,
-          titleHint: uploadTitle.trim(),
-          userId: currentUserId,
-          categoryId: catId,
+          ownerId: currentUserId,
+          folder: 'materials',
         });
-        if (chunkedOrDirectUrl) {
-          supabaseSyncedUrl = chunkedOrDirectUrl;
+        if (storageRef) {
+          supabaseSyncedUrl = storageRef;
         }
-      } catch { }
+      } catch (uploadErr) {
+        setUploadMsg({
+          text: uploadErr?.message || 'Could not upload the attached file to storage. Please try again.',
+          type: 'error',
+        });
+        return;
+      }
     }
+
+    // Never persist inline base64 data: or temporary blob: URLs into Postgres `materials.content_url`
+    const dbSafeContentUrl =
+      supabaseSyncedUrl &&
+      (String(supabaseSyncedUrl).startsWith('storage://') ||
+        String(supabaseSyncedUrl).startsWith('https://') ||
+        String(supabaseSyncedUrl).startsWith('http://') ||
+        String(supabaseSyncedUrl).startsWith('sbchunk://'))
+        ? supabaseSyncedUrl
+        : null;
 
     // 1. Insert to Supabase materials (with status 'pending' awaiting MSWD Admin approval)
     const metadataPayload = {
@@ -1224,14 +1187,14 @@ const handleFileSelected = async (file) => {
 
     try {
       if (existingMat?.id) {
-        let { data: updatedMat, error: matErr } = await supabase
+        const { data: updatedMat, error: matErr } = await supabase
           .from('materials')
           .update({
             category_id: catId,
             type: dbType,
             title: uploadTitle.trim(),
             age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
-            content_url: supabaseSyncedUrl || effectiveUrl,
+            content_url: dbSafeContentUrl,
             content_text: JSON.stringify(metadataPayload),
             status: 'pending',
           })
@@ -1239,63 +1202,25 @@ const handleFileSelected = async (file) => {
           .select()
           .single();
 
-        if (matErr && idbFallbackUrl && effectiveUrl && effectiveUrl.length > 500000) {
-          const retry = await supabase
-            .from('materials')
-            .update({
-              category_id: catId,
-              type: dbType,
-              title: uploadTitle.trim(),
-              age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
-              content_url: supabaseSyncedUrl?.startsWith('sbchunk://') ? supabaseSyncedUrl : idbFallbackUrl,
-              content_text: JSON.stringify(metadataPayload),
-              status: 'pending',
-            })
-            .eq('id', existingMat.id)
-            .select()
-            .single();
-          updatedMat = retry.data;
-          matErr = retry.error;
-        }
-
         if (!matErr && updatedMat) {
           dbMaterialId = updatedMat.id;
           savedToSupabase = true;
         }
       } else {
-        let { data: insertedMat, error: matErr } = await supabase
+        const { data: insertedMat, error: matErr } = await supabase
           .from('materials')
           .insert({
             category_id: catId,
             type: dbType,
             title: uploadTitle.trim(),
             age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
-            content_url: supabaseSyncedUrl || effectiveUrl,
+            content_url: dbSafeContentUrl,
             content_text: JSON.stringify(metadataPayload),
             created_by: currentUserId,
             status: 'pending',
           })
           .select()
           .single();
-
-        if (matErr && idbFallbackUrl && effectiveUrl && effectiveUrl.length > 500000) {
-          const retry = await supabase
-            .from('materials')
-            .insert({
-              category_id: catId,
-              type: dbType,
-              title: uploadTitle.trim(),
-              age_range: uploadCurriculumLevel === 'PRE-K1' ? '3-4' : '4-5',
-              content_url: supabaseSyncedUrl?.startsWith('sbchunk://') ? supabaseSyncedUrl : idbFallbackUrl,
-              content_text: JSON.stringify(metadataPayload),
-              created_by: currentUserId,
-              status: 'pending',
-            })
-            .select()
-            .single();
-          insertedMat = retry.data;
-          matErr = retry.error;
-        }
 
         if (!matErr && insertedMat) {
           dbMaterialId = insertedMat.id;
@@ -1437,6 +1362,7 @@ const handleFileSelected = async (file) => {
       }
     }
 
+    invalidateCache(`teacher-materials:${currentUserId}`);
     loadMyMaterials();
     setUploadMsg({
       text: savedToSupabase
@@ -1608,7 +1534,7 @@ const handleFileSelected = async (file) => {
 
       const urlToPersist =
         resolvedPostUrl &&
-          (String(resolvedPostUrl).startsWith('data:') ||
+          (String(resolvedPostUrl).startsWith('storage://') ||
             String(resolvedPostUrl).startsWith('http') ||
             String(resolvedPostUrl).startsWith('sbchunk://') ||
             String(resolvedPostUrl).startsWith('idb://'))
@@ -1656,6 +1582,7 @@ const handleFileSelected = async (file) => {
           localStorage.setItem('earlylearn_teacher_modules', JSON.stringify(storageSafeSynced));
         }
       }
+      invalidateCache(`teacher-materials:${currentUserId}`);
       loadMyMaterials();
     } catch { }
 
@@ -1707,6 +1634,7 @@ const handleFileSelected = async (file) => {
           .from('materials')
           .update({ content_text: JSON.stringify(updatedMeta) })
           .eq('id', mat.id);
+        invalidateCache(`teacher-materials:${currentUserId}`);
         loadMyMaterials();
       } catch { }
     }
@@ -1769,6 +1697,7 @@ const handleFileSelected = async (file) => {
           .from('materials')
           .update({ content_text: JSON.stringify(updatedMeta) })
           .eq('id', mat.id);
+        invalidateCache(`teacher-materials:${currentUserId}`);
         loadMyMaterials();
       } catch { }
     }
@@ -1797,6 +1726,7 @@ const handleFileSelected = async (file) => {
     if (!ok) return;
     if (!mat.isLocal && mat.id && !String(mat.id).startsWith('mod-')) {
       await supabase.from('materials').delete().eq('id', mat.id);
+      invalidateCache(`teacher-materials:${currentUserId}`);
       loadMyMaterials();
     }
     const updated = localTeacherModules.filter((m) => m.id !== mat.id && m.title !== mat.title);
@@ -2197,7 +2127,7 @@ const handleFileSelected = async (file) => {
           if (error) throw error;
           return rows || [];
         },
-        { ttlMs: 30000 }
+        { ttlMs: 120_000 }
       );
       if (data) {
         rawList = data.map((s) => {
@@ -2564,26 +2494,18 @@ const handleFileSelected = async (file) => {
       return;
     }
 
-    const { data: subs, error: progErr } = await supabase
-      .from('submissions')
-      .select('id, student_id, assignment_id, status, is_current')
-      .eq('is_current', true);
-
-    if (progErr) {
-      console.warn('Could not load student progress submissions:', progErr.message);
-    }
-
     // Group students by cleaned student name so there is strictly 1 record per student
     const studentMap = new Map();
+    const allStudentIds = new Set();
     targetLearners.forEach((st) => {
       const cleaned = cleanStudentName(st.full_name || '');
       if (!cleaned || isPlaceholderStudentName(cleaned)) return;
       const key = cleaned.toLowerCase();
       const stIds = new Set();
-      if (st.id) stIds.add(st.id);
-      if (st.student_id) stIds.add(st.student_id);
-      if (st.user_id) stIds.add(st.user_id);
-      if (st.profile_id) stIds.add(st.profile_id);
+      if (st.id) { stIds.add(st.id); allStudentIds.add(st.id); }
+      if (st.student_id) { stIds.add(st.student_id); allStudentIds.add(st.student_id); }
+      if (st.user_id) { stIds.add(st.user_id); allStudentIds.add(st.user_id); }
+      if (st.profile_id) { stIds.add(st.profile_id); allStudentIds.add(st.profile_id); }
 
       if (!studentMap.has(key)) {
         studentMap.set(key, {
@@ -2598,6 +2520,21 @@ const handleFileSelected = async (file) => {
 
     const uniqueStudents = Array.from(studentMap.values());
     setTotalStudents(uniqueStudents.length);
+
+    let subs = [];
+    const scopedIds = Array.from(allStudentIds).filter(Boolean);
+    if (scopedIds.length > 0) {
+      const { data: subRows, error: progErr } = await supabase
+        .from('submissions')
+        .select('id, student_id, assignment_id, status, is_current')
+        .eq('is_current', true)
+        .in('student_id', scopedIds);
+      if (progErr) {
+        console.warn('Could not load student progress submissions:', progErr.message);
+      } else if (Array.isArray(subRows)) {
+        subs = subRows;
+      }
+    }
 
     const rows = uniqueStudents.map((st) => {
       const mine = (subs || []).filter((s) => s.student_id && st.studentIds.has(s.student_id));
@@ -2946,7 +2883,7 @@ const handleFileSelected = async (file) => {
             cdcName: effectiveCdcName,
             cdcId: effectiveCdcId,
           }),
-        { ttlMs: 3000 }
+        { ttlMs: 30_000 }
       );
 
       const cleanList = activeLearners || [];
@@ -3064,6 +3001,7 @@ const handleFileSelected = async (file) => {
     setLearnerActionMsg({ text: '', type: '' });
     try {
       await updateParentApprovalStatus(learner, nextStatus, reason);
+      invalidateCache(`teacher-roster:${currentUserId}`);
       await loadMyLearners();
       setLearnerActionMsg({
         text:
@@ -3131,6 +3069,7 @@ const handleFileSelected = async (file) => {
           registrationCode: teacherRegCode,
         });
 
+        invalidateCache(`teacher-roster:${currentUserId}`);
         await loadMyLearners();
         return created;
       });
@@ -3157,7 +3096,6 @@ const handleFileSelected = async (file) => {
     function handleLearnerSync(e) {
       if (
         e.type === 'earlylearn_learners_updated' ||
-        e.type === 'focus' ||
         (e.type === 'earlylearn_realtime_sync' &&
           ['students', 'enrollments', 'student_parents'].includes(e?.detail?.table)) ||
         (e.type === 'storage' && e.key === 'earlylearn_registered_learners')
@@ -3169,16 +3107,10 @@ const handleFileSelected = async (file) => {
     window.addEventListener('storage', handleLearnerSync);
     window.addEventListener('earlylearn_learners_updated', handleLearnerSync);
     window.addEventListener('earlylearn_realtime_sync', handleLearnerSync);
-    window.addEventListener('focus', handleLearnerSync);
-    const intervalId = setInterval(() => {
-      if (!document.hidden) loadMyLearners();
-    }, 30000);
     return () => {
-      clearInterval(intervalId);
       window.removeEventListener('storage', handleLearnerSync);
       window.removeEventListener('earlylearn_learners_updated', handleLearnerSync);
       window.removeEventListener('earlylearn_realtime_sync', handleLearnerSync);
-      window.removeEventListener('focus', handleLearnerSync);
     };
   }, [loadMyLearners]);
 
@@ -3389,6 +3321,7 @@ const handleFileSelected = async (file) => {
     loadAnnouncements();
     loadSubmissions();
     loadProgress();
+    loadCurriculumProgressData();
     loadMyProfile();
     loadMyLearners();
   }, [
@@ -3398,6 +3331,7 @@ const handleFileSelected = async (file) => {
     loadAnnouncements,
     loadSubmissions,
     loadProgress,
+    loadCurriculumProgressData,
     loadMyProfile,
     loadMyLearners,
   ]);
@@ -4989,7 +4923,8 @@ const handleFileSelected = async (file) => {
                         },
                       });
                       setWithdrawModal(null);
-                      await loadMyLearners();
+                      invalidateCache(`teacher-roster:${currentUserId}`);
+        await loadMyLearners();
                       setLearnerActionMsg({
                         text: `Updated enrollment status for "${withdrawModal.learner.full_name}" to ${withdrawModal.status}.`,
                         type: 'ok',
@@ -5663,6 +5598,8 @@ const handleFileSelected = async (file) => {
             teacherToast={teacherToast}
             setTeacherToast={setTeacherToast}
             onRefreshAll={() => {
+              invalidateCache(`teacher-legacy-submissions:${currentUserId}`);
+              invalidateCache(`teacher-progress:${currentUserId}`);
               loadSubmissions();
               loadProgress();
               return loadCurriculumProgressData();
