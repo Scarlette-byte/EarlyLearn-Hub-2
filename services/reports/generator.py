@@ -42,6 +42,26 @@ def _append_label_value(paragraph, value: str) -> None:
         paragraph.text = f"{paragraph.text} {text}"
 
 
+def _apply_cdc_monitoring_noted_by(doc, noted_by: str) -> None:
+    name = clean_val(noted_by)
+    if not name:
+        return
+    saw_noted_by = False
+    for p in doc.paragraphs:
+        if "noted by" in (p.text or "").lower():
+            saw_noted_by = True
+            continue
+        if saw_noted_by and "____" in (p.text or ""):
+            if p.runs:
+                for r in p.runs:
+                    if "____" in (r.text or ""):
+                        r.text = r.text.replace("______________________________", f"{name}\n______________________________", 1)
+                        break
+            else:
+                p.text = f"{name}\n{p.text}"
+            break
+
+
 def generate_cdc_monitoring_docx(data: dict) -> bytes:
     tpl_path = TEMPLATES_DIR / "CHILD-DEVELOPMENT-CENTER-MONITORING-REPORT.docx"
     doc = docx.Document(str(tpl_path))
@@ -67,12 +87,14 @@ def generate_cdc_monitoring_docx(data: dict) -> bytes:
     if len(doc.paragraphs) > 7 and data.get("recommendations"):
         doc.paragraphs[7].text = clean_val(data.get("recommendations"))
 
+    _apply_cdc_monitoring_noted_by(doc, data.get("noted_by", ""))
+
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
-def generate_nutritional_status_docx(learners: list[dict]) -> bytes:
+def generate_nutritional_status_docx(learners: list[dict], metadata: dict | None = None) -> bytes:
     tpl_path = TEMPLATES_DIR / "UPON-ENTRY-Nutritional-Status.docx"
     doc = docx.Document(str(tpl_path))
     table = doc.tables[0]
@@ -108,6 +130,89 @@ def generate_nutritional_status_docx(learners: list[dict]) -> bytes:
         for ci, val in enumerate(values):
             if ci < len(row.cells):
                 _set_cell_text_preserve(row.cells[ci], val)
+
+    noted_by = clean_val((metadata or {}).get("noted_by"))
+    if noted_by:
+        target_upper = noted_by.upper()
+        for section in doc.sections:
+            for p in section.footer.paragraphs:
+                if "reviewed by" not in (p.text or "").lower():
+                    continue
+                saw_reviewed = False
+                for r in p.runs:
+                    txt_low = (r.text or "").lower()
+                    if "reviewed by" in txt_low:
+                        saw_reviewed = True
+                        continue
+                    if saw_reviewed and ("palomar" in txt_low or r.underline):
+                        r.text = f"{target_upper}     "
+                        break
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def generate_overview_counts_docx(overview: dict, meta: dict | None = None) -> bytes:
+    """Builds an aggregate-only overview summary document (zero per-child PII)."""
+    meta = meta or {}
+    totals = overview.get("totals") or {}
+    by_barangay = overview.get("by_barangay") or []
+    by_cdc = overview.get("by_cdc") or []
+    scope = overview.get("scope") or {}
+
+    tpl_path = TEMPLATES_DIR / "CHILD-DEVELOPMENT-CENTER-MONITORING-REPORT.docx"
+    doc = docx.Document(str(tpl_path))
+
+    if doc.tables:
+        t0 = doc.tables[0]
+        if len(t0.rows) > 0:
+            _set_cell_text_preserve(t0.rows[0].cells[1], f"{totals.get('total_cdcs', 0)} CDC(s) in scope")
+        if len(t0.rows) > 1:
+            _set_cell_text_preserve(t0.rows[1].cells[1], scope.get("barangay") or "All Barangays")
+        if len(t0.rows) > 2:
+            _set_cell_text_preserve(t0.rows[2].cells[1], "Overview (Counts Only)")
+        if len(t0.rows) > 3:
+            _set_cell_text_preserve(t0.rows[3].cells[1], clean_val(meta.get("generated_date")) or "Current")
+
+    report_title = clean_val(meta.get("report_title")) or "OVERVIEW SUMMARY (COUNTS ONLY)"
+    summary_lines = [
+        f"{report_title} — Total Children: {totals.get('total_children', 0)} "
+        f"(Approved: {totals.get('approved_children', 0)}, Pending: {totals.get('pending_children', 0)}) "
+        f"across {totals.get('total_barangays', 0)} barangay(s) and {totals.get('total_cdcs', 0)} CDC(s)."
+    ]
+    if int(totals.get("total_children") or 0) == 0:
+        summary_lines.append("No matching children found for the selected scope filters.")
+
+    brgy_lines = [
+        f"- {row.get('barangay') or 'Unspecified'}: {row.get('total_children', 0)} children "
+        f"(Approved: {row.get('approved_children', 0)}, Pending: {row.get('pending_children', 0)}, "
+        f"CDCs: {row.get('cdc_count', 0)}; Ages 0-2: {row.get('ited_count', 0)}, "
+        f"Pre-K1: {row.get('prek1_count', 0)}, Pre-K2: {row.get('prek2_count', 0)}, 5+: {row.get('kinder_count', 0)})"
+        for row in by_barangay
+    ] or ["No barangay counts in scope."]
+
+    cdc_lines = [
+        f"- {row.get('cdc_name') or 'CDC'} ({row.get('barangay') or 'Unspecified'}): "
+        f"{row.get('total_children', 0)} children "
+        f"(Approved: {row.get('approved_children', 0)}, Pending: {row.get('pending_children', 0)})"
+        for row in by_cdc
+    ] or ["No CDC counts in scope."]
+
+    if len(doc.paragraphs) > 2:
+        doc.paragraphs[2].text = "1. OVERALL SUMMARY (COUNTS ONLY)"
+    if len(doc.paragraphs) > 3:
+        doc.paragraphs[3].text = "\n".join(summary_lines)
+    if len(doc.paragraphs) > 4:
+        doc.paragraphs[4].text = "2. COUNTS BY BARANGAY"
+    if len(doc.paragraphs) > 5:
+        doc.paragraphs[5].text = "\n".join(brgy_lines)
+    if len(doc.paragraphs) > 6:
+        doc.paragraphs[6].text = "3. COUNTS BY CHILD DEVELOPMENT CENTER"
+    if len(doc.paragraphs) > 7:
+        doc.paragraphs[7].text = "\n".join(cdc_lines)
+
+    _apply_cdc_monitoring_noted_by(doc, meta.get("noted_by", ""))
 
     buf = io.BytesIO()
     doc.save(buf)
