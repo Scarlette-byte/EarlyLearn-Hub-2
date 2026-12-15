@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased] — 2026-12-15: 3NF Database Normalization, Live Drift Repair & Safe Cleanup
+## [Unreleased] — 2026-12-15: Admin Reports Overview Mode, Signatories & Audit Logs UI
+
+### Database & Edge Functions
+- **`055_app_settings_and_report_overview.sql` + `055_rollback.sql`:** Added admin-only `public.app_settings` (seeded `report_noted_by_name = 'Catherine Palomar'`), `public.get_report_signatories()`, audited `public.set_report_signatory()`, and DB-side `public.get_report_overview_counts()` returning aggregate counts only with teacher class scoping.
+- **`056_audit_system_normalization_proof.sql` + `056_rollback.sql`:** Extended `audit.logs` in-place (`occurred_at`, `actor_id`, `source`, `action`, `record_id`, `entity_label`, `changed_fields`, `request_context`, `status`) with `BEFORE UPDATE OR DELETE` immutability lock, config tables `audit.sensitive_columns` & `audit.table_exclusions`, diff-only redacted `audit.record_change()`, dynamic `audit.enable_all_tables()`, hardened 3-arg `public.log_event()`, and admin-only keyset RPCs (`get_audit_logs`, `get_audit_filter_options`, `check_audit_new_events`). Added `supabase/diagnostics/audit_coverage.sql` and optional `supabase/pending/pending_05_audit_retention_and_archive.sql`.
+- **Edge Functions:** Added rate-limited `supabase/functions/log-auth-attempt/index.ts` for unauthenticated login failure & password-reset audit logging without passwords or plaintext identifiers; added `notification_email_prefs_updated` & `notification_email_cleared` logging to `notification-email-preferences`.
+
+### Python Report Service & Frontend
+- **`services/reports/`:** Added `fetch_report_noted_by` & `fetch_supabase_rpc` in `security.py`, dynamic `noted_by` injection & `generate_overview_counts_docx()` in `generator.py` (keeping template position titles untouched), and `mode=overview` / `/reports/overview` in `main.py` (never querying student rows in overview mode), verified with `pytest` (`6 passed`).
+- **Admin & Teacher Reports (`src/`):** Added `src/lib/reportSignatories.js`, `"Overview (counts only)"` vs `"Detailed"` mode & Admin `"Report Signatories"` editor in `ReportsGeneration.jsx`, and dynamic `"Noted by"` rendering in `templateExport.js`, `TeacherReportSheet.jsx`, and `TeacherChildDevelopment.jsx` (also fixed `EnrolleePopulation.jsx` CSV arg order & `TeacherReportSheet.jsx` `effectiveCdc`).
+- **Audit Logs Admin Tab (`src/`):** Added central `src/lib/auditLabels.js` & `src/lib/auditService.js`, wired auth/system/file/category `safeLogEvent`/`safeLogAuthAttempt` events across `Login.jsx`, `AuthCallback.jsx`, `DashboardLayout.jsx`, `StudentDashboard.jsx`, `mediaStorage.js`, and `AdminDashboard.jsx`, and added Admin-only `/admin/audit-logs` route + `AdminAuditLogs.jsx` with keyset pagination, filters, modal diff view, live new-event check, and CSV export.
+
+## [Previous Unreleased] — 2026-12-15: 3NF Database Normalization, Live Drift Repair & Safe Cleanup
 
 ### Database (`supabase/migrations/049`–`054` + `supabase/rollbacks/` + `supabase/pending/`)
 - **`049_baseline_missing_repo_objects.sql`:** Versioned existing cloud `public.categories` + RLS, guarded `lookup_teacher_login_email` baseline helper, and canonicalized `public.materials` (`file_url`, `mime_type`, `file_size_bytes`, `description`, `metadata`, `deleted_at`, `updated_at`).
